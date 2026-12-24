@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" font-family="Arial,sans-serif" font-size="11" text-anchor="middle"><rect width="360" height="200" fill="#123d33"/>
+    <path d="M29 0v200M331 0v200M0 39H360M0 167H360M180 39v128" stroke="#b8f1d1" stroke-opacity=".26"/>
+    <g fill="#d7fb75"><text x="180" y="25" letter-spacing="3">FOREST COURT</text>
+    <text x="104" y="125" font-size="82" font-weight="700">12</text>
+    <text x="255" y="125" font-size="82" font-weight="700" fill="#fff">09</text></g>
+    <g fill="white"><text x="104" y="149">Green</text><text x="255" y="149">White</text></g></svg>

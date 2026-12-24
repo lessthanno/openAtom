@@ -1,0 +1,352 @@
+import { runClaudeAgentLoop } from "@/lib/claude-sdk-runner";
+import { isTurnCancellationRequested } from "@/lib/session-events";
+import { diffWorkspaceSnapshots, type ArtifactGate, type StudioBuildCheckpoint } from "@atoms-demo/harness";
+import { publicStudioBuildCheckpoint } from "../studio-build-checkpoint-projection";
+import { verifyRepairableStudioBuildGates, verifyStudioWorkspaceBeforeRepair } from "../studio-build-gate-repair";
+import { StudioBuildCancelledError } from "../studio-build-runtime.service";
+import { compactStudioPromptText, isStudioMutationOnlyFailure, nextStudioImplementationPrompt } from "../studio-implementation-prompts";
+import {
+  collectStudioToolWritePaths,
+  FIVE_HOURS_MS,
+  isStudioImplementationRuntimeInterruption,
+  isStudioImplementationTransportInterruption,
+  resolveStudioImplementationMutationDiff,
+  selectStudioImplementationHistory,
+  STUDIO_IMPL_MAX_ATTEMPTS,
+  studioImplementationMutationIssue,
+  studioImplementationRunPolicy,
+  waitForPreviewProbeRetry,
+} from "../studio-turn-support";
+import { captureStudioWorkspaceSnapshot } from "../studio-workspace-snapshot";
+import { type AuthorizeImplementationResult } from "./authorize-implementation";
+
+export type StudioImplResult = Awaited<ReturnType<typeof runClaudeAgentLoop>>;
+
+export function createRepairLoop(
+  ctx: AuthorizeImplementationResult & {
+    repair: { checkpoint: StudioBuildCheckpoint; latestResult: StudioImplResult | null };
+    implementationPriorHistory: ReturnType<typeof selectStudioImplementationHistory>;
+  }
+) {
+  const {
+    repair,
+    implementationPriorHistory,
+    params,
+    services,
+    runtimeSessionId,
+    turnId,
+    env,
+    responseLanguage,
+    send,
+    rememberTurnFileDiff,
+    emit,
+    session,
+    workspace,
+    beforeWorkspaceSnapshot,
+    durableStudioBuildSessionId,
+    studioExecutionId,
+    studioBuildGraph,
+  } = ctx;
+  const activeSession = session;
+  const repairBuildGraph = studioBuildGraph;
+  const repairBeforeSnapshot = beforeWorkspaceSnapshot;
+  const repairCheckpoint = repair.checkpoint;
+  const verifyCurrentImplementationWorkspace = async (): Promise<{ ok: boolean; issues: string[] }> => {
+    await services.runtime.syncDependenciesForManifestChange(workspace.sandbox, activeSession, send).catch((err) => {
+      services.log.warn(`dependency sync during verified impl failed: ${String(err)}`);
+    });
+    await services.runtime.autoInstallMissingDepsFromNextLog(workspace.sandbox, activeSession, send);
+    if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioBuildCancelledError();
+
+    const verification = await services.gates.verifyGeneratedAppRender(workspace.sandbox, activeSession);
+    if (verification.ok) {
+      const afterSnapshot = await captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir);
+      const fileDiff = diffWorkspaceSnapshots(repairBeforeSnapshot, afterSnapshot);
+      const gateVerification = await verifyRepairableStudioBuildGates({
+        requiredGates: repairCheckpoint.gates.filter((gate) => gate.required).map((gate) => gate.gate as ArtifactGate),
+        evaluate: (gate) =>
+          services.gates.evaluateStudioBuildGate(
+            {
+              executionId: studioExecutionId,
+              graph: repairBuildGraph,
+              gate,
+              artifacts: repairCheckpoint.artifacts,
+              beforeSnapshot: repairBeforeSnapshot,
+              afterSnapshot,
+              fileDiff,
+            },
+            workspace.sandbox,
+            activeSession,
+            params.message,
+            () => isTurnCancellationRequested(runtimeSessionId, turnId)
+          ),
+      });
+      if (!gateVerification.ok) {
+        verification.ok = false;
+        verification.issues = [...verification.issues, ...gateVerification.issues];
+      }
+    }
+    if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioBuildCancelledError();
+    return verification;
+  };
+
+  const runImplAndVerify = async (
+    prompt: string,
+    options?: { verifyCurrentWorkspaceFirst?: boolean; previousResult?: StudioImplResult | null }
+  ): Promise<StudioImplResult | null> => {
+    let result: StudioImplResult | null = options?.previousResult ?? null;
+    let currentPrompt = prompt;
+    let attempt = 0;
+    let lastIssues: string[] = [];
+    let lastFailedWorkspaceId: string | null = null;
+    let lastFailedIssueSignature: string | null = null;
+    const verificationDeadlineMs = Date.now() + FIVE_HOURS_MS;
+    const cancellationRequested = () => isTurnCancellationRequested(runtimeSessionId, turnId);
+
+    if (options?.verifyCurrentWorkspaceFirst) {
+      send({
+        type: "task_progress",
+        stage: "verification-running",
+        progressState: "running",
+        progressId: "verification:restored",
+        occurredAt: Date.now(),
+      });
+      const verification = await verifyStudioWorkspaceBeforeRepair({
+        verify: verifyCurrentImplementationWorkspace,
+        beforeRetry: () => waitForPreviewProbeRetry(1_500, cancellationRequested),
+      });
+      const restoredMutation = resolveStudioImplementationMutationDiff({
+        beforeSnapshot: repairBeforeSnapshot,
+        afterSnapshot: repair.checkpoint?.afterSnapshot ?? null,
+        checkpointDiff: repair.checkpoint?.fileDiff ?? [],
+        checkpointBeforeSnapshot: repair.checkpoint?.beforeSnapshot ?? null,
+      });
+      const restoredMutationIssue = studioImplementationMutationIssue(restoredMutation.fileDiff, {
+        comparable: restoredMutation.comparable,
+        toolWritePaths: collectStudioToolWritePaths(result?.messages ?? []),
+      });
+      if (restoredMutationIssue) {
+        verification.ok = false;
+        verification.issues = [...verification.issues, restoredMutationIssue];
+      }
+      if (verification.ok) {
+        send({
+          type: "task_progress",
+          stage: "verification-passed",
+          progressState: "completed",
+          progressId: "verification:restored",
+          occurredAt: Date.now(),
+        });
+        emit.log("✓ Restored source passed verification without repeating the paid implementation call.\n");
+        return (
+          result ?? {
+            turns: 0,
+            stopReason: "end_turn",
+            inputTokens: 0,
+            outputTokens: 0,
+            elapsedMs: 0,
+            totalUsd: 0,
+            messages: [],
+          }
+        );
+      }
+      send({
+        type: "task_progress",
+        stage: "verification-needs-repair",
+        progressState: "completed",
+        progressId: "verification:restored",
+        occurredAt: Date.now(),
+      });
+      lastIssues = verification.issues;
+      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: params.message });
+      emit.log(
+        "⚠ Restored source still has deterministic verification issues. Starting a focused repair.\n" +
+          verification.issues.map((issue) => `- ${issue}`).join("\n") +
+          "\n"
+      );
+    }
+
+    while (Date.now() < verificationDeadlineMs && attempt < STUDIO_IMPL_MAX_ATTEMPTS) {
+      if (await cancellationRequested()) {
+        return {
+          turns: result?.turns ?? 0,
+          stopReason: "cancelled",
+          inputTokens: result?.inputTokens ?? 0,
+          outputTokens: result?.outputTokens ?? 0,
+          elapsedMs: result?.elapsedMs ?? 0,
+          totalUsd: result?.totalUsd ?? 0,
+          messages: result?.messages ?? [],
+        };
+      }
+      const remainingBudgetMs = verificationDeadlineMs - Date.now();
+      if (remainingBudgetMs < 60_000) break;
+      attempt += 1;
+      const mutationOnly = isStudioMutationOnlyFailure(lastIssues);
+      const runPolicy = studioImplementationRunPolicy(attempt, { mutationOnly });
+      const repairing = !mutationOnly && (attempt > 1 || lastIssues.length > 0);
+      const implementationProgressId = repairing ? `repair:${attempt}` : "implementation";
+      const implementationProgressStage = repairing ? "repair-running" : "implementation-running";
+      send({
+        type: "task_progress",
+        stage: implementationProgressStage,
+        progressState: "running",
+        progressId: implementationProgressId,
+        occurredAt: Date.now(),
+      });
+      let thrownTransportInterruption: unknown = null;
+      try {
+        result = await runClaudeAgentLoop(workspace.sandbox, activeSession, currentPrompt, env, send, {
+          agentKey: "impl",
+          transcriptScopeId: turnId,
+          resetTranscriptBeforeRun: repairing,
+          requireSourceMutation: true,
+          totalBudgetMs: Math.min(FIVE_HOURS_MS, remainingBudgetMs),
+          maxTurns: runPolicy.maxTurns,
+          // A new substantive request is authoritative and receives no
+          // older user action requests. A short confirmation may inherit
+          // only the latest assistant proposal it is approving.
+          ...(runPolicy.includeConversationContext && implementationPriorHistory.length > 0 ? { priorHistory: implementationPriorHistory } : {}),
+          responseLanguage,
+          isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),
+        });
+      } catch (error) {
+        if (!isStudioImplementationTransportInterruption(error)) throw error;
+        thrownTransportInterruption = error;
+        result = {
+          turns: result?.turns ?? 0,
+          stopReason: "error",
+          inputTokens: result?.inputTokens ?? 0,
+          outputTokens: result?.outputTokens ?? 0,
+          elapsedMs: result?.elapsedMs ?? 0,
+          totalUsd: result?.totalUsd ?? 0,
+          messages: result?.messages ?? [],
+        };
+      }
+      repair.latestResult = result;
+      send({
+        type: "task_progress",
+        stage: implementationProgressStage,
+        progressState: "completed",
+        progressId: implementationProgressId,
+        occurredAt: Date.now(),
+      });
+
+      if (result.stopReason === "sandbox_dead") return result;
+      const runtimeInterrupted = isStudioImplementationRuntimeInterruption(result.stopReason);
+      if (runtimeInterrupted) {
+        services.log.warn(
+          {
+            event: "studio_agent_runtime_interrupted_before_verification",
+            sid: activeSession.sessionId,
+            agentKey: "impl",
+            stopReason: result.stopReason,
+            turns: result.turns,
+            elapsedMs: result.elapsedMs,
+            ...(thrownTransportInterruption
+              ? {
+                  transportError: compactStudioPromptText(
+                    thrownTransportInterruption instanceof Error ? thrownTransportInterruption.message : String(thrownTransportInterruption),
+                    240
+                  ),
+                }
+              : {}),
+          },
+          "Studio Agent runtime stopped; verifying the durable workspace before deriving build status"
+        );
+        emit.log("⚠ The coding runtime stopped. Verifying the saved workspace before deciding whether a repair is needed.\n");
+      }
+
+      const implementationSnapshot = await captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir);
+      repair.checkpoint = await services.studioBuildRuntime.checkpointImplementation(studioExecutionId, durableStudioBuildSessionId, implementationSnapshot);
+      const mutationResolution = resolveStudioImplementationMutationDiff({
+        beforeSnapshot: repairBeforeSnapshot,
+        afterSnapshot: implementationSnapshot,
+        checkpointDiff: repair.checkpoint.fileDiff,
+        checkpointBeforeSnapshot: repair.checkpoint.beforeSnapshot ?? null,
+      });
+      const authoritativeFileDiff = mutationResolution.comparable ? mutationResolution.fileDiff : repair.checkpoint.fileDiff;
+      await rememberTurnFileDiff(authoritativeFileDiff.map(({ path, action, additions, deletions }) => ({ path, action, additions, deletions })));
+      send({ type: "build_graph_state", checkpoint: publicStudioBuildCheckpoint(repair.checkpoint) });
+
+      send({
+        type: "task_progress",
+        stage: "verification-running",
+        progressState: "running",
+        progressId: `verification:${attempt}`,
+        occurredAt: Date.now(),
+      });
+      const verification = await verifyStudioWorkspaceBeforeRepair({
+        verify: verifyCurrentImplementationWorkspace,
+        beforeRetry: () => waitForPreviewProbeRetry(1_500, cancellationRequested),
+      });
+      const toolWritePaths = collectStudioToolWritePaths(result?.messages ?? []);
+      const mutationIssue = studioImplementationMutationIssue(mutationResolution.fileDiff, {
+        comparable: mutationResolution.comparable,
+        toolWritePaths,
+      });
+      if (mutationIssue) {
+        services.log.warn(
+          {
+            event: "studio_implementation_no_source_change",
+            sid: activeSession.sessionId,
+            turnId,
+            attempt,
+            inMemoryDiffCount: mutationResolution.inMemoryDiffCount,
+            checkpointDiffCount: mutationResolution.checkpointDiffCount,
+            toolWritePaths,
+          },
+          "Studio implementation produced no current-turn source mutation"
+        );
+        verification.ok = false;
+        verification.issues = [...verification.issues, mutationIssue];
+      }
+      if (verification.ok) {
+        send({
+          type: "task_progress",
+          stage: "verification-passed",
+          progressState: "completed",
+          progressId: `verification:${attempt}`,
+          occurredAt: Date.now(),
+        });
+        emit.log(
+          runtimeInterrupted
+            ? "✓ The saved workspace passed all completion gates despite the runtime interruption. Continuing finalization.\n"
+            : "✓ Runtime verification passed: type-check clean, public Preview client scripts load, generated data APIs respond, and no blocking render errors remain.\n"
+        );
+        return result;
+      }
+      send({
+        type: "task_progress",
+        stage: "verification-needs-repair",
+        progressState: "completed",
+        progressId: `verification:${attempt}`,
+        occurredAt: Date.now(),
+      });
+      lastIssues = verification.issues;
+      const issueSignature = [...verification.issues].sort().join("\n");
+      const failedWorkspaceId = await captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir)
+        .then((snapshot) => snapshot.id)
+        .catch(() => null);
+      if (failedWorkspaceId && failedWorkspaceId === lastFailedWorkspaceId && issueSignature === lastFailedIssueSignature) {
+        throw new Error(
+          "Implementation made no workspace progress while the same deterministic verification failures remained. Stopping before another paid model call.\n" +
+            verification.issues.map((issue) => `- ${issue}`).join("\n")
+        );
+      }
+      lastFailedWorkspaceId = failedWorkspaceId;
+      lastFailedIssueSignature = issueSignature;
+
+      emit.log(
+        `⚠ Render verification failed after impl attempt ${attempt}. Auto-fixing before completion.\n` +
+          verification.issues.map((issue) => `- ${issue}`).join("\n") +
+          "\n"
+      );
+
+      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: params.message });
+    }
+
+    const reason = attempt >= STUDIO_IMPL_MAX_ATTEMPTS ? `after ${attempt} implementation attempts` : "before the build deadline";
+    throw new Error(`Render verification did not pass ${reason}. The app was not marked complete.\n` + lastIssues.map((issue) => `- ${issue}`).join("\n"));
+  };
+  return runImplAndVerify;
+}

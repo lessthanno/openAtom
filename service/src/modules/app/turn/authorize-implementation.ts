@@ -1,0 +1,155 @@
+import { createAwaitingRuntimeCheckpoint, createStudioBuildGraph, ensureStudioBuildGraphCapabilities } from "@atoms-demo/harness";
+import { publicStudioBuildCheckpoint } from "../studio-build-checkpoint-projection";
+import { deliveryManifestRequiresPersistence, requiresStudioPersistence } from "../studio-persistence-routing";
+import { type PlanBuildResult } from "./plan-build";
+
+export async function authorizeImplementation(ctx: PlanBuildResult) {
+  const {
+    params,
+    services,
+    result,
+    recordTurnIncrement,
+    send,
+    rememberTurnFileDiff,
+    terminalOutcome,
+    session,
+    messageForClaude,
+    buildGraphSession,
+    beforeWorkspaceSnapshot,
+    existingDeliveryManifestText,
+    durableStudioBuildSessionId,
+    studioExecutionId,
+    directPatchMode,
+    persistStudioFailureCheckpoint,
+    engineerSkillMd,
+    studioBuildGraphRef,
+  } = ctx;
+  let { awaitingStudioCheckpoint } = ctx;
+  const persistenceRequired = requiresStudioPersistence({
+    userRequest: params.message,
+    buildSpec: directPatchMode ? "" : engineerSkillMd,
+  });
+  let studioBuildGraph = studioBuildGraphRef.current;
+  let graphRequiresNewCheckpoint = false;
+  const hasRuntimeCapability = studioBuildGraph?.nodes.some((node) => node.capabilityId !== "planner" && node.capabilityId !== "designer") ?? false;
+  if (!hasRuntimeCapability) {
+    const includeDesigner = studioBuildGraph?.nodes.some((node) => node.capabilityId === "designer") ?? !directPatchMode;
+    studioBuildGraph = createStudioBuildGraph({
+      intent: messageForClaude.slice(0, 200) || "Continue the existing Studio build",
+      productType: "web",
+      changeMode: directPatchMode ? "iterate" : "create",
+      roster: [
+        { personaKey: "planner", mission: directPatchMode ? "Reuse the persisted build contract" : "Define the build contract" },
+        ...(includeDesigner ? ([{ personaKey: "designer", mission: "Define the interface direction" }] as const) : []),
+        { personaKey: "frontend", mission: "Implement the user-facing surface" },
+        { personaKey: "integrator", mission: "Connect implementation artifacts" },
+        { personaKey: "verifier", mission: "Verify acceptance and completion gates" },
+      ],
+      constraints: [],
+      acceptanceCriteria: ["The generated app passes code and browser completion gates"],
+      riskFlags: [],
+    });
+    graphRequiresNewCheckpoint = true;
+  }
+  if (studioBuildGraph && (persistenceRequired || deliveryManifestRequiresPersistence(existingDeliveryManifestText))) {
+    const routedGraph = ensureStudioBuildGraphCapabilities(studioBuildGraph, ["backend-data"]);
+    graphRequiresNewCheckpoint ||= routedGraph !== studioBuildGraph;
+    studioBuildGraph = routedGraph;
+  }
+  if (studioBuildGraph && graphRequiresNewCheckpoint) {
+    const persistedSeedArtifacts = (awaitingStudioCheckpoint?.artifacts ?? []).filter(
+      (artifact) => artifact.producerNodeId === "studio:planner" || artifact.producerNodeId === "studio:designer"
+    );
+    const persistedSeedIds = new Set(persistedSeedArtifacts.map((artifact) => artifact.producerNodeId));
+    const missingSeedArtifacts = studioBuildGraph.nodes
+      .filter((node) => node.capabilityId === "planner" || node.capabilityId === "designer")
+      .filter((node) => !persistedSeedIds.has(node.id))
+      .flatMap((node) =>
+        node.outputArtifacts.map((contractId) => ({
+          contractId,
+          version: 1 as const,
+          producerNodeId: node.id,
+          ref: `turn://${studioExecutionId}/${node.capabilityId}`,
+        }))
+      );
+    awaitingStudioCheckpoint = createAwaitingRuntimeCheckpoint(studioBuildGraph, studioExecutionId, [...persistedSeedArtifacts, ...missingSeedArtifacts]);
+  }
+
+  if (!durableStudioBuildSessionId || !beforeWorkspaceSnapshot || !studioBuildGraph || !awaitingStudioCheckpoint) {
+    result.error = !durableStudioBuildSessionId
+      ? "Studio BuildGraph requires a durable BuildSession before implementation."
+      : !beforeWorkspaceSnapshot
+        ? "Studio BuildGraph could not capture the required before-workspace snapshot."
+        : "Studio BuildGraph did not produce an executable checkpoint.";
+    await recordTurnIncrement(session);
+    return;
+  }
+  try {
+    awaitingStudioCheckpoint = await services.studioBuildRuntime.prepare(durableStudioBuildSessionId, awaitingStudioCheckpoint, beforeWorkspaceSnapshot);
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : String(error);
+    await recordTurnIncrement(session);
+    return;
+  }
+  const implementationDisposition = await services.studioBuildRuntime.beginImplementation(studioExecutionId);
+  if (implementationDisposition === "terminal") {
+    const durableTerminalOutcome = await services.studioBuildRuntime.getTerminalOutcome(studioExecutionId);
+    result.requiresSnapshot = true;
+    if (durableTerminalOutcome) {
+      terminalOutcome.status = durableTerminalOutcome;
+      if (durableTerminalOutcome === "failed") {
+        result.error = awaitingStudioCheckpoint.error?.message || "The durable Studio execution failed before completion.";
+      } else if (durableTerminalOutcome === "cancelled") {
+        result.summary = "This run was stopped. The full activity history and saved work are preserved.";
+      } else {
+        result.delivered = true;
+        const changedFiles = awaitingStudioCheckpoint.fileDiff.length;
+        result.summary = `This run is complete. The full activity history and ${changedFiles > 0 ? `code changes across ${changedFiles} file${changedFiles === 1 ? "" : "s"}` : "verification result"} were restored. Review the result in Preview.`;
+      }
+    }
+    await rememberTurnFileDiff(
+      awaitingStudioCheckpoint.fileDiff.map(({ path, action, additions, deletions }) => ({ path, action, additions, deletions })),
+      { final: true }
+    );
+    send({ type: "build_graph_state", checkpoint: publicStudioBuildCheckpoint(awaitingStudioCheckpoint) });
+    await recordTurnIncrement(buildGraphSession);
+    return;
+  }
+  if (implementationDisposition === "unsafe-in-flight") {
+    result.error = "The prior implementation lease ended with an unknown outcome; refusing to repeat a potentially paid model call.";
+    const unsafeCheckpoint = await services.studioBuildRuntime.fail(studioExecutionId, durableStudioBuildSessionId, {
+      code: "implementation-outcome-unknown",
+      message: result.error,
+    });
+    if (unsafeCheckpoint) {
+      await rememberTurnFileDiff(
+        unsafeCheckpoint.fileDiff.map(({ path, action, additions, deletions }) => ({ path, action, additions, deletions })),
+        { final: true }
+      );
+    }
+    await recordTurnIncrement(buildGraphSession);
+    return;
+  }
+  const shouldRunStudioImplementation = implementationDisposition === "run";
+  const failStudioBuild = persistStudioFailureCheckpoint;
+
+  // BuildGraph runtime capabilities are post-implementation contract
+  // boundaries, not extra paid personas. A fresh web build still enters
+  // the existing single Agent SDK implementation loop. Use a generated
+  // spec when present, but
+  // otherwise give Impl the original build request directly.
+  const implementationContext = engineerSkillMd.trim() || messageForClaude.trim();
+
+  return {
+    ...ctx,
+    persistenceRequired,
+    studioBuildGraph,
+    shouldRunStudioImplementation,
+    failStudioBuild,
+    implementationContext,
+    awaitingStudioCheckpoint,
+    durableStudioBuildSessionId,
+    beforeWorkspaceSnapshot,
+  };
+}
+export type AuthorizeImplementationResult = NonNullable<Awaited<ReturnType<typeof authorizeImplementation>>>;

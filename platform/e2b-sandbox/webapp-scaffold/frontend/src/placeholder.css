@@ -1,0 +1,31 @@
+.canvas {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 32px 20px;
+  background-color: #fafaf9;
+  background-image: linear-gradient(to right, rgb(23 27 26 / 3%) 1px, transparent 1px), linear-gradient(to bottom, rgb(23 27 26 / 3%) 1px, transparent 1px);
+  background-position: center;
+  background-size: 48px 48px;
+  color: #171b1a;
+}
+
+.status {
+  width: min(560px, 100%);
+  text-align: center;
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.detail {
+  margin: 0;
+  color: #52525b;
+  font-size: 13px;
+  line-height: 1.5;
+}

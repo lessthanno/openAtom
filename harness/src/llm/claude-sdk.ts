@@ -1,0 +1,288 @@
+import { ClaudeCliError, type RunClaudeOptions, type RunEvent } from "./claude-cli";
+import {
+  getOpenRouterGenerationId as readOpenRouterGenerationId,
+  resolveGenkitApiKey,
+  streamStudioModelMessage,
+  type AnthropicLikeContentBlock,
+  type AnthropicLikeMessage,
+  type AnthropicLikeMessageParam,
+  type GenkitTransport,
+} from "./genkit-runtime";
+import { log, monitorCancellation, TURN_CANCELLED_ABORT_REASON } from "./claude/cancellation";
+import { buildUserContent, FETCH_URL_TOOL, getToolInputUrl, fetchAllowedUrl } from "./claude/grounding";
+
+const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+
+const PER_REQUEST_TIMEOUT_MS = FIVE_HOURS_MS;
+
+const MAX_OUTPUT_TOKENS = 8_192;
+
+const GATEWAY_STREAM_MAX_ATTEMPTS = 2;
+
+const GATEWAY_STREAM_RETRY_DELAY_MS = 1_000;
+
+function classifyFailure(raw: string): ClaudeCliError["reason"] | null {
+  const s = raw.toLowerCase();
+  if (
+    s.includes("invalid bearer token") ||
+    s.includes("authentication_error") ||
+    s.includes("failed to authenticate") ||
+    s.includes("invalid api key") ||
+    s.includes("401") ||
+    s.includes("unauthorized")
+  )
+    return "auth";
+  if (s.includes("quota") || s.includes("insufficient credit") || s.includes("rate limit") || s.includes("402") || s.includes("429")) return "quota";
+  return null;
+}
+
+function isTransientGatewayStreamFailure(error: unknown): boolean {
+  const candidate = error as { status?: unknown; message?: unknown; error?: { message?: unknown } };
+  const status = typeof candidate?.status === "number" ? candidate.status : null;
+  if (status !== null && [408, 425, 429, 500, 502, 503, 504].includes(status)) return true;
+  const message = [candidate?.message, candidate?.error?.message].filter((value): value is string => typeof value === "string").join(" ");
+  return /\b(?:408|425|429|500|502|503|504)\b|UPSTREAM_(?:PROVIDER_ERROR|RATE_LIMITED|UNAVAILABLE|TIMEOUT)|GATEWAY_UNAVAILABLE|fetch failed|ECONNRESET|socket hang up/i.test(
+    message
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function resolveModelAlias(model?: string): string {
+  if (!model || model === "sonnet") {
+    return process.env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? "anthropic/claude-sonnet-4.6";
+  }
+  if (model === "haiku") {
+    return process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? "anthropic/claude-haiku-4.5";
+  }
+  if (model === "opus") {
+    return process.env.ANTHROPIC_DEFAULT_OPUS_MODEL ?? "anthropic/claude-opus-4.1";
+  }
+  return model;
+}
+
+function getApiKey(): string {
+  return resolveGenkitApiKey();
+}
+
+export function getOpenRouterGenerationId(headers: Headers): string | null {
+  return readOpenRouterGenerationId(headers);
+}
+
+function extractText(message: AnthropicLikeMessage): string {
+  return message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+}
+
+function resolveTransport(options: RunClaudeOptions, apiKey: string): GenkitTransport {
+  const injected = options.anthropicTransport;
+  return {
+    apiKey,
+    ...(injected?.baseURL || process.env.ANTHROPIC_BASE_URL ? { baseURL: injected?.baseURL ?? process.env.ANTHROPIC_BASE_URL } : {}),
+    ...(injected?.defaultHeaders ? { defaultHeaders: injected.defaultHeaders } : {}),
+    ...(injected?.requestHeaders ? { requestHeaders: injected.requestHeaders } : {}),
+    ...(typeof injected?.maxRetries === "number" ? { maxRetries: injected.maxRetries } : {}),
+  };
+}
+
+export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, options: RunClaudeOptions = {}): AsyncGenerator<RunEvent> {
+  if (await options.isCancellationRequested?.()) {
+    throw new ClaudeCliError("cancelled", "Studio turn cancelled");
+  }
+  const transport = options.anthropicTransport;
+  const apiKey = transport?.apiKey ?? getApiKey();
+  if (!apiKey) {
+    throw new ClaudeCliError("auth", "Anthropic/OpenRouter API key missing (`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`).");
+  }
+
+  const model = resolveModelAlias(options.model);
+  const genkitTransport = resolveTransport(options, apiKey);
+
+  log.debug(
+    {
+      apiKeyLen: apiKey.length,
+      baseURL: genkitTransport.baseURL ?? "(openrouter default)",
+      model,
+      hasCachePrefix: !!options.cacheablePrefix,
+      cachePrefixLen: options.cacheablePrefix?.length ?? 0,
+      usesInjectedTransport: Boolean(transport),
+      runtime: "genkit",
+    },
+    "genkit-openrouter-call"
+  );
+
+  yield { kind: "boot", text: "Thinking…" };
+
+  const prefix = options.cacheablePrefix;
+  const system = prefix && prefix.length > 0 && systemPrompt.startsWith(prefix) ? `${prefix}${systemPrompt.slice(prefix.length)}` : systemPrompt;
+
+  const allowedFetchUrls = new Set(options.allowedFetchUrls ?? []);
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort("request-timeout"), PER_REQUEST_TIMEOUT_MS);
+  const stopCancellationMonitor = monitorCancellation(options, abort);
+  const assertNotCancelled = async (): Promise<void> => {
+    if (abort.signal.reason === TURN_CANCELLED_ABORT_REASON || (await options.isCancellationRequested?.())) {
+      throw new ClaudeCliError("cancelled", "Studio turn cancelled");
+    }
+  };
+  let userContent: AnthropicLikeMessageParam["content"];
+  try {
+    userContent = await buildUserContent(userPrompt, options, abort.signal);
+    await assertNotCancelled();
+  } catch (error) {
+    stopCancellationMonitor();
+    clearTimeout(timer);
+    if ((error as { name?: string })?.name === "AbortError" && abort.signal.reason === TURN_CANCELLED_ABORT_REASON) {
+      throw new ClaudeCliError("cancelled", "Studio turn cancelled");
+    }
+    throw error;
+  }
+
+  const runStream = async function* (
+    messages: AnthropicLikeMessageParam[],
+    tools: (typeof FETCH_URL_TOOL)[] | undefined,
+    onVisibleText: () => void
+  ): AsyncGenerator<RunEvent, AnthropicLikeMessage> {
+    await assertNotCancelled();
+    let thinkingStartedAt: number | null = null;
+    let thinkingEnded = false;
+    const stream = streamStudioModelMessage({
+      transport: genkitTransport,
+      model,
+      system,
+      messages,
+      tools,
+      maxTokens: MAX_OUTPUT_TOKENS,
+      signal: abort.signal,
+    });
+    let result: { message: AnthropicLikeMessage; generationId: string | null } | undefined;
+    while (true) {
+      const next = await stream.next();
+      if (next.done) {
+        result = next.value;
+        break;
+      }
+      if (next.value.kind === "thinking") {
+        if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
+        yield { kind: "thinking", text: next.value.text };
+      } else if (next.value.kind === "token") {
+        if (thinkingStartedAt !== null && !thinkingEnded) {
+          thinkingEnded = true;
+          yield { kind: "thinking_end", durationMs: Date.now() - thinkingStartedAt };
+        }
+        if (next.value.text) {
+          onVisibleText();
+          yield { kind: "token", text: next.value.text };
+        }
+      }
+    }
+    if (thinkingStartedAt !== null && !thinkingEnded) {
+      yield { kind: "thinking_end", durationMs: Date.now() - thinkingStartedAt };
+    }
+    yield { kind: "llm_call", generationId: result?.generationId ?? null };
+    if (!result) throw new ClaudeCliError("generic", "Genkit returned no model response");
+    return result.message;
+  };
+
+  try {
+    if (allowedFetchUrls.size > 0) {
+      const messages: AnthropicLikeMessageParam[] = [{ role: "user", content: userContent }];
+      let sawAnyText = false;
+      for (let round = 0; round < 6; round++) {
+        const response = yield* runStream(messages, [FETCH_URL_TOOL], () => {});
+        const text = extractText(response);
+        if (text) sawAnyText = true;
+        const toolUses = response.content.filter(
+          (block): block is Extract<AnthropicLikeMessage["content"][number], { type: "tool_use" }> => block.type === "tool_use"
+        );
+        if (toolUses.length === 0) {
+          if (!sawAnyText) {
+            throw new ClaudeCliError("generic", `Genkit returned empty text (stop_reason=${response.stop_reason ?? "unknown"})`);
+          }
+          return;
+        }
+        messages.push({ role: "assistant", content: response.content });
+        const toolResults: AnthropicLikeContentBlock[] = [];
+        for (const toolUse of toolUses) {
+          const inputUrl = getToolInputUrl(toolUse.input);
+          yield {
+            kind: "tool_start",
+            id: toolUse.id,
+            name: toolUse.name,
+            summary: inputUrl ? `Fetching ${inputUrl}` : "Fetching attachment URL",
+            input: toolUse.input,
+          };
+          const fetchResult =
+            toolUse.name === "FetchUrl" && inputUrl
+              ? await fetchAllowedUrl(inputUrl, allowedFetchUrls)
+              : { isError: true, text: "FetchUrl failed: missing required url input." };
+          yield {
+            kind: "tool_end",
+            id: toolUse.id,
+            name: toolUse.name,
+            isError: fetchResult.isError,
+            resultText: fetchResult.text.slice(0, 2000),
+          };
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: toolUse.id,
+            content: fetchResult.text,
+            is_error: fetchResult.isError,
+          });
+        }
+        messages.push({ role: "user", content: toolResults });
+      }
+      throw new ClaudeCliError("generic", "Genkit exceeded FetchUrl tool round limit before producing a final answer.");
+    }
+
+    const maxAttempts = transport && !transport.requestHeaders ? GATEWAY_STREAM_MAX_ATTEMPTS : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let emittedVisibleText = false;
+      try {
+        const response = yield* runStream([{ role: "user", content: userContent }], undefined, () => {
+          emittedVisibleText = true;
+        });
+        if (!extractText(response) && !emittedVisibleText) {
+          throw new ClaudeCliError("generic", `Genkit returned empty text (stop_reason=${response.stop_reason ?? "unknown"})`);
+        }
+        return;
+      } catch (error) {
+        const retryable = !emittedVisibleText && attempt < maxAttempts && isTransientGatewayStreamFailure(error);
+        if (!retryable) throw error;
+        log.warn(
+          {
+            attempt,
+            maxAttempts,
+            message: error instanceof Error ? error.message : String(error),
+          },
+          "gateway stream failed before first text; retrying once"
+        );
+        yield { kind: "boot", text: "Retrying model connection…" };
+        await sleep(GATEWAY_STREAM_RETRY_DELAY_MS);
+      }
+    }
+  } catch (err) {
+    if (err instanceof ClaudeCliError && err.reason === "cancelled") throw err;
+    const e = err as {
+      message?: string;
+      name?: string;
+      status?: number;
+      error?: { message?: string };
+    };
+    const message = e?.message || e?.error?.message || (err instanceof Error ? err.message : String(err));
+    const reason = classifyFailure(message) ?? "generic";
+    if (e?.name === "AbortError" && abort.signal.reason === TURN_CANCELLED_ABORT_REASON) {
+      throw new ClaudeCliError("cancelled", "Studio turn cancelled");
+    }
+    if (e?.name === "AbortError") {
+      throw new ClaudeCliError("generic", `Genkit timed out after ${Math.round(PER_REQUEST_TIMEOUT_MS / 1000)}s`);
+    }
+    throw new ClaudeCliError(reason, message);
+  } finally {
+    stopCancellationMonitor();
+    clearTimeout(timer);
+  }
+}
+
+export { fetchAllowedUrl } from "./claude/grounding";

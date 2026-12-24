@@ -1,0 +1,22 @@
+packages:
+  - "web"
+  - "service"
+  - "harness"
+  - "packages/*"
+  - "platform/e2b-sandbox"
+allowBuilds:
+  "@firebase/util": false
+  "@nestjs/core": false
+  "@prisma/engines": true
+  "@scarf/scarf": false
+  "@swc/core": true
+  esbuild: true
+  msgpackr-extract: false
+  prisma: true
+  protobufjs: false
+  sharp: true
+  unrs-resolver: true
+peerDependencyRules:
+  allowedVersions:
+    # Agent SDK accepts Zod 3 and 4 at runtime but only lists Zod 4 as a peer.
+    zod: "^3.25.0 || ^4.0.0"

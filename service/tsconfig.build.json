@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "dist", "**/*.spec.ts", "**/*.test.ts", "src/db/prisma/**", "src/db/scripts/**", "src/db/prisma.config.ts"]
+}

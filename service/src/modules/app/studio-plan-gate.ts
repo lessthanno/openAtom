@@ -1,0 +1,264 @@
+import { generateStudioModelMessage, type AnthropicLikeMessage } from "@atoms-demo/harness";
+import type { AppRuntimeEnv } from "@/lib/app-runtime";
+import { randomBytes } from "node:crypto";
+
+export const STUDIO_LEAD_AGENT = {
+  key: "lead",
+  name: "Mike",
+  role: "Team lead",
+  initial: "M",
+  color: "#1C1917",
+} as const;
+
+export const STUDIO_ENGINEER_AGENT = {
+  key: "impl",
+  name: "Alex",
+  role: "Engineer",
+  initial: "A",
+  color: "#F59E0B",
+} as const;
+
+export const STUDIO_PLAN_SKIP_KEY = "__skip_all";
+export const STUDIO_PLAN_ACTION_KEY = "__plan_action";
+export const STUDIO_PLAN_FEEDBACK_KEY = "__plan_feedback";
+
+export type StudioPlanGateQuestion = {
+  id: string;
+  q: string;
+  type: "choice" | "text";
+  options?: string[];
+};
+
+export type StudioPlanGateResult = {
+  brief: string;
+  summary: string;
+  skipped: boolean;
+  answers: Record<string, string>;
+};
+
+type PlanGateEmitter = {
+  agentEnter: (agent: typeof STUDIO_LEAD_AGENT, mission?: string) => void;
+  agentSpeak: (agentKey: string, content: string) => void;
+  agentQuestion: (agentKey: string, questions: StudioPlanGateQuestion[], requestId?: string) => void;
+  agentDone: (agentKey: string, summary?: string) => void;
+  raw: (event: Record<string, unknown>) => void;
+};
+
+type PlanGateGenerate = (input: { system: string; user: string }) => Promise<string>;
+
+export type RunStudioPlanGateInput = {
+  message: string;
+  language: "Chinese" | "English";
+  env: AppRuntimeEnv;
+  emit: PlanGateEmitter;
+  waitForAnswers: (requestId: string) => Promise<Record<string, string>>;
+  generate?: PlanGateGenerate;
+  createRequestId?: () => string;
+};
+
+function extractModelText(message: AnthropicLikeMessage): string {
+  return message.content
+    .filter((block): block is { type: "text"; text: string } => block.type === "text")
+    .map((block) => block.text)
+    .join("\n")
+    .trim();
+}
+
+export function extractJsonObject(text: string): Record<string, unknown> | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const source = (fenced?.[1] ?? text).trim();
+  const start = source.indexOf("{");
+  const end = source.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(source.slice(start, end + 1)) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function fallbackStudioPlanQuestions(_message: string, _language: "Chinese" | "English"): { intro: string; questions: StudioPlanGateQuestion[] } {
+  return {
+    intro: "I will confirm scope, style, and audience before drafting a plan. You can skip and I will continue with defaults.",
+    questions: [
+      {
+        id: "scope",
+        q: "How complete should this first version be?",
+        type: "choice",
+        options: ["Core: a usable first draft", "Standard: main flows and explanations", "Complete: more scenarios and detail"],
+      },
+      { id: "style", q: "What visual or content style should I use?", type: "text" },
+      { id: "audience", q: "Who is this for, and what should they accomplish?", type: "text" },
+    ],
+  };
+}
+
+export function parseStudioPlanQuestions(raw: Record<string, unknown> | null, fallback: { intro: string; questions: StudioPlanGateQuestion[] }) {
+  if (!raw) return fallback;
+  const intro = typeof raw.intro === "string" && raw.intro.trim() ? raw.intro.trim() : fallback.intro;
+  const questions = Array.isArray(raw.questions)
+    ? raw.questions
+        .map((item, index) => {
+          if (!item || typeof item !== "object") return null;
+          const record = item as Record<string, unknown>;
+          const q = typeof record.q === "string" ? record.q.trim() : "";
+          const type = record.type === "text" ? "text" : record.type === "choice" ? "choice" : null;
+          if (!q || !type) return null;
+          const options = Array.isArray(record.options) ? record.options.filter((option): option is string => typeof option === "string" && option.trim().length > 0) : [];
+          if (type === "choice" && options.length < 2) return null;
+          return {
+            id: typeof record.id === "string" && record.id.trim() ? record.id.trim() : `q${index + 1}`,
+            q,
+            type,
+            ...(type === "choice" ? { options } : {}),
+          } satisfies StudioPlanGateQuestion;
+        })
+        .filter((question): question is StudioPlanGateQuestion => question !== null)
+        .slice(0, 3)
+    : [];
+  return questions.length >= 2 ? { intro, questions } : fallback;
+}
+
+function defaultAnswers(questions: StudioPlanGateQuestion[], _language: "Chinese" | "English"): Record<string, string> {
+  return Object.fromEntries(
+    questions.map((question) => {
+      if (question.type === "choice" && question.options?.[0]) return [question.id, question.options[0]];
+      return [question.id, "Use the default"];
+    })
+  );
+}
+
+function formatAnswers(questions: StudioPlanGateQuestion[], answers: Record<string, string>, skipped: boolean, _language: "Chinese" | "English"): string {
+  if (skipped) return "The user skipped clarification; use defaults.";
+  return questions.map((question) => `${question.q} ${answers[question.id] ?? ""}`.trim()).join("\n");
+}
+
+export function fallbackStudioPlanDraft(input: {
+  message: string;
+  answersText: string;
+  language: "Chinese" | "English";
+}): { summary: string; brief: string } {
+  const summary = `Build a usable app for: ${input.message.trim()}. ${input.answersText} Deliver a previewable first version that can be revised later.`;
+  return { summary, brief: `${summary}\n\nRequirements:\n- Follow the confirmed scope, style, and audience\n- The result must be usable in Preview` };
+}
+
+export function parseStudioPlanDraft(raw: Record<string, unknown> | null, fallback: { summary: string; brief: string }) {
+  const summary = typeof raw?.summary === "string" ? raw.summary.trim() : "";
+  const brief = typeof raw?.brief === "string" ? raw.brief.trim() : "";
+  if (!summary) return fallback;
+  return { summary, brief: brief || summary };
+}
+
+export function parseStudioPlanDraftText(text: string, fallback: { summary: string; brief: string }) {
+  const parsed = parseStudioPlanDraft(extractJsonObject(text), { summary: "", brief: "" });
+  if (parsed.summary) return parsed;
+  const prose = text
+    .replace(/```(?:json)?[\s\S]*?```/gi, "")
+    .trim();
+  if (prose.length >= 24 && !prose.startsWith("{") && !/^error\b/i.test(prose)) {
+    return { summary: prose.slice(0, 800), brief: prose };
+  }
+  return fallback;
+}
+
+async function generateStudioPlanText(env: AppRuntimeEnv, system: string, user: string): Promise<string> {
+  const generated = await generateStudioModelMessage({
+    transport: {
+      apiKey: env.ANTHROPIC_AUTH_TOKEN,
+      baseURL: env.ANTHROPIC_BASE_URL,
+    },
+    model: env.ANTHROPIC_DEFAULT_SONNET_MODEL,
+    system,
+    messages: [{ role: "user", content: user }],
+    maxTokens: 1200,
+  });
+  return extractModelText(generated.message);
+}
+
+function emitPlanDraft(emit: PlanGateEmitter, summary: string, requestId: string, status: "awaiting_approval" | "approved") {
+  emit.raw({
+    type: "plan",
+    fromPlanner: true,
+    requestId,
+    plan: {
+      intent: summary,
+      productType: "web",
+      roster: [
+        { personaKey: "planner", mission: "Confirm the plan with the user" },
+        { personaKey: "frontend", mission: "Implement the approved brief" },
+      ],
+      rationale: summary,
+      summary,
+      status,
+    },
+  });
+}
+
+export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<StudioPlanGateResult> {
+  const generate = input.generate ?? ((request) => generateStudioPlanText(input.env, request.system, request.user));
+  const createRequestId = input.createRequestId ?? (() => `q_${randomBytes(6).toString("hex")}`);
+  input.emit.agentEnter(STUDIO_LEAD_AGENT, "Confirming scope and drafting a plan");
+
+  const fallbackQuestions = fallbackStudioPlanQuestions(input.message, input.language);
+  let draftedQuestions = fallbackQuestions;
+  try {
+    const raw = await generate({
+      system:
+        "You are Mike, openAtom team lead. Ask 2-3 clarifying questions. Output JSON only: {\"intro\":\"why you ask\",\"questions\":[{\"id\":\"scope\",\"q\":\"...\",\"type\":\"choice\",\"options\":[\"a\",\"b\",\"c\"]}]}. Cover scope, style, and audience. Do not write code. Write the questions in English.",
+      user: input.message,
+    });
+    draftedQuestions = parseStudioPlanQuestions(extractJsonObject(raw), fallbackQuestions);
+  } catch {
+    draftedQuestions = fallbackQuestions;
+  }
+
+  input.emit.agentSpeak("lead", `${draftedQuestions.intro}\n\n`);
+  const questionRequestId = createRequestId();
+  input.emit.agentQuestion("lead", draftedQuestions.questions, questionRequestId);
+  const questionAnswers = await input.waitForAnswers(questionRequestId);
+  const skipped = questionAnswers[STUDIO_PLAN_SKIP_KEY] === "true";
+  const answers = skipped ? defaultAnswers(draftedQuestions.questions, input.language) : questionAnswers;
+  const answersText = formatAnswers(draftedQuestions.questions, answers, skipped, input.language);
+
+  input.emit.agentSpeak(
+    "lead",
+    `${skipped ? "You skipped the questions, so I will draft the plan with defaults." : "I have your answers and will draft the plan next."}\n\n`
+  );
+
+  const draftPlan = async (feedback?: string) => {
+    const fallback = fallbackStudioPlanDraft({ message: input.message, answersText, language: input.language });
+    try {
+      const raw = await generate({
+        system: "You are Mike. Write a plan as JSON only: {\"summary\":\"user-facing paragraph\",\"brief\":\"bullet requirements for the engineer\"}. Do not write code. Write in English. " +
+          "The app scaffold uses Vite and React with a Hono server. When durable data is required, plan for a Hono API with server-side PGlite via getDb() in backend/src/db.ts, never browser storage or IndexedDB. Do not require a database for a static app.",
+        user: [`Request: ${input.message}`, `Clarification: ${answersText}`, feedback ? `Revision: ${feedback}` : ""].filter(Boolean).join("\n\n"),
+      });
+      return parseStudioPlanDraftText(raw, fallback);
+    } catch {
+      return fallback;
+    }
+  };
+
+  let draft = await draftPlan();
+  for (let revision = 0; revision < 3; revision += 1) {
+    const planRequestId = createRequestId();
+    emitPlanDraft(input.emit, draft.summary, planRequestId, "awaiting_approval");
+    const decision = await input.waitForAnswers(planRequestId);
+    if (decision[STUDIO_PLAN_ACTION_KEY] === "revise") {
+      const feedback = (decision[STUDIO_PLAN_FEEDBACK_KEY] ?? "").trim() || "Please revise the plan";
+      input.emit.agentSpeak("lead", `I will revise the plan: ${feedback}\n\n`);
+      draft = await draftPlan(feedback);
+      continue;
+    }
+    emitPlanDraft(input.emit, draft.summary, planRequestId, "approved");
+    input.emit.agentSpeak("lead", "Plan confirmed. I am handing the approved brief to @Alex.");
+    input.emit.agentDone("lead", draft.summary);
+    return { brief: draft.brief, summary: draft.summary, skipped, answers };
+  }
+
+  emitPlanDraft(input.emit, draft.summary, createRequestId(), "approved");
+  input.emit.agentSpeak("lead", "Revision limit reached. Handing the current plan to @Alex.");
+  input.emit.agentDone("lead", draft.summary);
+  return { brief: draft.brief, summary: draft.summary, skipped, answers };
+}

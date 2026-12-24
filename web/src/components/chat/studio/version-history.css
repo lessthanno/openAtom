@@ -1,0 +1,133 @@
+.oa-live-slot:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.oa-history li[data-selected="true"] {
+  border-color: #609aff;
+  background: #f3f8ff;
+}
+.oa-v-actions,
+.oa-archive-bar,
+.oa-version-dialog footer {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.oa-v-actions {
+  justify-content: flex-end;
+}
+.oa-studio .oa-v-actions button,
+.oa-archive-bar button,
+.oa-version-dialog button,
+.oa-archive [role="alert"] button {
+  font-size: 13px;
+  color: #393935;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 32px;
+}
+.oa-studio .oa-v-actions button:hover,
+.oa-archive-bar button:hover,
+.oa-version-dialog button:hover {
+  background: #0000000b;
+}
+.oa-studio .oa-v-actions button:disabled,
+.oa-version-dialog button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.oa-v-hint {
+  font-size: 12px;
+  margin: 0 4px 8px;
+  color: #62625c;
+}
+.oa-archive {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #f5f5f4;
+  min-height: 0;
+}
+.oa-archive iframe {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  align-self: center;
+  background: white;
+}
+.oa-archive-bar {
+  font-size: 13px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #dfdff4;
+  background: #f4f4ff;
+  color: #42449f;
+}
+.oa-archive-bar .oa-v-actions {
+  margin-left: auto;
+}
+.oa-archive > [role] {
+  margin: auto;
+  text-align: center;
+  font-size: 14px;
+}
+.oa-version-dialog {
+  margin: auto;
+  width: min(480px, 92vw);
+  padding: 24px;
+  border: 1px solid #dfdfdb;
+  box-shadow: 0 16px 68px #0002;
+  border-radius: 18px;
+  background: #fff;
+  color: #202020;
+}
+.oa-version-dialog::backdrop {
+  background: #19192855;
+}
+.oa-version-dialog h2 {
+  font-size: 19px;
+  font-weight: 650;
+  margin: 0;
+}
+.oa-version-dialog p {
+  font-size: 14px;
+  color: #555550;
+  line-height: 1.6;
+  margin: 12px 0;
+}
+.oa-version-dialog input {
+  width: 100%;
+  border: 1px solid #d7d7d4;
+  border-radius: 8px;
+  padding: 9px;
+  font-size: 13px;
+}
+.oa-version-dialog footer {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+.oa-version-dialog button:last-child {
+  background: #242424;
+  color: #fff;
+  padding: 8px 14px;
+}
+.oa-version-dialog button:last-child:hover {
+  background: #383838;
+}
+@media (max-width: 768px) {
+  .oa-v-actions button {
+    min-height: 38px;
+  }
+
+  .oa-archive-bar .oa-v-actions {
+    margin: 0;
+  }
+}

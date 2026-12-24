@@ -1,0 +1,384 @@
+import { PROBE_WORKSPACE_SOURCE } from "./browser-probe-workspace";
+
+export const BROWSER_DELIVERY_GATE_SOURCE =
+  PROBE_WORKSPACE_SOURCE +
+  String.raw`import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+
+const previewUrl = process.argv[2];
+const manifestPath = process.argv[3];
+const gateMode = process.argv[4] || "all";
+const evidence = {
+  version: 1,
+  previewUrl: previewUrl || "",
+  documentStatus: null,
+  visibleTextLength: 0,
+  bodyWidth: 0,
+  bodyHeight: 0,
+  mainVisibleTextLength: 0,
+  mainWidth: 0,
+  mainHeight: 0,
+  hydrated: false,
+  stuckLoading: [],
+  consoleErrors: [],
+  pageErrors: [],
+  requestFailures: [],
+  badResponses: [],
+  manifestFound: false,
+  manifestError: null,
+  interactions: [],
+  persistence: [],
+  downloads: [],
+};
+
+function compact(value) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, 800);
+}
+
+function isNonBlockingDevTransport(url) {
+  try {
+    const pathname = new URL(url).pathname;
+    return pathname === "/@vite/client" || pathname.startsWith("/@vite/") || pathname.startsWith("/@react-refresh") || pathname === "/@fs/" || pathname.startsWith("/node_modules/.vite/");
+  } catch {
+    return false;
+  }
+}
+
+function emit() {
+  const encoded = Buffer.from(JSON.stringify(evidence)).toString("base64url");
+  process.stdout.write("ATOMS_DELIVERY_EVIDENCE=" + encoded + "\n");
+}
+
+function replaceToken(value, token) {
+  if (typeof value === "string") return value.replaceAll("{{probeToken}}", token);
+  if (Array.isArray(value)) return value.map((item) => replaceToken(item, token));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replaceToken(item, token)]));
+  return value;
+}
+
+function readManifest() {
+  if (!manifestPath || !existsSync(manifestPath)) return null;
+  evidence.manifestFound = true;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    if (!manifest || manifest.version !== 1) throw new Error('version must be 1 (numeric). Use {"version":1,"interactions":[{"name":"...","steps":[{"action":"click","selector":"..."}],"expect":{"selector":"...","textIncludes":"..."}}]} with real selectors.');
+    for (const key of ["interactions", "persistence", "downloads"]) {
+      if (manifest[key] !== undefined && !Array.isArray(manifest[key])) throw new Error(key + " must be an array");
+    }
+    return manifest;
+  } catch (error) {
+    evidence.manifestError = compact(error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+async function requestJson(page, request) {
+  if (new URL(request.url,page.url()).origin !== new URL(page.url()).origin) throw new Error("Probe requests must stay on the isolated app origin");
+  return page.evaluate(async (input) => {
+    const response = await fetch(input.url, {
+      method: input.method || "GET",
+      headers: { "content-type": "application/json", ...(input.headers || {}) },
+      body: input.body === undefined ? undefined : JSON.stringify(input.body),
+      cache: "no-store",
+      redirect: "error",
+    });
+    const text = await response.text();
+    let data = text;
+    try {
+      data = JSON.parse(text);
+    } catch {}
+    return { ok: response.ok, status: response.status, data };
+  }, request);
+}
+
+async function resetPage(page, origin) {
+  await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
+}
+
+async function runInteractionStep(page, rawStep, token) {
+  const step = replaceToken(rawStep, token);
+  if (!step?.action || !step?.selector) throw new Error("each interaction step requires action and selector");
+  const target = page.locator(step.selector).first();
+  await target.waitFor({ state: "visible", timeout: 5_000 });
+  switch (step.action) {
+    case "click":
+      await target.click({ timeout: 5_000 });
+      return;
+    case "fill":
+      if (typeof step.value !== "string") throw new Error("fill steps require a string value");
+      await target.fill(step.value, { timeout: 5_000 });
+      return;
+    case "select":
+      if (typeof step.value !== "string") throw new Error("select steps require a string value");
+      await target.selectOption(step.value, { timeout: 5_000 });
+      return;
+    case "check":
+      await target.check({ timeout: 5_000 });
+      return;
+    case "press":
+      if (typeof step.value !== "string") throw new Error("press steps require a string value");
+      await target.press(step.value, { timeout: 5_000 });
+      return;
+    default:
+      throw new Error("unsupported interaction action: " + step.action);
+  }
+}
+
+async function assertInteractionExpectation(page, rawExpectation, token) {
+  const expectation = replaceToken(rawExpectation, token);
+  if (!expectation?.selector) throw new Error("expect.selector is required");
+  const expected = page.locator(expectation.selector).first();
+  await expected.waitFor({ state: "visible", timeout: 5_000 });
+  if (expectation.textIncludes) {
+    // The table can already exist when the save request is still pending.
+    const deadline = Date.now() + 15000;
+    while (true) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("expected text was not visible after interaction");
+      const text = await expected.innerText({ timeout: Math.min(remaining, 350) }).catch(() => "");
+      if (text.includes(expectation.textIncludes) && await expected.isVisible()) break;
+      await delay(Math.min(100, remaining));
+    }
+  }
+  if (expectation.hiddenSelector) {
+    await page.locator(expectation.hiddenSelector).first().waitFor({ state: "hidden", timeout: 5_000 });
+  }
+}
+
+if (!previewUrl) {
+  evidence.pageErrors.push("preview URL is required");
+  emit();
+  process.exit(0);
+}
+
+let browser;
+try {
+  const globalRoot = execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim();
+  const require = createRequire(import.meta.url);
+  const { chromium } = require(path.join(globalRoot, "playwright-core"));
+  browser = await chromium.launch({
+    executablePath: process.env.ATOMS_CHROMIUM_PATH || "/usr/bin/chromium",
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+  });
+  const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: true, viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  // The preview is inspected read-only. The probe route installed later
+  // permits writes on its own origin only.
+  await context.route("**/*", route => ["GET", "HEAD", "OPTIONS"].includes(route.request().method()) ? route.continue() : route.abort());
+  page.on("console", (message) => {
+    const text = compact(message.text());
+    // Chromium duplicates response failures as context-free console errors.
+    // The response listener below records the URL, status, and resource type,
+    // which is the evidence the assessor can classify safely.
+    if (message.type() === "error" && !/^Failed to load resource: the server responded with a status of \d+/i.test(text)) {
+      evidence.consoleErrors.push(text);
+    }
+  });
+  page.on("pageerror", (error) => evidence.pageErrors.push(compact(error.message)));
+  page.on("requestfailed", (request) => {
+    const url = request.url();
+    if (!isNonBlockingDevTransport(url) && ["document", "script", "stylesheet", "fetch", "xhr"].includes(request.resourceType())) {
+      evidence.requestFailures.push(compact(request.resourceType() + " " + request.method() + " " + new URL(url).pathname + " -> " + request.failure()?.errorText));
+    }
+  });
+  page.on("response", (response) => {
+    const request = response.request();
+    const resourceType = request.resourceType();
+    if (
+      !isNonBlockingDevTransport(response.url()) &&
+      response.status() >= 400 &&
+      ["document", "script", "stylesheet", "fetch", "xhr"].includes(resourceType)
+    ) {
+      evidence.badResponses.push(compact(resourceType + " " + request.method() + " " + new URL(response.url()).pathname + " -> " + response.status()));
+    }
+  });
+
+  const response = await page.goto(previewUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  evidence.documentStatus = response?.status() ?? null;
+  await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
+  await page
+    .waitForFunction(
+      () =>
+        [...document.querySelectorAll("*")].some((element) =>
+          Object.keys(element).some((key) => key.startsWith("__reactFiber$") || key.startsWith("__reactProps$"))
+        ),
+      undefined,
+      { timeout: 10_000 }
+    )
+    .catch(() => {});
+  // Collect readiness and dimensions from the same render. A page may use a
+  // plain div for the scene. Never infer content from body or navigation alone.
+  const content = await page.waitForFunction(() => {
+    const visible = (element) => {
+      if (element.closest('[hidden], [aria-hidden="true"]')) return false;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    };
+    const text = (element) => (element.innerText || "").replace(/\s+/g, " ").trim();
+    const landmarks = [...document.querySelectorAll("main, [role='main'], [data-testid='main-content']")];
+    let main = landmarks.find(element => visible(element) && text(element));
+    if (!landmarks.length) {
+      const chrome = "nav, header, footer, aside, [role=navigation], [role=banner], [role=contentinfo], [role=toolbar], [role=dialog], nextjs-portal";
+      const inContent = element => !element.closest(chrome) && visible(element);
+      const heading = [...document.querySelectorAll('h1,h2,[role=heading]')].find(el => inContent(el) && text(el));
+      for (let box = heading?.parentElement; box && box !== document.body; box = box.parentElement) {
+        if (visible(box) && [...box.querySelectorAll('button,input,select,textarea,[role=button]')].some(inContent)) {
+          main = box;
+          break;
+        }
+      }
+    }
+    if (!main) return false;
+    const loading = [main, ...main.querySelectorAll("*")].some(el =>
+      /^(?:loading(?:\s+.{0,80})?|please wait|starting)[.…]*$/i.test(text(el)) && visible(el)
+    );
+    if (loading) return false;
+    const rect = main.getBoundingClientRect();
+    return {
+      inferred: !landmarks.length,
+      mainVisibleTextLength: text(main).length,
+      mainWidth: Math.round(rect.width),
+      mainHeight: Math.round(rect.height),
+    };
+  }, undefined, { timeout: 10_000 }).then(handle => handle.jsonValue()).catch(error => {
+    if (error.name !== "TimeoutError") throw error;
+    return null;
+  });
+
+  const documentEvidence = await page.evaluate(() => {
+    const bodyRect = document.body?.getBoundingClientRect();
+    const visibleText = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+    const hydrated = [...document.querySelectorAll("*")].some((element) =>
+      Object.keys(element).some((key) => key.startsWith("__reactFiber$") || key.startsWith("__reactProps$"))
+    );
+    const stuckLoading = [...document.querySelectorAll("body *")]
+      .filter((element) => {
+        const text = (element.textContent || "").trim();
+        if (!/^(?:loading(?:\s+.{0,80})?|please wait|starting)[.…]*$/i.test(text)) return false;
+        const style = getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || "1") > 0 && rect.width > 0 && rect.height > 0;
+      })
+      .map((element) => (element.textContent || "").trim())
+      .slice(0, 12);
+    return {
+      visibleTextLength: visibleText.length,
+      bodyWidth: Math.round(bodyRect?.width || 0),
+      bodyHeight: Math.round(bodyRect?.height || 0),
+      hydrated,
+      stuckLoading,
+    };
+  });
+  Object.assign(evidence, documentEvidence);
+
+  const manifest = readManifest();
+  const needsProbes = manifest?.persistence?.length || (gateMode !== "persistence-only" && (manifest?.interactions?.length || manifest?.downloads?.length));
+  if (needsProbes) {
+    const origin = await startProbeWorkspace(manifestPath);
+    await protectProbeOrigin(page, origin);
+    await resetPage(page, origin);
+    // An inferred content region still needs a working UI interaction.
+    const needsInteraction = gateMode !== "persistence-only" || content?.inferred;
+    for (const probe of needsInteraction ? manifest.interactions || [] : []) {
+      const result = { name: compact(probe?.name || "interaction"), ok: false };
+      const token = "atoms_probe_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+      try {
+        await resetPage(page, origin);
+        if (Array.isArray(probe?.steps) && probe.steps.length > 0) {
+          for (const step of probe.steps) await runInteractionStep(page, step, token);
+        } else {
+          if (!probe?.selector) throw new Error("selector or non-empty steps are required");
+          await runInteractionStep(page, { action: "click", selector: probe.selector }, token);
+        }
+        await assertInteractionExpectation(page, probe.expect, token);
+        result.ok = true;
+      } catch (error) {
+        result.detail = compact(error instanceof Error ? error.message : error);
+      }
+      evidence.interactions.push(result);
+    }
+
+    for (const probe of manifest.persistence || []) {
+      const result = { name: compact(probe?.name || "persistence"), ok: false };
+      const token = "atoms_probe_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+      try {
+        if (!probe?.write?.url || !probe?.read?.url || !probe?.cleanup?.url) {
+          throw new Error("write, read, and cleanup requests are required");
+        }
+        if (![probe.cleanup.url, JSON.stringify(probe.cleanup.body)].some(value => value?.includes("{{probeToken}}"))) {
+          throw new Error("cleanup must target this exact {{probeToken}} in its URL or body");
+        }
+        if (!JSON.stringify(probe.write).includes("{{probeToken}}")) throw new Error("write must include {{probeToken}}");
+        try {
+          const write = await requestJson(page, replaceToken(probe.write, token));
+          if (!write.ok) throw new Error("write returned HTTP " + write.status);
+          await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+          await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
+          const read = await requestJson(page, replaceToken(probe.read, token));
+          if (!read.ok) throw new Error("read after refresh returned HTTP " + read.status);
+          if (!existsSync(path.join(isolated.dir, "pgdata", "PG_VERSION"))) throw new Error("Missing isolated PGlite disk storage after the write");
+          if (!JSON.stringify(read.data).includes(token)) throw new Error("read after refresh did not contain the probe token");
+        } finally {
+          const cleanup = await requestJson(page, replaceToken(probe.cleanup, token));
+          if (!cleanup.ok) throw new Error("cleanup returned HTTP " + cleanup.status);
+        }
+        result.ok = true;
+      } catch (error) {
+        result.detail = compact(error instanceof Error ? error.message : error);
+      }
+      evidence.persistence.push(result);
+    }
+
+    for (const probe of needsInteraction ? manifest.downloads || [] : []) {
+      const result = { name: compact(probe?.name || "download"), ok: false };
+      try {
+        if (!probe?.selector) throw new Error("selector is required");
+        const [download] = await Promise.all([
+          page.waitForEvent("download", { timeout: 8_000 }),
+          page.locator(probe.selector).first().click({ timeout: 5_000 }),
+        ]);
+        const filename = download.suggestedFilename();
+        if (probe.filenamePattern && !new RegExp(probe.filenamePattern).test(filename)) {
+          throw new Error("download filename did not match " + probe.filenamePattern);
+        }
+        const downloadedPath = await download.path();
+        const bytes = downloadedPath ? statSync(downloadedPath).size : 0;
+        if (bytes <= 0) throw new Error("downloaded file was empty");
+        if (probe.contentIncludes) {
+          const expectedContent = String(replaceToken(probe.contentIncludes, ""));
+          const downloadedContent = downloadedPath ? readFileSync(downloadedPath, "utf8") : "";
+          if (!downloadedContent.includes(expectedContent)) throw new Error("downloaded file did not contain required business data");
+        }
+        result.ok = true;
+        result.filename = filename;
+        result.bytes = bytes;
+      } catch (error) {
+        result.detail = compact(error instanceof Error ? error.message : error);
+      }
+      evidence.downloads.push(result);
+    }
+  }
+
+  // Only a real browser probe can qualify an inferred region.
+  if (content && (!content.inferred || evidence.interactions.some(probe => probe.ok) || evidence.downloads.some(probe => probe.ok))) {
+    evidence.mainVisibleTextLength = content.mainVisibleTextLength;
+    evidence.mainWidth = content.mainWidth;
+    evidence.mainHeight = content.mainHeight;
+  }
+  await context.close();
+} catch (error) {
+  evidence.pageErrors.push(compact(error instanceof Error ? error.message : error));
+} finally {
+  discardProbeWorkspace();
+  if (browser) await browser.close().catch(() => {});
+  evidence.consoleErrors = [...new Set(evidence.consoleErrors)].slice(0, 20);
+  evidence.pageErrors = [...new Set(evidence.pageErrors)].slice(0, 20);
+  evidence.requestFailures = [...new Set(evidence.requestFailures)].slice(0, 20);
+  evidence.badResponses = [...new Set(evidence.badResponses)].slice(0, 20);
+  emit();
+}
+`;

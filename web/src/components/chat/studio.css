@@ -1,0 +1,200 @@
+/* Residual studio rules that Tailwind cannot own cleanly:
+   keyframes, JS-driven resize state, markdown inline-style overrides, scrollbars. */
+
+@keyframes x-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes x-studio-run-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes x-studio-progress-pulse {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+@keyframes x-sse-phase-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes x-studio-live-shimmer {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -80% 0;
+  }
+}
+
+@keyframes studio-h5-sheet-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes x-inline-alert-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.studio-workspace.is-resizing,
+.studio-workspace.is-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.studio-workspace.is-resizing .studio-chat-aside {
+  transition: none !important;
+}
+
+.studio-workspace.is-resizing iframe {
+  pointer-events: none !important;
+}
+
+.studio-chat-aside {
+  transition:
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease-out,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 160ms ease-out;
+}
+
+.x-msgs-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  overscroll-behavior: contain;
+}
+
+.x-msgs-scroll:hover,
+.x-msgs-scroll.is-scrolling {
+  scrollbar-color: rgba(28, 25, 23, 0.38) transparent;
+}
+
+.x-msgs-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.x-msgs-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.x-msgs-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 6px;
+  min-height: 32px;
+}
+
+.x-msgs-scroll:hover::-webkit-scrollbar-thumb,
+.x-msgs-scroll.is-scrolling::-webkit-scrollbar-thumb {
+  background: rgba(28, 25, 23, 0.32);
+}
+
+.studio-conversation-content .x-sse-response,
+.studio-conversation-content .x-sse-response :is(p, li) {
+  color: #454543 !important;
+  font-size: 16px !important;
+  line-height: 24px !important;
+  text-wrap: wrap !important;
+}
+
+.studio-conversation-content .x-sse-response p {
+  margin: 0 0 0.8em !important;
+}
+
+.studio-conversation-content .x-sse-response p:last-child {
+  margin-bottom: 0 !important;
+}
+
+.studio-conversation-content .x-studio-activity-list .x-studio-activity-narrative .x-md p {
+  color: inherit !important;
+  line-height: 24px !important;
+  text-wrap: wrap !important;
+}
+
+.x-studio-activity-narrative .x-md p code {
+  font: 600 12px/26px Menlo, monospace !important;
+  margin-inline: 3.5px;
+  background: #efefed !important;
+  color: #454544 !important;
+  border: none !important;
+  padding: 5px 8px !important;
+  border-radius: 6px !important;
+}
+
+.x-studio-live-tail-text {
+  color: transparent;
+  background: linear-gradient(
+    100deg,
+    var(--text-tertiary) 0%,
+    var(--text-tertiary) 34%,
+    var(--text-secondary) 48%,
+    var(--text-tertiary) 62%,
+    var(--text-tertiary) 100%
+  );
+  background-position: 180% 0;
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: x-studio-live-shimmer 2.4s ease-in-out infinite;
+}
+
+.studio-conversation-skeleton-label,
+.studio-conversation-skeleton-line {
+  background: linear-gradient(90deg, var(--border-hover) 25%, var(--text-placeholder) 50%, var(--border-hover) 75%);
+  background-size: 200% 100%;
+  animation: x-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-conversation-skeleton,
+  .studio-conversation-content,
+  .studio-chat-aside,
+  .studio-pane-separator::before {
+    transition: none !important;
+  }
+
+  .studio-conversation-skeleton-label,
+  .studio-conversation-skeleton-line,
+  .x-studio-activity-spinner,
+  .x-studio-preview-loading-spinner,
+  .x-studio-preview-refresh.is-busy svg,
+  .x-sse-phase,
+  .x-studio-live-tail-text,
+  .x-streaming-cursor {
+    animation: none !important;
+  }
+
+  .x-studio-live-tail-text {
+    color: var(--text-tertiary);
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}

@@ -1,0 +1,295 @@
+@import "tailwindcss";
+@source "../../../packages/decision-ui/src";
+
+@font-face {
+  font-family: "Tavi Inter";
+  src: url("/brand/inter.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme {
+  --color-paper: #f7f7f5;
+  --color-panel: #f6f6f5;
+  --color-ink: #17171b;
+  --color-ink-2: #505966;
+  --color-ink-3: #6b7380;
+  --color-ink-4: #8b93a1;
+  --color-ink-5: #a0a7b4;
+  --color-accent-main: #213fe0;
+  --color-accent-deep: #2942ad;
+  --color-hair: #d5d9e2;
+}
+
+:root {
+  --app-h: 100dvh;
+  --accent: #213fe0;
+  --accent-light: #ebefff;
+  --bg-primary: #ffffff;
+  --bg-surface-hover: #f6f7fb;
+  --border: #d5d9e2;
+  --border-strong: #c5cbd6;
+  --border-subtle: #e7e8ec;
+  --danger-subtle: #fbeeea;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --glass-blur: 20px;
+  --glass-surface: rgba(255, 255, 255, 0.86);
+  --info: #213fe0;
+  --radius-sm: 8px;
+  --shadow-xs: 0 1px 2px rgba(30, 37, 62, 0.04);
+  --shadow-md: 0 4px 8px rgba(30, 37, 62, 0.06), 0 2px 4px rgba(30, 37, 62, 0.03);
+  --shadow-lg: 0 12px 24px rgba(30, 37, 62, 0.08), 0 4px 8px rgba(30, 37, 62, 0.04);
+  --success: #186344;
+  --warning: #b45309;
+}
+
+:root {
+  --bg-page: #f7f7f5;
+  --bg-sidebar: #f6f6f5;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f2f3f6;
+  --bg-muted: #e7e8ec;
+
+  --text-primary: #17171b;
+  --text-secondary: #505966;
+  --text-tertiary: #6b7380;
+  --text-placeholder: #8b93a1;
+  --text-inverse: #f7f7ff;
+
+  --brand: #213fe0;
+
+  --border-default: #d5d9e2;
+
+  --danger: #923229;
+
+  --text-sm-size: 13px;
+  --text-sm-line: 1.5;
+  --text-xs-size: 12px;
+  --text-xs-line: 1.4;
+
+  --text-md: 14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  --border-color: #d5d9e2;
+  --border-hover: #c5cbd6;
+
+  --focus-ring: 0 0 0 3px rgba(33, 63, 224, 0.2);
+}
+
+:root {
+  --shadow-sm: 0 1px 3px rgba(28, 25, 23, 0.06), 0 1px 2px rgba(28, 25, 23, 0.03);
+
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  --sidebar-width: 232px;
+
+  --font-sans: "Tavi Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  overflow-x: hidden;
+  line-height: 1.5;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+::selection {
+  background: #ebefff;
+  color: #17171b;
+}
+
+textarea,
+input {
+  caret-color: var(--brand);
+}
+
+a {
+  color: inherit;
+}
+
+.sidebar {
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
+  max-width: var(--sidebar-width);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  background: var(--bg-sidebar);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  z-index: 20;
+  overflow-y: hidden;
+  overflow-x: hidden;
+  transition:
+    width 180ms var(--ease-out),
+    min-width 180ms var(--ease-out),
+    max-width 180ms var(--ease-out),
+    padding 180ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 7px 14px;
+  border-radius: var(--radius-md);
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  border: none;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+  letter-spacing: -0.01em;
+}
+.btn-primary:hover {
+  opacity: 0.88;
+}
+.btn-primary:active {
+  opacity: 0.75;
+}
+.btn-primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 450;
+  padding: 7px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    border-color 100ms ease;
+  letter-spacing: -0.01em;
+}
+.btn-secondary:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-hover);
+}
+
+.input {
+  width: 100%;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 400;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+  letter-spacing: -0.01em;
+}
+.input:focus {
+  border-color: var(--text-tertiary);
+  box-shadow: 0 0 0 3px rgba(28, 25, 23, 0.06);
+}
+.input::placeholder {
+  color: var(--text-placeholder);
+}
+
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  transition: border-color 120ms ease;
+}
+.card:hover {
+  border-color: var(--border-hover);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 450;
+  padding: 3px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  letter-spacing: -0.01em;
+  transition: all 100ms;
+}
+.tag:hover {
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.divider {
+  border: none;
+  border-top: 1px solid rgba(28, 25, 23, 0.07);
+  margin: 8px 0;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: var(--radius-full);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-hover);
+}

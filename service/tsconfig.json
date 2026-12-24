@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    // `nodenext` (paired on both options) is the resolver the rest of this
+    // workspace standardised on (`tsconfig.base.json`). It is required here
+    // for two reasons:
+    //  1. It honours `package.json#exports`, so viem→ox resolves to ox's
+    //     published `_types/*.d.ts` declarations instead of the raw `.ts`
+    //     sources (ox ≥0.14 ships `Foo.ts` and `Foo/` redirect folders
+    //     side-by-side; the legacy `node` resolver would pick the `.ts`
+    //     source, drag in `window` / `AuthenticatorAssertionResponse` and
+    //     force `DOM` into the lib of this server-only project).
+    //  2. Unlike the stricter `node16`, `nodenext` on TS ≥5.7 models Node
+    //     22+'s `require(esm)` correctly, so `import x from "esm-only-pkg"`
+    //     from this CJS service (e.g. `@atoms-demo/harness`, `bs58`,
+    //     `redlock-universal`) does not falsely error out.
+    // Emit stays CJS because `service/package.json` has no
+    // `"type": "module"`, so TypeScript classifies every `.ts` as CJS.
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "outDir": "dist",
+    "rootDir": "src",
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "rewriteRelativeImportExtensions": true,
+    "esModuleInterop": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "declaration": false,
+    "sourceMap": true,
+    "baseUrl": "./src",
+    "paths": {
+      "@/*": ["*"]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@atoms-demo/e2b-sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:template": "node build.mts"
+  },
+  "dependencies": {
+    "dotenv": "^17.4.2",
+    "e2b": "^2.19.0"
+  }
+}

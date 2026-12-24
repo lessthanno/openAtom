@@ -1,0 +1,244 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+/// Anonymous visitor. The browser holds a signed token with this id.
+model User {
+  id            String         @id @default(cuid())
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  agents        Agent[]
+  buildSessions BuildSession[]
+
+  @@map("users")
+}
+
+/// A generated web app. DRAFT until it is published.
+model Agent {
+  id          String      @id @default(cuid())
+  slug        String      @unique
+  name        String
+  description String      @db.Text
+  icon        String      @default("?")
+  tags        String      @default("") @db.VarChar(1000)
+  productType String      @default("web")
+  /// Build specification written by the planner. Internal.
+  skillMd     String      @db.LongText
+  publicId    Int         @unique @default(autoincrement())
+  deployedUrl String?     @db.Text
+  /// Stable across re-deploys.
+  flyAppName  String?     @db.VarChar(80)
+  /// Studio session id; stable across sandbox lifetimes.
+  sid         String?     @unique @db.VarChar(32)
+  status      AgentStatus @default(DRAFT)
+  version     String      @default("1.0.0")
+  creatorId   String
+  creator     User        @relation(fields: [creatorId], references: [id])
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  publishedAt DateTime?
+  sourceType  String?
+
+  versions       AgentVersion[]
+  appSnapshots   AppSnapshot[]
+  buildSessionId String?        @unique
+  buildSession   BuildSession?  @relation("AgentBuildSession", fields: [buildSessionId], references: [id])
+
+  @@index([creatorId])
+  @@index([status])
+  @@map("agents")
+}
+
+model AgentVersion {
+  id      String @id @default(cuid())
+  agentId String
+  agent   Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  version  String
+  message  String  @db.Text
+  skillMd  String? @db.LongText
+  authorId String?
+
+  appSnapshotId     String?
+  appSnapshot       AppSnapshot? @relation(fields: [appSnapshotId], references: [id], onDelete: SetNull)
+  sourceLineageId   String?      @db.VarChar(191)
+  sourceRevision    Int?
+  sourceContentHash String?      @db.VarChar(64)
+  sourceVerifiedAt  DateTime?    @db.DateTime(3)
+  sourceEvidence    String?      @db.VarChar(64)
+
+  createdAt DateTime @default(now())
+
+  @@index([agentId])
+  @@index([appSnapshotId], map: "idatoms_versions_snapshot")
+  @@map("agent_versions")
+}
+
+model BuildSession {
+  id     String @id // frontend-generated sid (12-char hex)
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  buildType String @default("agent") // "agent" | "app"
+
+  // Chat history — array of { role, content }
+  history         Json @default("[]")
+  historyRevision Int  @default(0)
+
+  // Built agent reference (null if not yet built)
+  builtAgentId     String?
+  builtAgentSlug   String?
+  builtAgentName   String?
+  builtAgentDesc   String? @db.Text
+  builtAgentUrl    String?
+  // Active runtime session id for web studio sandbox resume.
+  runtimeSessionId String?
+  // Minimal runtime checkpoint for Studio builder resume.
+  runtimeState     Json?
+
+  // Title for sidebar display (agent name or first user message)
+  title String @default("") @db.VarChar(200)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  sourceLineageId       String? @db.VarChar(191)
+  sourceRevisionCounter Int     @default(0)
+
+  /**
+   * All snapshots taken during this build session (replaces Agent.appSnapshots
+   * as the canonical link). Newest first via @@index on AppSnapshot.
+   */
+  appSnapshots          AppSnapshot[]
+  studioBuildExecutions StudioBuildExecution[]
+  /**
+   * 1:1 — populated when this BuildSession is published to the store.
+   */
+  publishedAgent        Agent?                 @relation("AgentBuildSession")
+
+  @@index([userId, updatedAt])
+  @@index([sourceLineageId], map: "idx_build_sessions_source_lineage")
+  @@map("build_sessions")
+}
+
+model StudioBuildExecution {
+  executionId        String             @id @db.VarChar(191)
+  buildSessionId     String             @db.VarChar(191)
+  buildSession       BuildSession       @relation(fields: [buildSessionId], references: [id], onDelete: Cascade)
+  status             String             @default("AWAITING_RUNTIME") @db.VarChar(32)
+  revision           Int                @default(0)
+  checkpoint         Json?
+  leaseOwner         String?            @db.VarChar(191)
+  leaseExpiresAt     DateTime?          @db.DateTime(3)
+  settlement         Json?
+  settlementRevision Int                @default(0)
+  terminalEventId    String?            @db.VarChar(191)
+  settledAt          DateTime?          @db.DateTime(3)
+  createdAt          DateTime           @default(now()) @db.DateTime(3)
+  updatedAt          DateTime           @updatedAt @db.DateTime(3)
+  events             StudioBuildEvent[]
+
+  @@unique([terminalEventId], map: "uniq_studio_build_terminal_event")
+  @@index([buildSessionId, updatedAt], map: "idx_studio_build_session_updated")
+  @@index([status, leaseExpiresAt], map: "idx_studio_build_status_lease")
+  @@map("studio_build_executions")
+}
+
+model StudioBuildEvent {
+  eventId     String               @id @db.VarChar(191)
+  executionId String               @db.VarChar(191)
+  execution   StudioBuildExecution @relation(fields: [executionId], references: [executionId], onDelete: Cascade)
+  sequence    Int
+  type        String               @db.VarChar(64)
+  payload     Json
+  occurredAt  DateTime             @db.DateTime(3)
+
+  @@unique([executionId, sequence], map: "uniq_studio_build_event_sequence")
+  @@index([executionId, occurredAt], map: "idx_studio_build_event_replay")
+  @@map("studio_build_events")
+}
+
+model AppSnapshot {
+  id             String        @id @default(cuid())
+  /**
+   * Legacy link — kept nullable for the migration window. New writes
+   * populate buildSessionId; agentId is only filled at publish time.
+   */
+  agentId        String?
+  agent          Agent?        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  /**
+   * Canonical owner — every snapshot belongs to a BuildSession (DRAFT or
+   * PUBLISHED). Restore looks up snapshots by buildSessionId.
+   */
+  buildSessionId String?
+  buildSession   BuildSession? @relation(fields: [buildSessionId], references: [id], onDelete: Cascade)
+
+  /**
+   * tar.gz of /home/user/app (excludes node_modules / .next / pgdata / .harness-runtime)
+   */
+  archive        Bytes  @db.LongBlob
+  archiveSize    Int // Byte size, used by lists and diagnostics
+  /**
+   * Legacy source marker kept to match the live DB schema.
+   */
+  snapshotSource String @default("git") @db.VarChar(16)
+
+  /**
+   * Why this snapshot was taken, for diagnostics. Example: "deploy @ 2026-04-19 06:38"
+   */
+  note String? @db.VarChar(200)
+
+  /// The request that produced this version, shown in the version list.
+  summary String? @db.VarChar(200)
+
+  sourceLineageId String?        @db.VarChar(191)
+  sourceRevision  Int?
+  contentHash     String?        @db.VarChar(64)
+  verifiedAt      DateTime?      @db.DateTime(3)
+  sourceEvidence  String?        @db.VarChar(64)
+  agentVersions   AgentVersion[]
+
+  createdAt DateTime @default(now())
+
+  @@index([agentId, createdAt])
+  @@index([buildSessionId, createdAt])
+  @@map("app_snapshots")
+}
+
+model DecisionAnswer {
+  id         String   @id @default(cuid())
+  sessionId  String   @map("session_id")
+  decisionId String   @map("decision_id")
+  question   String   @db.Text
+  options    Json
+  userChoice Json     @map("user_choice")
+  answeredAt DateTime @default(now()) @map("answered_at")
+
+  @@index([sessionId, decisionId])
+  @@map("decision_answers")
+}
+
+enum AgentStatus {
+  DRAFT
+  BUILDING
+  PUBLISHED
+  SUSPENDED
+}
+
+/// Self-contained source export. No relation to the draft retention queue.
+/// Only a digest of the capability is stored, never the URL token itself.
+model VersionShare {
+  tokenHash String   @id @db.Char(64)
+  title     String   @db.VarChar(160)
+  label     String   @db.VarChar(32)
+  archive   Bytes    @db.LongBlob
+  createdAt DateTime @default(now())
+
+  @@map("version_shares")
+}

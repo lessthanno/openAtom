@@ -1,0 +1,265 @@
+.oa-history {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  padding: 0;
+  background: white;
+  color: #222;
+  width: min(480px, 100vw);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  box-shadow: 5px 0 36px #15244812;
+  overflow: hidden;
+}
+.oa-history[open] {
+  display: flex;
+  flex-direction: column;
+}
+.oa-history::backdrop {
+  background: #10182142;
+}
+.oa-history header {
+  padding: 20px 22px 12px;
+}
+.oa-history h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 620;
+}
+.oa-history p {
+  font-size: 14px;
+  color: #595d66;
+  padding: 12px 16px;
+}
+.oa-history-tab {
+  display: flex;
+  padding-left: 22px;
+  border-bottom: 1px solid #ebebef;
+}
+.oa-history-tab strong {
+  font-size: 14px;
+  color: #246feb;
+  border-bottom: 2px solid currentColor;
+  padding: 12px 1px;
+}
+.oa-history ol {
+  margin: 0;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.oa-history li {
+  position: relative;
+  list-style: none;
+  border: 1px solid #e6e7ea;
+  border-radius: 14px;
+  margin-bottom: 8px;
+  min-height: 111px;
+  overflow: hidden;
+}
+.oa-history .oa-v-actions {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  gap: 0;
+}
+.oa-history .oa-v-actions button {
+  padding: 4px 7px;
+}
+.oa-history .oa-v-choose {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 14px;
+  min-height: 109px;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: #222;
+}
+.oa-history .oa-v-choose:focus-visible {
+  outline-offset: -4px;
+}
+.oa-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 126px;
+  height: 70px;
+  background: #edeff3;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.oa-thumb span {
+  display: none;
+  position: absolute;
+  inset: 0;
+  place-items: center;
+  background: #11192899;
+  color: white;
+  font-size: 13px;
+}
+.oa-v-choose:is(:hover, :focus-visible) .oa-thumb span {
+  display: grid;
+}
+.oa-revision {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 14px;
+}
+.oa-revision strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.oa-revision small,
+.oa-revision time {
+  font-size: 12px;
+  color: #717580;
+  line-height: 17px;
+}
+.oa-revision b {
+  background: #e4edfc;
+  color: #255cba;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-weight: 500;
+}
+.oa-history .oa-dismiss,
+.oa-version-dialog .oa-dismiss {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  font-size: 23px;
+  line-height: 1;
+  color: #585b66;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  width: 34px;
+  height: 34px;
+}
+.oa-version-dialog .oa-preview-first {
+  margin-right: auto;
+  color: #246feb;
+  padding-inline: 0;
+}
+.oa-version-dialog {
+  min-height: 208px;
+  box-sizing: border-box;
+}
+.oa-version-dialog footer {
+  margin-top: 26px;
+}
+.oa-version-dialog footer button:last-child,
+.oa-studio .oa-header .oa-restore-top {
+  color: white;
+  background: #226ae8;
+}
+.oa-studio .oa-header .oa-publish {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.oa-studio .oa-header :is(.oa-share-top, .oa-restore-top) {
+  white-space: pre;
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 13px;
+  border: 1px solid #0001;
+  border-radius: 9px;
+}
+.oa-studio .oa-header .oa-share-top {
+  background: white;
+}
+.oa-archive-bar {
+  justify-content: center;
+  padding: 6px 0;
+  background: #fff;
+  border-bottom: 1px solid #eee;
+  gap: 0;
+}
+.oa-archive-bar button {
+  background: #226ae8;
+  color: white;
+  border-radius: 9px 0 0 9px;
+}
+.oa-archive-bar button + button {
+  border-radius: 0 9px 9px 0;
+  border-left: 1px solid #ffffff55;
+}
+.oa-archive-bar button:hover,
+.oa-version-dialog footer button:last-child:hover {
+  background: #1155bf;
+}
+.oa-source {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.oa-source > div,
+.oa-source > aside {
+  display: flex;
+  min-width: 0;
+}
+.oa-source > div {
+  flex: 1;
+  flex-direction: column;
+}
+.oa-code-note {
+  margin: auto;
+  padding: 14px;
+  font-size: 14px;
+}
+.oa-code-path {
+  display: none;
+}
+@media (max-width: 740px) {
+  .oa-restore-top span,
+  .oa-source > aside {
+    display: none;
+  }
+  .oa-code-path {
+    display: block;
+    margin: 8px;
+    padding: 8px;
+    border-radius: 9px;
+  }
+  .oa-thumb {
+    width: 22vw;
+    height: 60px;
+  }
+  .oa-history .oa-v-choose {
+    gap: 9px;
+    align-items: flex-start;
+  }
+  .oa-history .oa-v-actions button {
+    font-size: 12px;
+    padding: 0 4px;
+    min-height: 30px;
+  }
+  .oa-history li {
+    min-height: 132px;
+  }
+  .oa-history .oa-v-choose {
+    padding-bottom: 34px;
+  }
+  .oa-version-dialog {
+    padding: 20px 16px;
+  }
+  .oa-version-dialog footer {
+    gap: 3px;
+  }
+  .oa-version-dialog button {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+}

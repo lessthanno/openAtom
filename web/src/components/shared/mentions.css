@@ -1,0 +1,80 @@
+.oa-mention-input {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  outline: none;
+  cursor: text;
+  text-align: left;
+}
+.oa-mention-input:empty::before {
+  content: attr(data-placeholder);
+  color: #9b9b98;
+  pointer-events: none;
+}
+.oa-mention-input[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.oa-mention {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+  padding: 1px 7px 1px 4px;
+  border-radius: 8px;
+  background: #edf0fa;
+  color: #37466a;
+  vertical-align: middle;
+  font-size: 0.92em;
+  line-height: 22px;
+  font-weight: 500;
+}
+.oa-mention[data-agent="impl"] {
+  background: #ffefe4;
+  color: #994414;
+}
+.oa-mention[data-agent="designer"] {
+  background: #f2eaff;
+  color: #613594;
+}
+.oa-mention[data-agent="check"] {
+  background: #e3f5ec;
+  color: #146444;
+}
+.oa-mention img {
+  display: block;
+  width: 19px;
+  height: 19px;
+  object-fit: contain;
+}
+.oa-mention .oa-mention-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  margin-right: -4px;
+  padding: 0;
+  border-radius: 6px;
+}
+.oa-mention-remove::before {
+  content: "×";
+  font: 16px/1 system-ui;
+}
+.oa-mention-remove:hover {
+  background: #0001;
+}
+.oa-agent-trigger {
+  border: none;
+  background: none;
+  border-radius: 50%;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+}
+.oa-agent-trigger:hover {
+  box-shadow: 0 0 0 3px #0001;
+}

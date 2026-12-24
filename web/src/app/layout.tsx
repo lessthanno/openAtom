@@ -1,0 +1,32 @@
+import type { Metadata, Viewport } from "next";
+import "./globals.css";
+import { PRODUCT_NAME } from "@/lib/agentIdentity";
+import { KeyboardOffsetSync } from "@/components/shared/KeyboardOffsetSync";
+import { ToastProvider } from "@/lib/providers/ToastWrapper";
+
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#f7f7f5" };
+
+export const metadata: Metadata = {
+  icons: {
+    icon: [
+      { url: "/brand/identity/favicon.ico", sizes: "32x32" },
+      { url: "/brand/identity/favicon.svg", type: "image/svg+xml" },
+    ],
+    apple: "/brand/identity/apple-touch-icon.png",
+  },
+  title: { default: `${PRODUCT_NAME} · Describe a need, get a working app`, template: `%s · ${PRODUCT_NAME}` },
+  description: "Describe what you need in a sentence. Agents plan, design, code, and verify a web app you can use and save data in.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <body>
+        <ToastProvider>
+          <KeyboardOffsetSync />
+          {children}
+        </ToastProvider>
+      </body>
+    </html>
+  );
+}

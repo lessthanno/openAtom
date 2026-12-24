@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" font-family="Arial,sans-serif" font-size="11" text-anchor="middle"><rect width="360" height="200" fill="#f8f3e4"/><circle cx="267" cy="93" r="46" fill="#ff663a"/>
+    <g fill="#0e4696" text-anchor="start" font-family="Georgia,serif" font-size="35" font-style="italic"><text x="24" y="54">Island</text><text x="24" y="86">Getaway</text></g>
+    <path fill="#609cdb" d="M0 153Q78 100 140 122T275 112T360 98V200H0Z"/>
+    <path fill="#0b54b3" d="M0 122Q83 109 149 146T277 144T360 109V200H0Z"/>
+    <path fill="#0b326f" d="M0 163Q76 186 173 166T360 161V200H0Z"/>
+    <path stroke="white" stroke-width="2" fill="none" d="M0 150q34 -9 72 5m86 25q49 -13 105 -10m33 -31 45 -16"/>
+    <path fill="#fff" d="M220 131h39l-8 6h-26Zm19 -4v-31l-17 31Zm4 -23v23h12Z"/></svg>

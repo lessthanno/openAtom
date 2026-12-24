@@ -1,0 +1,33 @@
+{
+  "name": "@atoms-demo/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port ${WEB_PORT:-3600}",
+    "build": "next build",
+    "start": "next start --port ${WEB_PORT:-3600}",
+    "type-check": "next typegen && tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@atoms-demo/decision-primitive": "workspace:*",
+    "@atoms-demo/decision-ui": "workspace:*",
+    "@atoms-demo/harness": "workspace:*",
+    "next": "^16.2.6",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.2.2",
+    "@types/node": "^22.10.5",
+    "@types/react": "^19.0.4",
+    "@types/react-dom": "^19.0.2",
+    "happy-dom": "^20.0.0",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^4.2.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

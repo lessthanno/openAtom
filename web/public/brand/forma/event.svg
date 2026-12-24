@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" font-family="Arial,sans-serif" font-size="11" text-anchor="middle"><rect width="360" height="200" fill="#f8ac65"/><circle cx="180" cy="118" r="82" fill="#ffde8b"/>
+    <path d="M0 140 84 88 194 151 278 100 360 133V200H0Z" fill="#dc5029"/>
+    <path d="M0 173 119 136 180 164 299 113 360 158V200H0Z" fill="#451f35"/>
+    <text x="180" y="86" font-size="32" fill="#42182b" font-family="serif" font-weight="900">Sunset Fest</text>
+    <text x="180" y="108" letter-spacing="4" fill="#42182b">SUNSET FEST</text></svg>

@@ -1,0 +1,60 @@
+# Production stack. Only Caddy publishes 80/443. MySQL and Redis stay internal.
+name: atoms-demo-prod
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env, for example 1-2-3-4.sslip.io}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [web, service]
+  web:
+    image: ${IMAGE_PREFIX:-atoms-demo}-web:${IMAGE_TAG:-latest}
+    build: { context: .., target: web }
+    restart: unless-stopped
+  service:
+    image: ${IMAGE_PREFIX:-atoms-demo}-service:${IMAGE_TAG:-latest}
+    build: { context: .., target: service }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: mysql://atoms:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}@mysql:3306/atoms_demo
+      REDIS_URL: redis://redis:6379
+      API_PORT: "3601"
+      API_CORS_ORIGINS: https://${SITE_ADDRESS}
+    # Give in-flight builds time to write checkpoints.
+    stop_grace_period: 30s
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: atoms_demo
+      MYSQL_USER: atoms
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    # Small hosts: disable performance_schema to save about 200MB.
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --performance-schema=OFF --max-allowed-packet=256M
+    volumes: ["mysql:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD-SHELL", 'mysqladmin ping -h 127.0.0.1 -uatoms -p"$$MYSQL_PASSWORD" --silent']
+      interval: 5s
+      retries: 40
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+volumes:
+  caddy:
+  mysql:
+  redis:

@@ -1,0 +1,12 @@
+{$SITE_ADDRESS} {
+	# Do not compress or buffer API responses, or build progress arrives late.
+	handle /api/* {
+		reverse_proxy service:3601 {
+			flush_interval -1
+		}
+	}
+	handle {
+		encode zstd gzip
+		reverse_proxy web:3600
+	}
+}

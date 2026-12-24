@@ -1,0 +1,70 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it, expect } from "vitest";
+import { excludeStudioData, resetStudioSource } from "@/modules/app/snapshots/source-reset";
+import { confirmSandboxLoss, isConfirmedSandboxLoss } from "@/modules/app/studio-sandbox-recovery";
+import { redisLogTerminalStatus } from "@/modules/app/turn/turn-lifecycle";
+import { validateStudioCheckpointSnapshot } from "@/modules/app/studio-checkpoint-recovery";
+import { dispatchStudioSandboxTool } from "@/lib/agent-loop/sandbox-tools";
+import { SessionService } from "@/modules/session/session.service";
+
+it("restores code while keeping current data even with a legacy archive containing pgdata", () => {
+  const root = mkdtempSync(join(tmpdir(), "source-restore-test-"));
+  const run = (cmd: string) => execFileSync("bash", ["-ec", cmd], { cwd: root });
+  try {
+    for (const d of ["old/app", "app"]) mkdirSync(join(root, d, "pgdata"), { recursive: true });
+    writeFileSync(join(root, "old/app/page.tsx"), "v1");
+    writeFileSync(join(root, "old/app/pgdata/rows"), "stale data");
+    writeFileSync(join(root, "app/pgdata/rows"), "saved rows");
+    writeFileSync(join(root, "app/.old-cache"), "stale");
+    run("tar -czf version.tgz -C old app");
+    const reset = resetStudioSource.replaceAll("/home/user/app", "./app");
+    expect(reset).not.toContain("/home/user");
+    run(reset);
+    expect(existsSync(join(root, "app/.old-cache"))).toBe(false);
+    run("tar " + excludeStudioData + " -xzf version.tgz");
+    expect(readFileSync(join(root, "app/page.tsx"), "utf8")).toBe("v1");
+    expect(readFileSync(join(root, "app/pgdata/rows"), "utf8")).toBe("saved rows");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("does not hydrate database paths from the checkpoint or include them in reads", async () => {
+  expect(() => validateStudioCheckpointSnapshot({ id: "workspace:test", files: [{ path: "pgdata/private" }] })).toThrow(/unsafe path/);
+  const session = { workDir: "/home/user/app" } as never;
+  await expect(dispatchStudioSandboxTool({} as never, session, "Read", { file_path: "app/../pgdata/rows" })).rejects.toThrow(/private/);
+});
+
+it("does not abandon the database on a timeout or transport failure", () => {
+  expect(isConfirmedSandboxLoss(new Error("SandboxNotFound"))).toBe(true);
+  expect(isConfirmedSandboxLoss(new Error("Sandbox timeout"))).toBe(false);
+  expect(isConfirmedSandboxLoss(new Error("Sandbox is unreachable"))).toBe(false);
+});
+
+it("preserves failed and cancelled outcomes when reaping stale locks", () => {
+  const events = [
+    { data: { type: "turn_completed", turnId: "A", terminalStatus: "failed" } },
+    { data: { __turnEnd: true, turnId: "B", terminalStatus: "cancelled" } },
+  ];
+  expect(redisLogTerminalStatus(events, "A")).toBe("failed");
+  expect(redisLogTerminalStatus(events, "B")).toBe("cancelled");
+  expect(redisLogTerminalStatus(events, "C")).toBeNull();
+  expect(redisLogTerminalStatus([{ data: { __turnEnd: true, error: "owner lost" } }], "D")).toBe("failed");
+});
+
+it("shows a saved project name instead of placeholder text in My projects", async () => {
+  const service = new SessionService({
+    listForUser: async () => [{ id: "project", builtAgentId: "agent", title: "First request", builtAgentName: "untitled" }],
+    findAgentsByIds: async () => [{ id: "agent", name: "Field notes", productType: "web", status: "DRAFT" }],
+  } as never);
+  expect((await service.list({ id: "owner" } as never)).sessions[0]?.builtAgentName).toBe("Field notes");
+});
+
+it("checks the sandbox before replacing its data-bearing runtime", async () => {
+  expect(await confirmSandboxLoss(async () => ({ state: "paused" }))).toBe(false);
+  expect(await confirmSandboxLoss(async () => Promise.reject(new Error("network timeout")))).toBe(false);
+  expect(await confirmSandboxLoss(async () => Promise.reject(new Error("SandboxNotFoundError")))).toBe(true);
+});
