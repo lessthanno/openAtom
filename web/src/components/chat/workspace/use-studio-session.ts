@@ -4,7 +4,7 @@ import type { StudioEditorTab } from "@/lib/studioUrl";
 import { isUntitledStudioAppName, resolveStudioAppTitle } from "@/lib/studioAppTitle";
 import { readPendingStudioPrompt } from "@/lib/studioPendingPrompt";
 import { normalizeRuntimeState } from "@/lib/studioRuntimeState";
-import { restoreStudioPendingInteraction } from "@/lib/studioSendState";
+import { recoverInteraction, hasUnfinishedDiscussion } from "./interaction-recovery";
 import { mergeStudioSessionHistory } from "@/lib/sessionSaveQueue";
 import { prepareStudioActiveTurnHistory, shouldAutoStartPendingStudioPrompt } from "@/lib/studioRecovery";
 import { type WebStudioProps, fetchWebStudioSession, stringValue } from "./session-data";
@@ -120,13 +120,8 @@ export function useStudioSession(
               setSessionLoadFailure({ status: 401, kind: "missing" });
               return;
             }
-            if (loaded.kind === "forbidden") {
+            if (loaded.kind === "forbidden" || loaded.kind === "missing") {
               router.replace("/");
-              return;
-            }
-            if (loaded.kind === "missing") {
-              setSessionLoadFailure({ status: 404, kind: "missing" });
-              setHydratingEditor(false);
               return;
             }
             if (loaded.kind === "error") {
@@ -140,9 +135,10 @@ export function useStudioSession(
           if (generation !== sessionLoadGenerationRef.current) return;
           setSessionLoadFailure(null);
 
-          const hydratedHistory = restoreStudioPendingInteraction(
-            normalizeHistory(hydratedSnapshot?.history),
-            normalizeRuntimeState(hydratedSnapshot?.runtimeState).pendingQuestion
+          const { history: hydratedHistory, runtime: normalizedRuntimeState } = recoverInteraction(
+            resolvedSid, mergeStudioSessionHistory(normalizeHistory(hydratedSnapshot?.history), historyRef.current),
+            normalizeRuntimeState(hydratedSnapshot?.runtimeState),
+            hydratedSnapshot?.activeTurn ? hydratedSnapshot.activeTurnId : null
           );
           seedSessionHistoryRevision(resolvedSid, hydratedSnapshot?.historyRevision);
           hasRestorableSnapshotRef.current = hydratedSnapshot?.hasRestorableSnapshot === true;
@@ -152,7 +148,6 @@ export function useStudioSession(
             runtimeSidRef.current = hydratedSnapshot.runtimeSessionId;
             setRuntimeSid(hydratedSnapshot.runtimeSessionId);
           }
-          const normalizedRuntimeState = normalizeRuntimeState(hydratedSnapshot?.runtimeState);
           setRuntimeState(normalizedRuntimeState);
           const hydratedActiveTurnId = hydratedSnapshot?.activeTurn ? stringValue(hydratedSnapshot.activeTurnId) : "";
           const hydratedActiveTurnStartedAt =
@@ -161,7 +156,7 @@ export function useStudioSession(
               : null;
           const hydratedCancellingTurnId = hydratedSnapshot?.cancelling ? stringValue(hydratedSnapshot.cancellingTurnId) || hydratedActiveTurnId : "";
           const hydratedCancellationMatches = Boolean(hydratedActiveTurnId && hydratedCancellingTurnId && hydratedCancellingTurnId === hydratedActiveTurnId);
-          let hydratedResumeHistory = mergeStudioSessionHistory(hydratedHistory, historyRef.current);
+          let hydratedResumeHistory = hydratedHistory;
           if (hydratedActiveTurnId) {
             if (!turnHadVerifiedPreviewRef.current.has(hydratedActiveTurnId)) {
               turnHadVerifiedPreviewRef.current.set(hydratedActiveTurnId, verifiedPreviewRef.current);
@@ -290,7 +285,19 @@ export function useStudioSession(
             setSystemNotice(bootLine);
           }
           setHydratingEditor(false);
-          if (!shouldAutoStartInitialBuild && !hydratedActiveTurnId && priorHistory.at(-1)?.role === "user") {
+          if (!shouldAutoStartInitialBuild && !hydratedActiveTurnId && hasUnfinishedDiscussion(priorHistory) &&
+              (!hasRecoverableSource || priorHistory.at(-1)?.planDraft?.status === "awaiting_approval")) {
+            raiseLocalProblem({
+              code: "DISCUSSION_INTERRUPTED",
+              owner: "transport",
+              surface: "composer",
+              title: "Planning was interrupted",
+              message: hasRecoverableSource
+                ? "This plan was interrupted. Retry to request a new plan before editing."
+                : "This conversation stopped before the app was built. Retry your request to continue.",
+              action: "retry-turn",
+            });
+          } else if (!shouldAutoStartInitialBuild && !hydratedActiveTurnId && priorHistory.at(-1)?.role === "user") {
             // The request was refused (quota, configuration, network) before the reload.
             raiseLocalProblem({
               code: "TURN_NOT_STARTED",
@@ -322,6 +329,10 @@ export function useStudioSession(
               allowPendingDuplicate: promptAlreadyInHistory,
               suppressUserMessage: promptAlreadyInHistory,
             });
+          } else if (hasRecoverableSource && activeTurnIdRef.current && pendingRequestRef.current && !autoSent.current) {
+            // The running turn owns the sandbox. Probe it by app ID even if
+            // hydration has no live runtime ID yet; do not request a restore.
+            void checkPreviewRuntimeRef.current?.("mount");
           } else if (restoreSidRef.current && !autoSent.current && !hydratedSnapshot?.runtimeSessionId) {
             // /apps "Open editor" → no message, no history: quietly boot a sandbox
             // and restore the latest AppSnapshot so Preview + Code have real data.

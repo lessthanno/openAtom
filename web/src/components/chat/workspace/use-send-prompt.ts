@@ -15,6 +15,7 @@ import { type SendOptions, type ChatMsg } from "./session-data";
 import { genSid } from "./session-persistence";
 import { phaseToDisplayText, studioOverlapCancelRefs } from "./studio-runtime";
 import { extractApiProblem } from "./studio-errors";
+import { planningRetry } from "./interaction-recovery";
 import { latestUserPrompt } from "./session-history";
 
 export function useSendPrompt(
@@ -124,6 +125,9 @@ export function useSendPrompt(
       }
 
       const body: Record<string, unknown> = { message: q };
+      if (options?.suppressUserMessage && options.contextHistory && !getSavedSnapshotRestoreRef()) {
+        body.planningRetry = planningRetry(currentHistory, q);
+      }
       if (sid) body.buildSessionId = sid;
       if (runtimeSid) body.sessionId = runtimeSid;
       if (isRestoringRef.current) {
@@ -161,6 +165,7 @@ export function useSendPrompt(
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ ...body, asyncStart: true }),
+            signal: AbortSignal.timeout(45_000),
           });
           if (res.ok) break;
           const d = await res.json().catch(() => ({}));
@@ -222,6 +227,8 @@ export function useSendPrompt(
         clearStudioProblems("preview");
         started = true;
         lastBuildTerminalRef.current = null;
+        pendingRequestRef.current = null;
+        setRuntimeState((prev) => prev.pendingQuestion ? { ...prev, pendingQuestion: null } : prev);
         lastPreviewBootPhase.current = undefined;
         if (turnId) {
           turnHadVerifiedPreviewRef.current.set(turnId, verifiedPreviewRef.current);
@@ -235,7 +242,7 @@ export function useSendPrompt(
         setPreviewFiles([]);
         engSkillBufRef.current = "";
         setSkillMd(null);
-        const keepExistingPreview = /^https?:\/\//.test(iframeUrlRef.current) && !isRestoringRef.current;
+        const keepExistingPreview = previewReadyRef.current && /^https?:\/\//.test(iframeUrlRef.current) && !isRestoringRef.current;
         previewReadyRef.current = keepExistingPreview;
         setPreviewReady(keepExistingPreview);
         setHistory((prev) => {

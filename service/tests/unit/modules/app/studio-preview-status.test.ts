@@ -15,7 +15,7 @@ describe("studioPreviewRestoreHint", () => {
     expect(studioPreviewRestoreHint(false)).toEqual({
       recoverable: false,
       nextAction: "REBUILD_FROM_CONVERSATION",
-      guidance: "No saved source snapshot exists. Rebuild from the saved conversation to create a recoverable version.",
+      guidance: "No saved source snapshot exists. Rebuild the app from the saved conversation.",
     });
   });
 

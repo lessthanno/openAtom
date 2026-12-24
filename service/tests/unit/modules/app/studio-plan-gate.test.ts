@@ -75,3 +75,36 @@ describe("studio plan gate", () => {
     expect(events.some((event) => event.type === "agent_speak" && String(event.content).includes("Implement creating"))).toBe(false);
   });
 });
+
+describe("retry after interrupted clarification", () => {
+  function retryInput() {
+    const emit = { agentEnter: vi.fn(), agentSpeak: vi.fn(), agentQuestion: vi.fn(), agentDone: vi.fn(), raw: vi.fn() };
+    return {
+      message: "Build a log", language: "English" as const, env, emit,
+      planningRetry: { skipped: false, pairs: [{ question: "Who is it for?", answer: "Choir directors" }] },
+      generate: vi.fn().mockResolvedValue(JSON.stringify({ summary: "Build a choir log.", brief: "Track rehearsals." })),
+      createRequestId: () => "new-plan",
+    };
+  }
+
+  it("reuses the answers and requires a fresh plan decision before handoff", async () => {
+    const input = retryInput();
+    const waitForAnswers = vi.fn(async (id: string) => {
+      expect(id).toBe("new-plan");
+      expect(input.emit.raw).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({ status: "awaiting_approval" }) }));
+      expect(input.emit.agentDone).not.toHaveBeenCalled();
+      return { __plan_action: "approve" };
+    });
+    await runStudioPlanGate({ ...input, waitForAnswers });
+    expect(input.generate.mock.calls[0][0].user).toContain("Who is it for? Choir directors");
+    expect(input.emit.agentQuestion).not.toHaveBeenCalled();
+    expect(waitForAnswers).toHaveBeenCalledTimes(1);
+    expect(input.emit.agentDone).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["", "revise"])("never treats %j as approval", async (action) => {
+    const input = retryInput();
+    await expect(runStudioPlanGate({ ...input, waitForAnswers: async () => ({ __plan_action: action }) })).rejects.toThrow(/approv/);
+    expect(input.emit.agentDone).not.toHaveBeenCalled();
+  });
+});

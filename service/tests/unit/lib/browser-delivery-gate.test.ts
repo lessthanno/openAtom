@@ -252,3 +252,18 @@ describe("browser delivery evidence", () => {
     await expect(runBrowserDeliveryPersistenceGate({ previewUrl: evidence.previewUrl, execute })).resolves.toMatchObject({ ok: true });
   });
 });
+
+it("requires fresh browser interactions even when a previous persistence probe is available", async () => {
+  const previousPersistence = [{ name: "save", ok: true }];
+  const test = async (ok: boolean, manifestFound: boolean) => runBrowserDeliveryPersistenceGate({
+    previewUrl: "https://preview.example.test/", includeInteractions: true, previousPersistence,
+    execute: async command => {
+      expect(command).toContain("interactions-only");
+      const evidence = passingEvidence({ manifestFound, interactions: [{ name: "click", ok }], reusedPersistence: true });
+      return { exitCode: 0, stdout: "ATOMS_DELIVERY_EVIDENCE=" + Buffer.from(JSON.stringify(evidence)).toString("base64url"), stderr: "" };
+    },
+  });
+  expect((await test(true, true)).evidence?.persistence).toEqual(previousPersistence);
+  expect((await test(false, true)).ok).toBe(false);
+  expect((await test(true, false)).ok).toBe(false);
+});

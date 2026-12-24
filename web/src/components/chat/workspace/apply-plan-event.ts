@@ -8,7 +8,7 @@ import { settleStudioRetryHistory } from "@/lib/studioRecovery";
 import { type BuildEventState } from "./use-build-events";
 import { stablePublishedUrl } from "./publish-state";
 import { flushSessionRemote } from "./session-persistence";
-import { type ChatMsg } from "./session-data";
+import { presentStudioQuestions } from "@/lib/studioSendState";
 import { hasReplayThinkingContent } from "./session-history";
 
 export function applyPlanEvent(state: BuildEventState, j: WebBuildEvent, eventTurnId: string | undefined, isReplay: boolean) {
@@ -62,6 +62,7 @@ export function applyPlanEvent(state: BuildEventState, j: WebBuildEvent, eventTu
       const summary = plan.summary.trim();
       const status = plan.status === "approved" ? "approved" : "awaiting_approval";
       const requestId = typeof j.requestId === "string" ? j.requestId : "";
+      if (status === "approved" && pendingRequestRef.current && requestId !== pendingRequestRef.current) return;
       patchAgentMsg(
         "lead",
         (message) => ({
@@ -75,6 +76,7 @@ export function applyPlanEvent(state: BuildEventState, j: WebBuildEvent, eventTu
         eventTurnId
       );
       if (status === "awaiting_approval" && requestId) {
+        dispatchLifecycle({ type: "attempt-execution", execution: "awaiting-user", ...(eventTurnId ? { turnId: eventTurnId } : {}) });
         pendingRequestRef.current = requestId;
         setRuntimeState((prev) => ({
           ...prev,
@@ -150,10 +152,7 @@ export function applyPlanEvent(state: BuildEventState, j: WebBuildEvent, eventTu
     const questions = j.questions;
     patchAgentMsg(
       agentKey,
-      (m) => ({
-        ...m,
-        questions: questions as NonNullable<ChatMsg["questions"]>,
-      }),
+      (m) => presentStudioQuestions(m, questions),
       eventTurnId
     );
     if (j.requestId) {

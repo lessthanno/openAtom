@@ -63,6 +63,10 @@ describe("verified drafts", () => {
   });
 
   it("keeps a real project name when an autosave carries a placeholder", () => {
+    expect(meaningfulProjectName("@Design Build a tiny app named Ink Bench for collectors.")).toBe("Ink Bench");
+    expect(meaningfulProjectName("tiny app named Ink Bench")).toBe("Ink Bench");
+    expect(meaningfulProjectName("Build a tool called “Room for Two” with timers")).toBe("Room for Two");
+    expect(meaningfulProjectName("A Streetcar Named Desire")).toBe("A Streetcar Named Desire");
     expect(meaningfulProjectName("untitled", "New web chat", "Glaze log")).toBe("Glaze log");
     expect(meaningfulProjectName("Glaze log", "Untitled app")).toBe("Glaze log");
   });

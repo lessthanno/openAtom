@@ -42,6 +42,8 @@ export function createTerminalHandler(
     setIsResumingLiveRun(false);
     setLoading(false);
     setIsRestoring(false);
+    state.releaseDisconnectedTurn();
+    if (!getSavedSnapshotRestoreRef() && !state.verifiedPreviewRef.current) return;
     const canRestore =
       j.restorable !== false &&
       (j.code === "SESSION_EXPIRED" ||

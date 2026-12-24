@@ -8,7 +8,7 @@ describe("studioUrl", () => {
   });
 
   it("opens the preview for unknown tabs", () => {
-    expect(normalizeStudioEditorTab("versions")).toBe("versions");
+    expect(normalizeStudioEditorTab("versions")).toBe("preview");
     expect(normalizeStudioEditorTab("dashboard")).toBe("preview");
     expect(studioEditorPath("0c62f8974b8f")).toBe("/studio/app/0c62f8974b8f/editor");
   });

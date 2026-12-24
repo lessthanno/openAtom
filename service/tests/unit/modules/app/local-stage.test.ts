@@ -1,0 +1,21 @@
+import { afterEach, it, vi, expect } from "vitest";
+import Redis from "ioredis-mock";
+import { localStage } from "@/modules/app/local-stage";
+const redis = new Redis();
+vi.mock("@/lib/runtime-redis", () => ({ getRuntimeRedis: () => redis }));
+afterEach(() => vi.unstubAllEnvs());
+it("retains only bounded local stage durations and expires them", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("REDIS_URL", "redis://localhost");
+  for (let i = 0; i < 100; i++) await localStage("sample", "model-tools", i);
+  const key = "studio:local-stages:sample";
+  expect(await redis.llen(key)).toBe(96);
+  expect(await redis.ttl(key)).toBeGreaterThan(0);
+  await localStage("sample", "sensitive text", 100);
+  vi.stubEnv("REDIS_URL", "redis://remote.invalid");
+  await localStage("sample", "archive", 101);
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("REDIS_URL", "redis://localhost");
+  await localStage("sample", "archive", 102);
+  expect(JSON.parse((await redis.lindex(key, -1))!)).toEqual({ at: expect.any(Number), stage:"model-tools", ms:99 });
+});

@@ -48,7 +48,9 @@ export function applyPreviewEvent(state: BuildEventState, j: WebBuildEvent, opti
       setPhase(nextPhase);
       setSystemNotice(nextPhase);
     }
-    if (j.phase === "starting-preview") {
+    // A progress event alone cannot invalidate a live frame. A real outage
+    // still pauses the retained document through /status.
+    if (j.phase === "starting-preview" && !(state.previewReadyRef.current && displayedPreviewUrlRef.current === iframeUrlRef.current)) {
       if (!preserveLoadedPreviewDuringRestart()) {
         setIframeUrl("/");
         setPreviewReady(false);
@@ -91,7 +93,9 @@ export function applyPreviewEvent(state: BuildEventState, j: WebBuildEvent, opti
   }
   if (j.phase === "restored") {
     if (j.previewUrl && /\.e2b\.app\b/.test(j.previewUrl)) {
-      setPreviewReady(false);
+      // The URL was queued for a status probe above. Keep the existing
+      // document until that probe establishes runtime availability.
+      if (displayedPreviewUrlRef.current !== iframeUrlRef.current) setPreviewReady(false);
       if (!isRestoring) {
         void checkPreviewRuntimeRef.current?.("stream");
       }

@@ -1,23 +1,26 @@
+import type { CodeTarget } from "@/components/chat/workspace/code-target";
 import { useId, useState, type ReactNode } from "react";
 import { MarkdownRenderer } from "@/components/shared/MarkdownRenderer";
 import {
   classifyStudioToolKind,
-  projectStudioActivityTimeline,
   sanitizeStudioActivityNarration,
   type StudioActivityWorkGroup,
   type StudioToolKind,
   type StudioUiLanguage,
 } from "@/lib/studioActivityTimeline";
 import type { ChatMessage } from "@/lib/types";
-import { summarizeToolCall } from "./message-content";
+import { messageFilePath, summarizeToolCall } from "./message-content";
+
+type ToolEvent = Extract<NonNullable<ChatMessage["activityEvents"]>[number], { kind: "tool" }>;
 
 function studioToolPresentation(
-  tool: NonNullable<ChatMessage["toolCalls"]>[number],
+  tool: ToolEvent,
+  kind: StudioToolKind,
+  target: CodeTarget | null,
   language: StudioUiLanguage
 ): { kind: StudioToolKind; action: string; detail: string } {
   const name = tool.name.trim();
-  const kind = classifyStudioToolKind(name);
-  const rawDetail = summarizeToolCall(tool).replaceAll("/home/user/app/", "");
+  const rawDetail = (target?.path || target?.command || summarizeToolCall(tool)).replaceAll("/home/user/app/", "");
   const detail = kind === "search" ? rawDetail.replace(/\\\|/g, " · ") : rawDetail;
   if (language === "zh") {
     const actions = { read: "读取文件", search: "搜索", edit: "更新文件", run: "在终端中运行命令", other: name || "执行操作" };
@@ -30,32 +33,26 @@ function studioToolPresentation(
   return { kind, action: name || (tool.state === "running" ? "Working" : "Done"), detail };
 }
 
-function studioToolFilePath(tool: NonNullable<ChatMessage["toolCalls"]>[number], kind: StudioToolKind): string | null {
-  if (kind !== "read" && kind !== "edit") return null;
-  const explicitPath = typeof tool.meta?.path === "string" ? tool.meta.path.trim() : "";
-  const summary = typeof tool.meta?.summary === "string" ? tool.meta.summary.trim() : "";
-  const candidate = explicitPath || summary;
-  if (!candidate || candidate.includes("\n") || !/^(?:\/home\/user\/app\/)?[A-Za-z0-9_@./-]+$/.test(candidate)) return null;
-  return candidate.replace(/^\/home\/user\/app\//, "");
-}
-
-function studioToolOutput(tool: NonNullable<ChatMessage["toolCalls"]>[number], kind: StudioToolKind): string {
-  if (kind !== "run") return "";
-  const liveOutput = typeof tool.meta?.output === "string" ? tool.meta.output : "";
-  const finalOutput = typeof tool.meta?.text === "string" ? tool.meta.text : "";
-  return (liveOutput || finalOutput).trimEnd();
-}
-
-function isInspectableStudioCommand(tool: NonNullable<ChatMessage["toolCalls"]>[number], kind: StudioToolKind, output: string): boolean {
-  if (kind !== "run") return false;
-  const command = typeof tool.meta?.summary === "string" ? tool.meta.summary.trim() : "";
-  const highSignal = /(?:^|\s)(?:pnpm|npm|yarn|bun|next|vitest|jest|playwright|tsc|eslint)(?:\s|$)|\b(?:test|build|type-check|lint|install|dev|start)\b/i.test(
-    command
-  );
-  if (highSignal) return true;
-  const lowSignal = /(?:^|&&|\|\||;|\|)\s*(?:grep|rg|find|ls|pwd|which|cat|head|tail)(?:\s|$)/i.test(command);
-  if (lowSignal) return false;
-  return tool.state === "running" || Boolean(output);
+function toolTarget(tool: ToolEvent, kind: StudioToolKind): CodeTarget | null {
+  const toolId = tool.toolCallId || tool.id;
+  const meta = tool.meta;
+  if (kind === "read" || kind === "edit") {
+    const value = typeof meta?.path === "string" && meta.path.trim() ? meta.path : summarizeToolCall(tool);
+    const path = messageFilePath(value);
+    if (!path) return null;
+    const position = value.trim().match(/:(\d+)$/)?.[1];
+    const line = Number(meta?.line ?? meta?.offset ?? position);
+    return {
+      toolId, path, mode: kind === "read" ? "read" : "diff",
+      ...(Number.isSafeInteger(line) && line > 0 && { line }),
+      ...(typeof meta?.additions === "number" && { additions: meta.additions }),
+      ...(typeof meta?.deletions === "number" && { deletions: meta.deletions }),
+    };
+  }
+  if (kind !== "run" && kind !== "search") return null;
+  const command = summarizeToolCall(tool);
+  const output = [meta?.output, meta?.text].find((value): value is string => typeof value === "string" && Boolean(value));
+  return { toolId, path: "", mode: kind === "run" ? "terminal" : "search", command, output };
 }
 
 function StudioActivityIcon({ kind, state }: { kind: StudioToolKind; state: "running" | "done" | "error" }) {
@@ -103,28 +100,30 @@ function StudioActivityIcon({ kind, state }: { kind: StudioToolKind; state: "run
 
 function StudioToolActivityItem({
   tool,
-  onOpenFile,
+  onOpenCode,
   language,
 }: {
   language: StudioUiLanguage;
-  tool: Extract<NonNullable<ChatMessage["activityEvents"]>[number], { kind: "tool" }>;
-  onOpenFile?: (path: string) => void;
+  tool: ToolEvent;
+  onOpenCode?: (target: CodeTarget) => void;
 }) {
-  const [outputOpen, setOutputOpen] = useState(false);
-  const item = studioToolPresentation(tool, language);
+  const kind = classifyStudioToolKind(tool.name);
+  const target = toolTarget(tool, kind);
+  const item = studioToolPresentation(tool, kind, target, language);
   const showDetail = item.detail && item.detail !== "Done" && item.detail !== "Running…" && item.detail !== "Error";
-  const filePath = studioToolFilePath(tool, item.kind);
-  const opensSource = Boolean(filePath && onOpenFile && tool.state !== "error");
-  const output = studioToolOutput(tool, item.kind);
-  const opensOutput = !opensSource && isInspectableStudioCommand(tool, item.kind, output);
+  const filePath = target?.path;
   const rowContent = (
     <>
       <StudioActivityIcon kind={item.kind} state={tool.state} />
-      <span className="x-studio-activity-copy flex min-w-0 items-baseline gap-2">
-        <span className="x-studio-activity-action max-w-full shrink-0 truncate">{item.action}</span>
+      <span className="x-studio-activity-copy flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="x-studio-activity-action max-w-full shrink-0 truncate text-[13px]">{item.action}</span>
         {showDetail && (
-          <span className="x-studio-activity-detail min-w-0 truncate" title={item.detail}>
-            {item.detail}
+          <span
+            className="x-studio-activity-detail min-w-0 truncate text-left text-[13px] text-[var(--text-secondary)]"
+            dir={filePath || (item.kind === "search" && item.detail.includes("/")) ? "rtl" : "ltr"}
+            title={item.detail}
+          >
+            <bdi dir="ltr">{item.detail}</bdi>
           </span>
         )}
       </span>
@@ -133,36 +132,17 @@ function StudioToolActivityItem({
 
   return (
     <div role="listitem" className="x-studio-activity-item min-w-0">
-      {opensSource && filePath ? (
+      {target && onOpenCode ? (
         <button
           type="button"
           className={`x-studio-activity-row is-${tool.state} is-file flex h-9 w-full min-w-0 cursor-pointer items-center gap-[5px] bg-transparent p-0 text-left text-sm leading-5 hover:text-[#353533] ${tool.state === "error" ? "text-[#ba3e2b]" : ""}`}
-          onClick={() => onOpenFile?.(filePath)}
-          title={`${language === "zh" ? "打开" : "Open"} ${filePath}`}
-        >
-          {rowContent}
-        </button>
-      ) : opensOutput ? (
-        <button
-          type="button"
-          className={`x-studio-activity-row is-${tool.state} is-output-toggle flex h-9 w-full min-w-0 cursor-pointer items-center gap-[5px] bg-transparent p-0 text-left text-sm leading-5 hover:text-[#353533] ${tool.state === "error" ? "text-[#ba3e2b]" : ""}`}
-          onClick={() => setOutputOpen((current) => !current)}
-          aria-expanded={outputOpen}
-          title={language === "zh" ? (outputOpen ? "隐藏命令输出" : "查看命令输出") : outputOpen ? "Hide command output" : "View command output"}
+          onClick={() => onOpenCode(target)}
+          title={`${language === "zh" ? "打开" : "Open"} ${filePath || item.detail || tool.name}`}
         >
           {rowContent}
         </button>
       ) : (
         <div className={`x-studio-activity-row is-${tool.state} flex h-9 w-full min-w-0 items-center gap-[5px] text-sm leading-5 ${tool.state === "error" ? "text-[#ba3e2b]" : ""}`}>{rowContent}</div>
-      )}
-      {opensOutput && outputOpen && (
-        <div className="x-studio-tool-output mt-1 mb-2.5 ml-[26px] min-w-0 rounded-[10px] border border-[var(--border-color)] bg-[var(--bg-muted)] px-3 pt-2.5 pb-3 text-[var(--text-secondary)]" role="region" aria-label={language === "zh" ? "命令输出" : "Command output"} aria-busy={tool.state === "running"}>
-          <span className="x-studio-tool-output-label mr-2.5 mb-[7px] inline-block text-[11px] leading-[1.4] text-[var(--text-tertiary)]">{language === "zh" ? "终端" : "Terminal"}</span>
-          {tool.meta?.outputTruncated === true && (
-            <span className="x-studio-tool-output-note mr-2.5 mb-[7px] inline-block text-[11px] leading-[1.4] text-[var(--text-tertiary)] before:content-['·_']">{language === "zh" ? "已省略此前的输出" : "Earlier output omitted"}</span>
-          )}
-          <pre className="m-0 font-mono text-[11.5px] leading-[1.55] break-words whitespace-pre-wrap text-[var(--text-secondary)]">{output || (language === "zh" ? "正在等待输出…" : "Waiting for output…")}</pre>
-        </div>
       )}
     </div>
   );
@@ -170,11 +150,11 @@ function StudioToolActivityItem({
 
 function StudioWorkGroup({
   group,
-  onOpenFile,
+  onOpenCode,
   responseLanguage,
 }: {
   group: StudioActivityWorkGroup;
-  onOpenFile?: (path: string) => void;
+  onOpenCode?: (target: CodeTarget) => void;
   responseLanguage: StudioUiLanguage;
 }) {
   const [open, setOpen] = useState(true);
@@ -182,7 +162,7 @@ function StudioWorkGroup({
   const zh = responseLanguage === "zh";
   const narration = group.narration ? sanitizeStudioActivityNarration(group.narration.content) : "";
   const extra = group.tools.length - 1;
-  const toggleLabel = open ? (zh ? "隐藏" : "Hide") : zh ? `显示 ${extra} 个更多` : `Show ${extra} more`;
+  const toggleLabel = open ? "Show less" : `Show ${extra} more`;
   const hiddenError = !open && group.tools.slice(1).some((tool) => tool.state === "error");
   if (!narration && !group.tools.length) return null;
 
@@ -194,11 +174,16 @@ function StudioWorkGroup({
         </div>
       )}
       {group.tools.length > 0 && (
-        <div className={`x-studio-activity-card relative min-w-0 rounded-lg border border-[#efefed] px-3 py-1 [container-type:inline-size] ${narration ? "mt-2" : ""}`}>
+        <div className={`x-studio-activity-card min-w-0 rounded-xl border border-[var(--border-default)] px-2.5 py-1 ${narration ? "mt-2" : ""}`}>
+          <div id={listId} className="x-studio-activity-group-tools" role="list">
+            {(open ? group.tools : group.tools.slice(0, 1)).map((tool) => (
+              <StudioToolActivityItem key={tool.id} tool={tool} onOpenCode={onOpenCode} language={responseLanguage} />
+            ))}
+          </div>
           {extra > 0 && (
             <button
               type="button"
-              className="x-studio-activity-group-toggle absolute top-2 right-3 z-[1] inline-flex min-h-6 items-center gap-1 rounded-lg border border-[#efefed] bg-[#f8f8f7] px-1.5 py-0.5 text-xs leading-[18px] text-[#1c1c1b] hover:bg-[#efefed] [&[aria-expanded=true]_svg]:rotate-180"
+              className="x-studio-activity-group-toggle flex min-h-8 w-full cursor-pointer items-center justify-center gap-1 border-t border-[var(--border-default)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] [&[aria-expanded=true]_svg]:rotate-180"
               aria-expanded={open}
               aria-controls={listId}
               onClick={() => setOpen((value) => !value)}
@@ -214,11 +199,6 @@ function StudioWorkGroup({
               </svg>
             </button>
           )}
-          <div id={listId} className={`x-studio-activity-group-tools ${extra > 0 ? "[&_.x-studio-activity-row]:pr-20" : ""} ${extra > 0 && !open ? "[&_.x-studio-activity-item:not(:first-child)]:hidden [&_.x-studio-activity-row]:pr-[134px]" : ""}`} role="list">
-            {group.tools.map((tool, index) => (
-              <StudioToolActivityItem key={tool.id ?? `${tool.name}-${index}`} tool={tool} onOpenFile={onOpenFile} language={responseLanguage} />
-            ))}
-          </div>
         </div>
       )}
     </div>
@@ -226,20 +206,19 @@ function StudioWorkGroup({
 }
 
 export function StudioActivityTimeline({
-  events,
-  onOpenFile,
+  groups,
+  onOpenCode,
   responseLanguage = "en",
 }: {
-  events: NonNullable<ChatMessage["activityEvents"]>;
-  onOpenFile?: (path: string) => void;
+  groups: StudioActivityWorkGroup[];
+  onOpenCode?: (target: CodeTarget) => void;
   responseLanguage?: StudioUiLanguage;
 }) {
-  const { groups } = projectStudioActivityTimeline(events);
   if (groups.length === 0) return null;
   return (
     <div className="x-studio-activity-list relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 pl-6 text-[#838383] before:absolute before:inset-y-3 before:left-[7px] before:w-0.5 before:bg-[repeating-linear-gradient(#efefed_0_3px,transparent_3px_5px)] max-[640px]:pl-5 max-[640px]:before:left-[3px]" role="list" aria-label={responseLanguage === "zh" ? "执行记录" : "Build activity"}>
       {groups.map((group) => (
-        <StudioWorkGroup key={group.id} group={group} onOpenFile={onOpenFile} responseLanguage={responseLanguage} />
+        <StudioWorkGroup key={group.id} group={group} onOpenCode={onOpenCode} responseLanguage={responseLanguage} />
       ))}
     </div>
   );

@@ -32,6 +32,15 @@ export function appendAcceptedStudioUserMessage(history: ChatMessage[], content:
 
 const VISIBLE_STUDIO_AGENT_KEYS = new Set(["lead", "impl"]);
 
+// A request for clarification from Revise replaces the pending decision.
+// Do not render the old approval button alongside a new questionnaire.
+export function presentStudioQuestions(message: ChatMessage, questions: NonNullable<ChatMessage["questions"]>) {
+  if (message.planDraft?.status === "awaiting_approval" && !message.turnStatus) {
+    return { ...message, questions, planDraft: undefined, answers: undefined, skippedQuestions: undefined };
+  }
+  return { ...message, questions };
+}
+
 export function restoreStudioPendingInteraction(
   history: ChatMessage[],
   pending: { requestId?: string; agentKey: string; questions: NonNullable<ChatMessage["questions"]> } | null | undefined
@@ -50,8 +59,8 @@ export function restoreStudioPendingInteraction(
       }
       return next;
     }
-    if (!message.questions?.length) {
-      next[index] = { ...message, questions: pending.questions };
+    if (!message.questions?.length || message.planDraft?.status === "awaiting_approval") {
+      next[index] = presentStudioQuestions(message, pending.questions);
     }
     return next;
   }

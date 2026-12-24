@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useCallback } from "react";
+import { skipInitialPreviewCheck } from "./interaction-recovery";
+import { useEffect, useLayoutEffect, useCallback, useRef, useState } from "react";
+import { previewRequest, STATUS_TIMEOUT_MS, RESTORE_TIMEOUT_MS } from "./preview-request";
 import { apiFetch } from "@/lib/apiUrl";
 import { resolveStudioTurnStatus } from "@/lib/studioSendState";
 import { shouldVerifyPreviewAfterStreamEnd } from "@/lib/studioEventStream";
@@ -25,7 +27,13 @@ export function usePreviewHealth(
     ReturnType<typeof useReopenSandbox>
 ) {
   const {
+    sid,
     sidRef,
+    cancelRestore,
+    isRestoring,
+    isRestoringRef,
+    pendingRestoreRef,
+    previewOperationSeqRef,
     restoreSidRef,
     reopenInFlightRef,
     lastBuildTerminalRef,
@@ -55,7 +63,6 @@ export function usePreviewHealth(
     setIframeUrl,
     setPreviewReady,
     previewReadyRef,
-    displayedPreviewUrlRef,
     setIsRestoring,
     setIsResumingLiveRun,
     runtimeSid,
@@ -87,24 +94,143 @@ export function usePreviewHealth(
     reopenSandboxRef.current = reopenSandbox;
   }, [reopenSandbox]);
 
+  const statusRequest = useRef<AbortController | null>(null);
+  const cancelStatus = useCallback(() => {
+    previewStatusSeqRef.current += 1;
+    statusRequest.current?.abort();
+    statusRequest.current = null;
+    clearPreviewStatusPoll();
+  }, [clearPreviewStatusPoll, previewStatusSeqRef]);
+  useLayoutEffect(() => cancelStatus, [cancelStatus, sid]);
+
+  const [slowRestore, setSlowRestore] = useState(false);
+  const failPreview = useCallback((reason: "timeout" | "stopped" | "health") => {
+    const timeout = reason === "timeout";
+    const stopped = reason === "stopped";
+    cancelStatus();
+    cancelRestore();
+    finishPreviewRefresh();
+    previewReadyRef.current = false;
+    setPreviewReady(false);
+    setIsRestoring(false);
+    setPhase("");
+    setSystemNotice("");
+    raiseLocalProblem({
+      code: stopped ? "PREVIEW_WAIT_STOPPED" : timeout ? "PREVIEW_RESTORE_TIMEOUT" : "PREVIEW_HEALTH_CHECK_FAILED",
+      owner: "preview",
+      surface: "preview",
+      title: stopped ? "Stopped waiting for preview" : timeout ? "Preview restore timed out" : "Preview failed the availability check",
+      message: stopped
+        ? "The server may still be restoring your project. Retry to check its status."
+        : timeout ? "Preview is taking too long. Retry to check the existing environment." : PREVIEW_HEALTH_CHECK_FAILED_MESSAGE,
+      action: "retry-preview",
+    });
+    dispatchLifecycle({ type: "preview-state", preview: { runtime: "failed", document: "unavailable", verification: "incomplete" } });
+  }, [cancelRestore, cancelStatus, finishPreviewRefresh, raiseLocalProblem, dispatchLifecycle, previewReadyRef, setPreviewReady, setIsRestoring, setPhase, setSystemNotice]);
+
+  const stopPreviewWait = useCallback((reason: "timeout" | "stopped" = "stopped") => {
+    if (!isRestoringRef.current || loadingRef.current || activeTurnIdRef.current || postInFlightRef.current || publishInFlightRef.current) return;
+    failPreview(reason);
+  }, [failPreview, isRestoringRef, loadingRef, activeTurnIdRef, postInFlightRef, publishInFlightRef]);
+
+  // Bound the complete wait, including repeated valid but nonterminal polls.
+  // A new phase or a heartbeat does not restart this timer.
+  useEffect(() => {
+    if (!isRestoring || loading || postInFlight) {
+      setSlowRestore(false);
+      return;
+    }
+    const slow = window.setTimeout(() => setSlowRestore(true), 45_000);
+    const timer = window.setTimeout(() => stopPreviewWait("timeout"), RESTORE_TIMEOUT_MS);
+    return () => {
+      window.clearTimeout(slow);
+      window.clearTimeout(timer);
+    };
+  }, [sid, isRestoring, loading, postInFlight, stopPreviewWait]);
+
   const checkPreviewRuntime = useCallback(
     async (reason: "mount" | "manual" | "poll" | "stream" = "mount") => {
       const appRef = sidRef.current || runtimeSidRef.current;
       if (!appRef) return;
+      const beforeFirstPreview = () => !getSavedSnapshotRestoreRef() && !verifiedPreviewRef.current;
+      if (skipInitialPreviewCheck({
+        hasSource: !beforeFirstPreview(), cancelling: turnCancellationPendingRef.current,
+        pending: Boolean(state.pendingRequestRef.current), loading: loadingRef.current,
+        manual: reason === "manual", restoring: isRestoringRef.current,
+      })) return;
       if (postInFlightRef.current && reason !== "manual") return;
-      if (publishInFlightRef.current || deployCancelInFlightRef.current) {
+      if (publishInFlightRef.current === "building" || deployCancelInFlightRef.current) {
         schedulePreviewStatusPoll(1_000);
         return;
       }
       if (reopenInFlightRef.current !== null) return;
       const ticket = ++previewStatusSeqRef.current;
-      try {
-        const res = await apiFetch(`/api/app/${encodeURIComponent(appRef)}/status`, {
-          method: "POST",
+      const generation = previewOperationSeqRef.current;
+      const ownsStatus = () => ticket === previewStatusSeqRef.current && generation === previewOperationSeqRef.current &&
+        appRef === (sidRef.current || runtimeSidRef.current) && reopenInFlightRef.current === null &&
+        publishInFlightRef.current !== "building" && !deployCancelInFlightRef.current;
+      statusRequest.current?.abort();
+      const controller = new AbortController();
+      statusRequest.current = controller;
+      const pendingTurn = () =>
+        state.pendingRequestRef.current && !turnCancellationPendingRef.current && !beforeFirstPreview() ? activeTurnIdRef.current : null;
+      const showVerifiedPreview = (url: string, sessionId?: string) => {
+        clearPreviewStatusPoll();
+        pendingRestoreRef.current = null;
+        clearPreviewRecoveryError();
+        dispatchLifecycle({
+          type: "preview-state",
+          preview: { runtime: "ready", document: "ready", verification: "passed", lastGoodUrl: url },
         });
-        const status = (await res.json().catch(() => ({}))) as AppRuntimeStatus;
-        if (ticket !== previewStatusSeqRef.current || publishInFlightRef.current || deployCancelInFlightRef.current || reopenInFlightRef.current !== null)
+        verifiedPreviewRef.current = true;
+        sandboxRecoverAttemptsRef.current = nextStudioSandboxRecoveryAttempt(sandboxRecoverAttemptsRef.current, "preview-verified");
+        streamRecoverUntilRef.current = 0;
+        setPreviewUrlPendingLoad(url, {
+          forcePending: reason === "manual" && iframeUrlRef.current !== url,
+        });
+        ensureBuiltAgentForUrl(url, {
+          id: sessionId ?? runtimeSidRef.current ?? "local",
+        });
+        keepWorkspaceTabsReady();
+      };
+      try {
+        const { res, status } = await previewRequest(controller, STATUS_TIMEOUT_MS, async (signal) => {
+          const res = await apiFetch(`/api/app/${encodeURIComponent(appRef)}/status`, { method: "POST", signal, headers: reason === "stream" ? undefined : { "X-Studio-Preview": "open" } });
+          const status = (await res.json().catch(() => ({}))) as AppRuntimeStatus;
+          return { res, status };
+        });
+        if (!ownsStatus()) return;
+        if (publishInFlightRef.current === "releasing") {
+          if (res.ok && status.state === "active" && status.sessionId === runtimeSidRef.current &&
+              status.previewUrl && /^https?:\/\//.test(status.previewUrl)) {
+            showVerifiedPreview(status.previewUrl, status.sessionId);
+          } else {
+            schedulePreviewStatusPoll(2_500);
+          }
           return;
+        }
+        if (beforeFirstPreview() && !turnCancellationPendingRef.current &&
+            (state.pendingRequestRef.current || !res.ok || status.state === "expired" || status.state === "stale")) return;
+
+        // A pending decision is owned by its stream. A preview probe may
+        // attach the current runtime but must not detach or replace the turn.
+        const waiting = pendingTurn();
+        if (waiting) {
+          const matching = !status.activeTurnId || status.activeTurnId === waiting;
+          const live = res.ok && matching && status.state === "active";
+          if (!runtimeSidRef.current && status.sessionId && (live || (res.ok && status.activeTurnId === waiting && status.activeTurn))) {
+            runtimeSidRef.current = status.sessionId;
+            setRuntimeSid(status.sessionId);
+          }
+          if (live && status.previewUrl && /^https?:\/\//.test(status.previewUrl)) {
+            turnHadVerifiedPreviewRef.current.set(waiting, true);
+            showVerifiedPreview(status.previewUrl, status.sessionId);
+          } else {
+            setIsRestoring(false);
+            if (res.ok && matching && (status.state === "starting-preview" || status.state === "building")) schedulePreviewStatusPoll(2_500);
+          }
+          return;
+        }
 
         const invalidRuntimeAction = resolveInvalidPreviewRuntimeAction({
           responseOk: res.ok,
@@ -130,6 +256,10 @@ export function usePreviewHealth(
         }
 
         if (invalidRuntimeAction === "recover") {
+          if (pendingRestoreRef.current === generation) {
+            schedulePreviewStatusPoll(2_500);
+            return;
+          }
           clearPreviewStatusPoll();
           if (!preserveLoadedPreviewDuringRestart()) {
             iframeUrlRef.current = "/";
@@ -269,18 +399,7 @@ export function usePreviewHealth(
         }
 
         if (status.previewUrl && /^https?:\/\//.test(status.previewUrl)) {
-          clearPreviewStatusPoll();
-          clearPreviewRecoveryError();
-          dispatchLifecycle({
-            type: "preview-state",
-            preview: { runtime: "ready", document: "ready", verification: "passed", lastGoodUrl: status.previewUrl },
-          });
-          verifiedPreviewRef.current = true;
-          sandboxRecoverAttemptsRef.current = nextStudioSandboxRecoveryAttempt(sandboxRecoverAttemptsRef.current, "preview-verified");
-          streamRecoverUntilRef.current = 0;
-          setPreviewUrlPendingLoad(status.previewUrl, {
-            forcePending: reason === "manual" && iframeUrlRef.current !== status.previewUrl,
-          });
+          showVerifiedPreview(status.previewUrl, status.sessionId);
           if (turnStatus.cancellationPending) {
             setPhase("Stopping build…");
             setSystemNotice("Stopping build…");
@@ -293,10 +412,6 @@ export function usePreviewHealth(
             setPhase((current) => (current === "Publishing your app…" ? "" : resolvePhaseAfterVerifiedPreview(current)));
             setSystemNotice((current) => (current === "Publishing your app…" ? "" : resolvePhaseAfterVerifiedPreview(current)));
           }
-          ensureBuiltAgentForUrl(status.previewUrl, {
-            id: status.sessionId ?? runtimeSidRef.current ?? "local",
-          });
-          keepWorkspaceTabsReady();
           return;
         }
         if (turnStatus.cancellationPending) {
@@ -321,26 +436,28 @@ export function usePreviewHealth(
         setSystemNotice(waitMessage);
         schedulePreviewStatusPoll(2_500);
       } catch {
-        if (ticket !== previewStatusSeqRef.current || reopenInFlightRef.current !== null) return;
-        if (reason === "manual" || displayedPreviewUrlRef.current === iframeUrlRef.current) {
-          finishPreviewRefresh();
-          previewReadyRef.current = false;
-          setPreviewReady(false);
-          setIsRestoring(false);
-          raiseLocalProblem({
-            code: "PREVIEW_HEALTH_CHECK_FAILED",
-            owner: "preview",
-            surface: "preview",
-            title: "Preview failed the availability check",
-            message: PREVIEW_HEALTH_CHECK_FAILED_MESSAGE,
-            action: "retry-preview",
-          });
-          dispatchLifecycle({ type: "preview-state", preview: { verification: "incomplete" } });
+        if (!ownsStatus()) return;
+        if (publishInFlightRef.current === "releasing") {
+          schedulePreviewStatusPoll(2_500);
+          return;
         }
+        if (pendingTurn()) {
+          // Release the initial spinner on a stalled probe. Retry status
+          // once without restoring a sandbox or losing the approval.
+          setIsRestoring(false);
+          if (reason !== "poll") schedulePreviewStatusPoll(2_500);
+          return;
+        }
+        if (loadingRef.current || activeTurnIdRef.current || postInFlightRef.current ||
+            (!getSavedSnapshotRestoreRef() && !verifiedPreviewRef.current)) return;
+        failPreview(controller.signal.reason?.name === "TimeoutError" ? "timeout" : "health");
+      } finally {
+        if (statusRequest.current === controller) statusRequest.current = null;
       }
     },
     [
       clearPreviewRecoveryError,
+      failPreview,
       clearPreviewStatusPoll,
       ensureBuiltAgentForUrl,
       finishPreviewRefresh,
@@ -383,5 +500,5 @@ export function usePreviewHealth(
     return () => window.clearTimeout(timer);
   }, [runtimeSid, postInFlight, loading, checkPreviewRuntime]);
 
-  return { checkPreviewRuntime };
+  return { checkPreviewRuntime, slowRestore, stopPreviewWait };
 }

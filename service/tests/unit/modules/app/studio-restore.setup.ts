@@ -30,7 +30,7 @@ vi.mock("@/lib/session-events", async (importOriginal) => {
 });
 
 vi.mock("e2b", () => ({
-  Sandbox: { connect: vi.fn(), create: vi.fn() },
+  Sandbox: { getInfo: vi.fn(), connect: vi.fn(), create: vi.fn() },
 }));
 
 afterEach(() => {
@@ -48,6 +48,7 @@ afterEach(() => {
   vi.mocked(isTurnCancellationRequested).mockReset();
   vi.mocked(publishEvent).mockReset();
   vi.mocked(requestTurnCancellation).mockReset();
+  vi.mocked(Sandbox.getInfo).mockReset();
   vi.mocked(Sandbox.connect).mockReset();
   vi.mocked(Sandbox.create).mockReset();
 });

@@ -69,6 +69,20 @@ export function resolveStudioPreviewProjection(input: Parameters<typeof resolveS
   return { view };
 }
 
+// Build phases describe the agent's progress, not the health of an existing
+// document. A failed build check is distinct from a disconnected runtime.
+export function shouldBlockStudioPreviewInteraction(input: {
+  hasDisplayedPreview: boolean;
+  previewReady: boolean;
+  isRestoring: boolean;
+  previewPauseReason: "publishing" | "reconnecting" | null;
+  problem?: Pick<StudioProblem, "code">;
+}): boolean {
+  if (!input.hasDisplayedPreview) return false;
+  if (!input.previewReady || input.isRestoring || input.previewPauseReason) return true;
+  return Boolean(input.problem && input.problem.code !== "PREVIEW_VERIFICATION_INCOMPLETE");
+}
+
 export function shouldShowStudioPreviewContinuityOverlay(input: {
   hasDisplayedPreview: boolean;
   previewInteractionBlocked: boolean;
@@ -77,7 +91,9 @@ export function shouldShowStudioPreviewContinuityOverlay(input: {
   hasPreviewProblem: boolean;
 }): boolean {
   if (!input.hasDisplayedPreview || input.hasPreviewProblem || input.previewPauseReason === "publishing") return false;
-  return input.previewInteractionBlocked || input.previewRefreshing;
+  // A paused document remains visible with an inline notice. Only a user
+  // refresh may cover it while the iframe reloads.
+  return input.previewRefreshing && !input.previewInteractionBlocked;
 }
 
 export function shouldHidePreviewAfterTerminalFailure(input: { failed: boolean; hadVerifiedPreviewBeforeTurn: boolean }): boolean {

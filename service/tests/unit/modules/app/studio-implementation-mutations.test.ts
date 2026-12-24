@@ -146,6 +146,23 @@ describe("studioImplementationMutationIssue", () => {
     expect(buildStudioApplyUserChangePrompt({ userRequest: "add gold" })).toContain("add gold");
   });
 
+  it("keeps targeted copy edits scoped through direct patches, retries and repairs", () => {
+    const userRequest = "Change the title to Trail notes";
+    const requests = [false, true].map(legacyNext => buildStudioImplementationPrompt({
+      legacyNext, directPatchMode: true, isBugFixIteration: false, lastImplSummary: "",
+      persistenceRequired: true, messageForClaude: userRequest, userMessage: userRequest, implementationContext: "",
+    }));
+    requests.push(
+      buildStudioApplyUserChangePrompt({ userRequest }),
+      buildStudioMissingMutationContinuePrompt({ userRequest }),
+      nextStudioImplementationPrompt({ issues: ["browser check failed"], userRequest }),
+    );
+    for (const prompt of requests) {
+      expect(prompt).toContain(userRequest);
+      expect(prompt).toContain("Preserve the subtitle, description, labels and metadata unless explicitly requested");
+    }
+  });
+
   it("forces iterate turns to apply source changes instead of clarifying and stopping", () => {
     const iteratePrompt = buildStudioImplementationPrompt({
       lastImplSummary: "",
@@ -173,6 +190,8 @@ describe("studioImplementationMutationIssue", () => {
     });
     for (const prompt of [freshPrompt, iteratePrompt]) {
       expect(prompt).toContain("<main>");
+      expect(prompt).toContain("only in the isolated probe database");
+      expect(prompt).not.toContain("POSTing a sample");
       expect(prompt).toContain('"version":1,"interactions"');
       expect(prompt).toContain('"expect":{"selector"');
     }

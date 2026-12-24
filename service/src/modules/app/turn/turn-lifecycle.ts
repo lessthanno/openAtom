@@ -121,7 +121,7 @@ export async function completeStudioDraftAfterPersistence<T>(args: {
   onCompleted: () => void | Promise<void>;
 }): Promise<T> {
   const result = await args.persist();
-  args.onPersisted(result);
+  await args.onPersisted(result);
   await args.onCompleted();
   return result;
 }

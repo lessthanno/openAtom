@@ -1,7 +1,9 @@
+import { PROJECT_COVER_SOURCE } from "./project-cover-source";
 import { PROBE_WORKSPACE_SOURCE } from "./browser-probe-workspace";
 
 export const BROWSER_DELIVERY_GATE_SOURCE =
   PROBE_WORKSPACE_SOURCE +
+  PROJECT_COVER_SOURCE +
   String.raw`import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -9,7 +11,9 @@ import path from "node:path";
 
 const previewUrl = process.argv[2];
 const manifestPath = process.argv[3];
-const gateMode = process.argv[4] || "all";
+const previous = process.argv[4] === "interactions-only";
+const gateMode = previous ? "all" : process.argv[4] || "all";
+let verifiedContract = false;
 const evidence = {
   version: 1,
   previewUrl: previewUrl || "",
@@ -62,7 +66,12 @@ function readManifest() {
   if (!manifestPath || !existsSync(manifestPath)) return null;
   evidence.manifestFound = true;
   try {
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const bytes = readFileSync(manifestPath);
+    const manifest = JSON.parse(bytes.toString("utf8"));
+    if (previous) {
+      const digest = createRequire(import.meta.url)("node:crypto").createHash("sha256").update(bytes).digest("hex");
+      verifiedContract = process.argv.includes("--verified-contract=" + digest);
+    }
     if (!manifest || manifest.version !== 1) throw new Error('version must be 1 (numeric). Use {"version":1,"interactions":[{"name":"...","steps":[{"action":"click","selector":"..."}],"expect":{"selector":"...","textIncludes":"..."}}]} with real selectors.');
     for (const key of ["interactions", "persistence", "downloads"]) {
       if (manifest[key] !== undefined && !Array.isArray(manifest[key])) throw new Error(key + " must be an array");
@@ -277,10 +286,12 @@ try {
 
   const manifest = readManifest();
   const needsProbes = manifest?.persistence?.length || (gateMode !== "persistence-only" && (manifest?.interactions?.length || manifest?.downloads?.length));
+  if (!needsProbes) await captureProjectCover(page, null).catch(() => {});
   if (needsProbes) {
     const origin = await startProbeWorkspace(manifestPath);
     await protectProbeOrigin(page, origin);
     await resetPage(page, origin);
+    await captureProjectCover(page, origin).catch(() => {});
     // An inferred content region still needs a working UI interaction.
     const needsInteraction = gateMode !== "persistence-only" || content?.inferred;
     for (const probe of needsInteraction ? manifest.interactions || [] : []) {
@@ -302,7 +313,8 @@ try {
       evidence.interactions.push(result);
     }
 
-    for (const probe of manifest.persistence || []) {
+    evidence.reusedPersistence = verifiedContract && Boolean(manifest.persistence?.length);
+    for (const probe of evidence.reusedPersistence ? [] : manifest.persistence || []) {
       const result = { name: compact(probe?.name || "persistence"), ok: false };
       const token = "atoms_probe_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
       try {

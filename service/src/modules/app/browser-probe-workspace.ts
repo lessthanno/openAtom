@@ -41,11 +41,18 @@ async function startProbeWorkspace(manifestPath) {
   while (ports.size < 3) ports.add(await freePort());
   const [port, vitePort, apiPort] = [...ports];
   const origin = "http://127.0.0.1:" + port;
-  const child = spawn(process.execPath, [
-    path.join(dir, "scripts/dev.mjs")
-  ], {
+  const legacy = !existsSync(path.join(dir, "frontend/vite.config.ts")) &&
+    existsSync(path.join(dir, "app/page.tsx")) && existsSync(path.join(dir, "lib/db.ts")) &&
+    JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")).dependencies?.next;
+  let args = [path.join(dir, "scripts/dev.mjs")];
+  if (legacy) {
+    const nextDir = path.join(dir, "node_modules/next");
+    const major = parseInt(JSON.parse(readFileSync(path.join(nextDir, "package.json"), "utf8")).version, 10);
+    args = [path.join(nextDir, "dist/bin/next"), "dev", ...(major >= 16 ? ["--webpack"] : []), "-H", "127.0.0.1", "-p", String(port)];
+  }
+  const child = spawn(process.execPath, args, {
     cwd: dir, stdio: "ignore", detached: true,
-    env: { PATH: process.env.PATH, HOME: dir, ATOMS_PREVIEW_PORT: String(port), ATOMS_VITE_PORT: String(vitePort), ATOMS_API_PORT: String(apiPort), DATABASE_URL: "pglite://" + path.join(dir, "pgdata") },
+    env: { PATH: process.env.PATH, HOME: dir, NEXT_TELEMETRY_DISABLED: "1", ATOMS_PREVIEW_PORT: String(port), ATOMS_VITE_PORT: String(vitePort), ATOMS_API_PORT: String(apiPort), DATABASE_URL: "pglite://" + path.join(dir, "pgdata") },
   });
   isolated.child = child;
   let failed = false;

@@ -19,3 +19,4 @@ coverage
 *.log
 /output/
 service/src/db/generated/
+/web/public/monaco/

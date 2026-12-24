@@ -4,12 +4,10 @@ export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 
 export const PREVIEW_DEV_COMMAND = `node ${PREVIEW_PROXY_PATH} > ${PREVIEW_LOG_PATH} 2>&1`;
 
-export const PREVIEW_STOP_COMMAND =
-  `pkill -f "[p]review-proxy.mjs" 2>/dev/null || true; ` +
-  `pkill -f "[s]cripts/dev.mjs" 2>/dev/null || true; ` +
-  `pkill -f "[n]pm run dev" 2>/dev/null || true; ` +
-  `pkill -f "[v]ite --config frontend/vite.config.ts" 2>/dev/null || true; ` +
-  `pkill -f "[b]ackend/src/index.ts" 2>/dev/null || true; `;
+// Each alternative must also avoid matching the shell containing the other patterns.
+export const PREVIEW_PROCESSES =
+  "[p]review-proxy.mjs|[s]cripts/dev.mjs|[n]pm run dev|[v]ite --config frontend/vite.config.ts|[v]ite/bin/vite.js|[b]ackend/src/index.ts|[n]ext dev|[n]ext-server";
+export const PREVIEW_STOP_COMMAND = `pkill -f "${PREVIEW_PROCESSES}" 2>/dev/null || true; `;
 
 export const STUDIO_SANDBOX_MAX_RECOVERIES = 1;
 

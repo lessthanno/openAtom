@@ -1,6 +1,63 @@
 export const PREVIEW_PROXY_PATH = "/home/user/.atoms/preview-proxy.mjs";
 export const PREVIEW_LOG_PATH = "/tmp/preview-dev.log";
 
+// Only the editor owns credentials. No request body or API response crosses the frame.
+export const PREVIEW_WRITE_BRIDGE = String.raw`(() => {
+  if (window.parent === window) return;
+  const parentOrigin = location.ancestorOrigins?.[0] || "*";
+  function isWrite(method, url) {
+    if (!/^(POST|PUT|PATCH|DELETE)$/i.test(method)) return false;
+    try {
+      const target = new URL(url, document.baseURI);
+      return target.origin === location.origin && /^\/api(?:\/|$)/.test(target.pathname);
+    } catch { return false; }
+  }
+  function notify() {
+    return new Promise((resolve) => {
+      const requestId = crypto.randomUUID();
+      function finish() {
+        clearTimeout(timer);
+        window.removeEventListener("message", receive);
+        resolve();
+      }
+      function receive(event) {
+        if (event.source !== window.parent || (parentOrigin !== "*" && event.origin !== parentOrigin)) return;
+        if (event.data?.type === "oa:preview-ack" && event.data.requestId === requestId) finish();
+      }
+      const timer = setTimeout(finish, 35000);
+      window.addEventListener("message", receive);
+      window.parent.postMessage({ type: "oa:preview-write", requestId }, parentOrigin);
+    }).catch(() => {});
+  }
+
+  const fetchOriginal = window.fetch.bind(window);
+  window.fetch = async function(input, init) {
+    const write = isWrite(init?.method ?? input?.method, input?.url ?? input);
+    const response = await fetchOriginal(input, init);
+    if (write && response.ok) await notify();
+    return response;
+  };
+
+  const xhr = XMLHttpRequest.prototype;
+  const open = xhr.open;
+  const send = xhr.send;
+  const writes = new WeakSet();
+  xhr.open = function(method, url) {
+    const result = open.apply(this, arguments);
+    if (isWrite(method, url)) writes.add(this);
+    else writes.delete(this);
+    return result;
+  };
+  xhr.send = function() {
+    if (writes.has(this)) {
+      this.addEventListener("loadend", () => {
+        if (this.status >= 200 && this.status < 300) void notify();
+      }, { once: true });
+    }
+    return send.apply(this, arguments);
+  };
+})();`;
+
 export const PREVIEW_PROXY_SOURCE = String.raw`import http from "node:http";
 import net from "node:net";
 import process from "node:process";
@@ -28,7 +85,7 @@ function spawnChild(command, args, extraEnv = {}) {
   });
 }
 
-const backend = spawnChild(process.execPath, [tsxBin, "watch", "--clear-screen=false", "backend/src/index.ts"], {
+const backend = spawnChild(process.execPath, [tsxBin, "watch", "--clear-screen=false", "--import", "/home/user/.atoms/data-runtime.mjs", "backend/src/index.ts"], {
   ATOMS_API_PORT: String(apiPort),
   NODE_ENV: "development",
 });
@@ -90,7 +147,11 @@ const server = http.createServer((request, response) => {
       const chunks = [];
       upstreamResponse.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
       upstreamResponse.on("end", () => {
-        const body = stripCrossOriginAttributes(Buffer.concat(chunks).toString("utf8"));
+        const html = stripCrossOriginAttributes(Buffer.concat(chunks).toString("utf8"));
+        const bridge = ${JSON.stringify("<script>" + PREVIEW_WRITE_BRIDGE + "</script>")};
+        const body = upstreamPort === vitePort && upstreamResponse.statusCode === 200
+          ? html.replace(/<head\b[^>]*>/i, (head) => head + bridge)
+          : html;
         const headers = { ...upstreamResponse.headers };
         delete headers["content-encoding"];
         delete headers["transfer-encoding"];

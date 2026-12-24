@@ -1,7 +1,11 @@
+import { runInNewContext } from "node:vm";
+import { PROBE_WORKSPACE_SOURCE } from "@/modules/app/browser-probe-workspace";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { StudioGateService } from "@/modules/app/studio-gate.service";
+import { buildStudioImplementationPrompt } from "@/modules/app/studio-implementation-prompts";
 import { StudioBuildCancelledError } from "@/modules/app/studio-build-runtime.service";
 import { createStudioBuildGraph, type StudioGateEvaluationContext, type WorkspaceSnapshot } from "@atoms-demo/harness";
 import { createStudioServices } from "../../../helpers/studio-services";
@@ -115,6 +119,40 @@ describe("Studio database completion gate", () => {
       status: "failed",
       evidence: [expect.stringContaining("Database gate found no mutating business API route")],
     });
+  });
+
+  it.each(["same", "snapshot", "execution", "sandbox", "failed"])("pairs full browser proof only within a successful pass: %s", async (change) => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "backend/src/routes.ts\n", stderr: "" })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "backend/src/routes.ts\n", stderr: "" })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "OPEN\n", stderr: "" })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "__ATOMS_HTTP_STATUS__=200\n<html>ready</html>", stderr: "" })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "", stderr: "" })
+      .mockResolvedValueOnce({ exitCode: change === "failed" ? 1 : 0, stdout: passingPersistenceEvidence, stderr: "" });
+
+    const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: "" });
+    if (change === "failed") run.mockResolvedValueOnce(ok(passingPersistenceEvidence));
+    run.mockResolvedValueOnce(ok("OPEN\n"))
+      .mockResolvedValueOnce(ok("__ATOMS_HTTP_STATUS__=200\n<html>ready</html>"))
+      .mockResolvedValueOnce(ok("")).mockResolvedValueOnce(ok(passingPersistenceEvidence));
+    const gates = new StudioGateService();
+    const assets = vi.spyOn(gates as any, "verifyPublicPreviewAssets").mockResolvedValue([]);
+    const sandbox = { commands: { run } } as never;
+    const input = context(true);
+    const pair = {};
+    const verify = (target: typeof sandbox) =>
+      gates.evaluateStudioBuildGate(input, target, session, "persist interviews", undefined, vi.fn(), pair);
+    expect((await verify(sandbox)).status).toBe("passed");
+    expect(run.mock.calls[5][0]).toContain("--project-cover");
+    expect(run.mock.calls[5][0]).not.toContain("persistence-only");
+    const before = run.mock.calls.length;
+    input.gate = "browser";
+    if (change === "snapshot") input.afterSnapshot = { ...afterSnapshot };
+    if (change === "execution") input.executionId = "new";
+    expect((await verify(change === "sandbox" ? { commands: { run } } as never : sandbox)).status).toBe("passed");
+    expect(assets).toHaveBeenCalledOnce();
+    expect(run.mock.calls.length - before).toBe(change === "same" ? 3 : 4);
   });
 
   it("accepts database structure only with mutating SQL route, HTTP evidence, and PGlite storage", async () => {
@@ -380,5 +418,88 @@ describe("Studio browser completion gate", () => {
     expect(result.status).toBe("failed");
     expect(result.evidence.join(" ")).toContain("save-snapshot-button");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("legacy Next App Router verification", () => {
+  function legacyContext() {
+    const input = context(true);
+    const files = Object.entries({
+      "package.json": JSON.stringify({ dependencies: { next: "16.2.6" } }),
+      "lib/db.ts": canonicalDatabase,
+      "app/page.tsx": "export default function Page() { return <main><button>Open</button></main> }",
+      "app/layout.tsx": "export default function Layout({children}) { return <html><body>{children}</body></html> }",
+      "app/api/items/route.ts": "export async function POST() { const db = await getDb(); }",
+    }).map(([path, text]) => ({ path, text, digest: path, size: text.length }));
+    input.beforeSnapshot = { ...beforeSnapshot, files };
+    input.afterSnapshot = { ...afterSnapshot, files: files.map(file => ({ ...file })) };
+    return input;
+  }
+
+  it.each([["16.2.6", true], ["15.4.0", false]] as const)("launches Next %s in the isolated directory on its own port", (version, webpack) => {
+    const fragment = PROBE_WORKSPACE_SOURCE.slice(PROBE_WORKSPACE_SOURCE.indexOf("  const legacy ="), PROBE_WORKSPACE_SOURCE.indexOf("  const child = spawn"));
+    const args = runInNewContext(fragment + "\nargs", {
+      dir: "/tmp/probe", port: 42001, path: { join: (...parts: string[]) => parts.join("/") },
+      existsSync: (path: string) => !path.endsWith("vite.config.ts"),
+      readFileSync: () => JSON.stringify({ version, dependencies: { next: version } }),
+    });
+    expect(args).toEqual(["/tmp/probe/node_modules/next/dist/bin/next", "dev", ...(webpack ? ["--webpack"] : []), "-H", "127.0.0.1", "-p", "42001"]);
+    expect(PROBE_WORKSPACE_SOURCE).toContain('DATABASE_URL: "pglite://" + path.join(dir, "pgdata")');
+  });
+
+  it("uses the original Next project when editing a title", () => {
+    const prompt = buildStudioImplementationPrompt({
+      legacyNext: true, lastImplSummary: "", persistenceRequired: false, directPatchMode: true, isBugFixIteration: false,
+      messageForClaude: "", userMessage: "Rename the header", implementationContext: "",
+    });
+    expect(prompt).toContain("app/layout.tsx");
+    expect(prompt).toContain("Rename the header");
+    expect(prompt).not.toContain("frontend/src/App.tsx");
+  });
+
+  it("requires a live mutation route and isolated persistence proof even for a rename", async () => {
+    const run = vi.fn();
+    for (const stdout of ["app/api/items/route.ts", "app/api/items/route.ts", "OPEN", "__ATOMS_HTTP_STATUS__=200\n<html>ready</html>", "", passingPersistenceEvidence]) {
+      run.mockResolvedValueOnce({ exitCode: 0, stdout, stderr: "" });
+    }
+    const result = await new StudioGateService().evaluateStudioBuildGate(legacyContext(), { commands: { run } } as never, session, "Rename heading");
+    expect(result.status).toBe("passed");
+    expect(run.mock.calls[0][0]).toContain("lib/db.ts");
+    expect(run.mock.calls[1][0]).toContain("POST|PUT|PATCH|DELETE");
+    expect(run.mock.calls[5][0]).toContain("persistence-only");
+  });
+
+  it("rejects database edits outside the migration contract", async () => {
+    const input = legacyContext();
+    input.afterSnapshot.files.find(file => file.path === "lib/db.ts")!.text += "\nextra()";
+    const result = await new StudioGateService().evaluateStudioBuildGate(input, {} as never, session, "Rename heading");
+    expect(result.status).toBe("failed");
+    expect(result.evidence.join(" ")).toContain("lib/db.ts changed outside");
+  });
+
+  it("checks Next page visibility and scans app CSS instead of Vite paths", async () => {
+    const gates = new StudioGateService();
+    vi.spyOn(gates as any, "verifyPublicPreviewAssets").mockResolvedValue([]);
+    const run = vi.fn(async (command: string) => ({
+      exitCode: 0, stderr: "", stdout: command.startsWith("curl") ? "200" : command.includes("find app components lib") ? "app/page.tsx" : "",
+    }));
+    const read = async (path: string) => path.endsWith("app/page.tsx") ? 'if (!mounted) return <div className="invisible min-h-screen"/>' : "<main>Home</main>";
+    const result = await gates.verifyGeneratedAppRender({ commands: { run }, files: { read } } as never, session, true);
+    expect(run.mock.calls.some(([command]) => command.includes('root / "app"'))).toBe(true);
+    expect(result.issues.join(" ")).toContain("app/page.tsx");
+  });
+
+  it("checks interaction coverage for app/page.tsx", async () => {
+    const input = legacyContext();
+    input.gate = "browser";
+    const gates = new StudioGateService();
+    vi.spyOn(gates as any, "verifyPublicPreviewAssets").mockResolvedValue([]);
+    const run = vi.fn();
+    for (const stdout of ["OPEN", "__ATOMS_HTTP_STATUS__=200\n<html>ready</html>", "", passingPersistenceEvidence]) {
+      run.mockResolvedValueOnce({ exitCode: 0, stdout, stderr: "" });
+    }
+    const result = await gates.evaluateStudioBuildGate(input, { commands: { run } } as never, session, "Rename heading");
+    expect(result.status).toBe("failed");
+    expect(result.evidence.join(" ")).toContain("no passing interaction probe");
   });
 });

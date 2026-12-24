@@ -1,3 +1,5 @@
+import { migrateLegacyLayout } from "@/lib/studio-scaffold-layout";
+import { isLegacyNextWorkspace } from "./legacy-next";
 import type { WorkspaceSnapshot, WorkspaceSnapshotFile } from "@atoms-demo/harness";
 import { createHash } from "node:crypto";
 import type { Sandbox } from "e2b";
@@ -105,12 +107,20 @@ export function prepareStudioCheckpointRecovery(value: unknown): StudioCheckpoin
   const snapshot = validateStudioCheckpointSnapshot(value);
   const droppedPaths = snapshot.files.filter((file) => file.text === undefined).map((file) => file.path);
   const files = snapshot.files.filter((file): file is WorkspaceSnapshotFile & { text: string } => typeof file.text === "string");
-  const dbIndex = files.findIndex((file) => file.path === "backend/src/db.ts");
+  const legacy = isLegacyNextWorkspace(files);
+  const dbPath = legacy ? "lib/db.ts" : "backend/src/db.ts";
+  const dbIndex = files.findIndex((file) => file.path === dbPath);
   if (dbIndex < 0) throw new Error("Studio checkpoint recovery requires backend/src/db.ts.");
+  // Validate the stored digests before migrating the exact stock wrapper.
+  // The page, custom layouts and every other file still undergo marker checks.
+  if (legacy) {
+    const layout = files.findIndex((file) => file.path === "app/layout.tsx");
+    if (layout >= 0) files[layout] = withText("app/layout.tsx", migrateLegacyLayout(files[layout].text));
+  }
   let canonicalizedDatabase = false;
-  if (!studioDatabaseBootstrapIsCanonical(inspectStudioDatabaseBootstrap(files[dbIndex].text))) {
+  if (!legacy && !studioDatabaseBootstrapIsCanonical(inspectStudioDatabaseBootstrap(files[dbIndex].text))) {
     const legacyMigrationSource = files.find((file) => file.path === "lib/migrations.ts" || file.path === "backend/src/migrations.ts")?.text ?? "";
-    files[dbIndex] = withText("backend/src/db.ts", renderStudioCanonicalDatabaseSource(parseLegacyMigrations(legacyMigrationSource)));
+    files[dbIndex] = withText(dbPath, renderStudioCanonicalDatabaseSource(parseLegacyMigrations(legacyMigrationSource)));
     const migrationIndex = files.findIndex((file) => file.path === "backend/src/migrations.ts");
     const migrationBridge = `export { runMigrations } from "./db.js";\n`;
     if (migrationIndex >= 0) files[migrationIndex] = withText("backend/src/migrations.ts", migrationBridge);

@@ -1,3 +1,4 @@
+import type { Prisma } from "@/db";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { type SessionRecord } from "@/lib/e2b-sessions";
 import { randomBytes } from "node:crypto";
@@ -41,103 +42,83 @@ export async function persistPublishedAppMetadata(
     deployedUrl: string;
   }
 ): Promise<{ agentId: string; name: string; description: string; updatedAt: Date }> {
-  const buildSession = args.buildSessionId
-    ? await resources.prisma.buildSession.findFirst({
-        where: {
-          id: args.buildSessionId,
-          ...{ userId: args.user.id },
-        },
-        select: {
-          id: true,
-          title: true,
-          builtAgentName: true,
-          builtAgentDesc: true,
-        },
-      })
-    : null;
-  const buildSessionId = buildSession?.id ?? null;
-  const name = buildSession?.builtAgentName?.trim() || buildSession?.title?.trim() || "untitled";
-  const description = buildSession?.builtAgentDesc?.trim() || "";
-  const sid = stableRuntimeSidForAgent(resources, args.session);
-  const slug = buildWebAppSlug(resources, name, buildSessionId ?? args.requestId ?? sid);
-  const now = new Date();
-  const updatePatch = {
-    name,
-    description,
-    icon: "🌐",
-    productType: "web",
-    template: "web",
-    status: "PUBLISHED" as const,
-    sourceType: "chat_builder",
-    flyAppName: args.flyAppName,
-    deployedUrl: args.deployedUrl,
-    publishedAt: now,
-    ...(buildSessionId ? { buildSessionId } : {}),
-  };
-  const createPatch = {
-    sid,
-    slug,
-    name,
-    description,
-    icon: "🌐",
-    productType: "web",
-    template: "web",
-    skillMd: "",
-    status: "PUBLISHED" as const,
-    creatorId: args.user.id,
-    sourceType: "chat_builder",
-    flyAppName: args.flyAppName,
-    deployedUrl: args.deployedUrl,
-    publishedAt: now,
-    ...(buildSessionId ? { buildSessionId } : {}),
-  };
+  return resources.prisma.$transaction(async tx => {
+    const buildSession = args.buildSessionId
+      ? await tx.buildSession.findFirst({
+          where: {
+            id: args.buildSessionId,
+            ...{ userId: args.user.id },
+          },
+          select: {
+            id: true,
+            title: true,
+            builtAgentName: true,
+            builtAgentDesc: true,
+          },
+        })
+      : null;
+    if (args.buildSessionId && !buildSession) throw new Error("Publish project unavailable");
+    const buildSessionId = buildSession?.id ?? null;
+    const name = buildSession?.builtAgentName?.trim() || buildSession?.title?.trim() || "untitled";
+    const description = buildSession?.builtAgentDesc?.trim() || "";
+    const sid = stableRuntimeSidForAgent(resources, args.session);
+    const slug = buildWebAppSlug(resources, name, buildSessionId ?? args.requestId ?? sid);
+    const now = new Date();
+    const updatePatch = {
+      name,
+      description,
+      icon: "🌐",
+      productType: "web",
+      status: "PUBLISHED" as const,
+      sourceType: "chat_builder",
+      flyAppName: args.flyAppName,
+      deployedUrl: args.deployedUrl,
+      publishedAt: now,
+      ...(buildSessionId ? { buildSessionId } : {}),
+    } satisfies Prisma.AgentUncheckedUpdateInput;
+    const createPatch = {
+      sid,
+      slug,
+      name,
+      description,
+      icon: "🌐",
+      productType: "web",
+      skillMd: "",
+      status: "PUBLISHED" as const,
+      creatorId: args.user.id,
+      sourceType: "chat_builder",
+      flyAppName: args.flyAppName,
+      deployedUrl: args.deployedUrl,
+      publishedAt: now,
+      ...(buildSessionId ? { buildSessionId } : {}),
+    } satisfies Prisma.AgentUncheckedCreateInput;
 
-  let agent: { id: string; slug: string; updatedAt: Date } | null = null;
-  if (args.existingAgentId) {
-    agent = await resources.prisma.agent
-      .update({
-        where: { id: args.existingAgentId },
-        data: updatePatch,
-        select: { id: true, slug: true, updatedAt: true },
-      })
-      .catch((err: unknown) => {
-        resources.log.warn({ err, agentId: args.existingAgentId, buildSessionId }, "failed to update existing published app metadata; falling back to upsert");
-        return null;
+    const select = { id: true, slug: true, updatedAt: true } as const;
+    const agent = args.existingAgentId
+      ? await tx.agent.update({
+          where: { id: args.existingAgentId, creatorId: args.user.id, ...(buildSessionId ? { OR: [{ buildSessionId }, { buildSessionId: null }] } : {}) },
+          data: updatePatch, select,
+        })
+      : await tx.agent.upsert({
+          where: buildSessionId ? { buildSessionId, creatorId: args.user.id } : { sid, creatorId: args.user.id },
+          update: updatePatch, create: createPatch, select,
+        });
+
+    if (buildSessionId) {
+      await tx.buildSession.update({
+        where: { id: buildSessionId, userId: args.user.id },
+        data: {
+          builtAgentId: agent.id,
+          builtAgentSlug: agent.slug,
+          builtAgentName: name,
+          builtAgentDesc: description,
+          builtAgentUrl: args.deployedUrl,
+        },
       });
-  }
+    }
 
-  if (!agent && buildSessionId) {
-    agent = await resources.prisma.agent.upsert({
-      where: { buildSessionId },
-      update: updatePatch,
-      create: createPatch,
-      select: { id: true, slug: true, updatedAt: true },
-    });
-  }
-
-  if (!agent) {
-    agent = await resources.prisma.agent.upsert({
-      where: { sid },
-      update: updatePatch,
-      create: createPatch,
-      select: { id: true, slug: true, updatedAt: true },
-    });
-  }
-
-  if (buildSessionId) {
-    await resources.prisma.buildSession.update({
-      where: { id: buildSessionId },
-      data: {
-        builtAgentId: agent.id,
-        builtAgentSlug: agent.slug,
-        builtAgentName: name,
-        builtAgentDesc: description,
-        builtAgentUrl: args.deployedUrl,
-      },
-    });
-  }
-
-  return { agentId: agent.id, name, description, updatedAt: agent.updatedAt };
+    return { agentId: agent.id, name, description, updatedAt: agent.updatedAt };
+  });
 }
 
 export async function resolveDeployIdentity(
@@ -263,8 +244,8 @@ export async function resolveDeployIdentity(
   const agentIsOffline = Boolean(agent && agent.status !== "PUBLISHED" && !agentHasLiveDeploy);
   const agentFlyAppName = agentIsOffline ? null : (agent?.flyAppName ?? null);
   const agentDeployedUrl = agentIsOffline ? null : (agent?.deployedUrl ?? null);
-  const sessionDeployedUrl = agentIsOffline ? null : session.deployedUrl;
-  const deployedUrl = agentDeployedUrl ?? buildSessionDeployUrl ?? sessionDeployedUrl ?? null;
+  const sessionDeployedUrl = agentIsOffline || buildSession ? null : session.deployedUrl;
+  const deployedUrl = agentIsOffline ? null : agentDeployedUrl ?? buildSessionDeployUrl ?? sessionDeployedUrl ?? null;
   const derivedFlyAppName = deployedUrl && !/\.e2b\.app\b/i.test(deployedUrl) ? (deployedUrl.match(/^https:\/\/([^.]+)\./)?.[1] ?? null) : null;
   return {
     agentId: agent?.id ?? null,

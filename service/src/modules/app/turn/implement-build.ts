@@ -1,7 +1,9 @@
+import type { VerifiedCode, VerifiedDatabase } from "./verification-proof";
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import { StudioAgentRuntimeError } from "@/lib/studio-agent-runtime";
 import { type StudioBuildCheckpoint } from "@atoms-demo/harness";
 import { StudioBuildCancelledError } from "../studio-build-runtime.service";
+import { isLegacyNextWorkspace } from "../legacy-next";
 import { buildStudioImplementationPrompt } from "../studio-implementation-prompts";
 import { isStudioSandboxLifecycleError } from "../studio-sandbox-recovery";
 import { implAttemptSummaryForRequest, selectStudioImplementationHistory } from "../studio-turn-support";
@@ -51,7 +53,7 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
   }
 
   if (shouldRunStudioImplementation) {
-    emit.agentEnter(STUDIO_ENGINEER_AGENT, "Implement the approved plan in the sandbox");
+    emit.agentEnter(STUDIO_ENGINEER_AGENT);
   }
 
   // Same rationale as the SKILL.md-based iteration detection above:
@@ -75,19 +77,20 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
   }
 
   const implPrompt = buildStudioImplementationPrompt({
+    legacyNext: isLegacyNextWorkspace(ctx.beforeWorkspaceSnapshot.files),
     lastImplSummary,
     persistenceRequired,
     directPatchMode,
     isBugFixIteration,
     messageForClaude,
-    userMessage: params.message,
+    userMessage: ctx.implementationRequest,
     implementationContext,
   });
 
   const implementationPriorHistory = selectStudioImplementationHistory(params.message, normalizedHistory);
 
   let implResult: StudioImplResult | null = null;
-  const repair: { checkpoint: StudioBuildCheckpoint; latestResult: StudioImplResult | null } = { checkpoint: awaitingStudioCheckpoint, latestResult: null };
+  const repair: { code?: VerifiedCode; verified?: VerifiedDatabase; checkpoint: StudioBuildCheckpoint; latestResult: StudioImplResult | null } = { checkpoint: awaitingStudioCheckpoint, latestResult: null };
   const runImplAndVerify = createRepairLoop({ ...ctx, repair, implementationPriorHistory });
   try {
     if (shouldRunStudioImplementation) {
@@ -200,6 +203,6 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
     return;
   }
 
-  return { ...ctx, implResult };
+  return { ...ctx, implResult, verifiedDatabase: repair.verified, verifiedCode: repair.code };
 }
 export type ImplementBuildResult = NonNullable<Awaited<ReturnType<typeof implementBuild>>>;

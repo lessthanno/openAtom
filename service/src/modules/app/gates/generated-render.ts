@@ -7,7 +7,8 @@ import type { verifyPublicPreviewAssets } from "./public-assets";
 export async function verifyGeneratedAppRender(
   sandbox: Sandbox,
   session: SessionRecord,
-  checkAssets: typeof verifyPublicPreviewAssets
+  checkAssets: typeof verifyPublicPreviewAssets,
+  legacy = false
 ): Promise<{ ok: boolean; issues: string[] }> {
   const issues: string[] = [];
 
@@ -37,6 +38,7 @@ export async function verifyGeneratedAppRender(
   // by the request above before reading the fresh log.
   await new Promise((resolve) => setTimeout(resolve, 500));
 
+  const uiRoots = legacy ? 'root / "app", root / "components"' : 'root / "frontend/src"';
   const [logCheck, componentRefCheck, visualStyleCheck, sourceFileList] = await Promise.all([
     runCaptured(
       sandbox,
@@ -51,13 +53,13 @@ import re
 from pathlib import Path
 
 root = Path(".")
-components_dir = root / "frontend/src/components"
+components_dir = root / "${legacy ? "components" : "frontend/src/components"}"
 if not components_dir.exists():
     raise SystemExit(0)
 
 source_files = [
     path
-    for directory in (root / "frontend/src",)
+    for directory in (${uiRoots},)
     if directory.exists()
     for path in directory.rglob("*.tsx")
 ]
@@ -90,7 +92,7 @@ from pathlib import Path
 
 root = Path(".")
 source_files = []
-for directory in (root / "frontend/src",):
+for directory in (${uiRoots},):
     if directory.exists():
         source_files.extend(directory.rglob("*.tsx"))
 
@@ -108,7 +110,7 @@ for path in source_files:
         style_signal_count += signals
 
 custom_css = []
-for css_path in (root / "frontend/src").rglob("*.css"):
+for css_path in (root / "${legacy ? "app" : "frontend/src"}").rglob("*.css"):
     if css_path.as_posix() in {"frontend/src/placeholder.css"}:
         continue
     css = css_path.read_text(errors="ignore").strip()
@@ -124,7 +126,7 @@ if style_signal_count < 6 and not custom_css:
 PY`)}`,
       { cwd: session.workDir, timeoutMs: 10_000, requestTimeoutMs: 15_000 }
     ),
-    runCaptured(sandbox, `bash -lc ${shellEscape(`find frontend/src backend/src -type f \\( -name '*.ts' -o -name '*.tsx' \\) -print 2>/dev/null || true`)}`, {
+    runCaptured(sandbox, `bash -lc ${shellEscape(`find ${legacy ? "app components lib" : "frontend/src backend/src"} -type f \\( -name '*.ts' -o -name '*.tsx' \\) -print 2>/dev/null || true`)}`, {
       cwd: session.workDir,
       timeoutMs: 10_000,
       requestTimeoutMs: 15_000,
@@ -154,7 +156,7 @@ PY`)}`,
 
   const logSignals = (logCheck.stdout || "").trim();
   if (logSignals) {
-    issues.push(`Vite log contains blocking errors:\n${logSignals.slice(-3000)}`);
+    issues.push(`${legacy ? "Next.js" : "Vite"} log contains blocking errors:\n${logSignals.slice(-3000)}`);
   }
 
   const componentRefSignals = (componentRefCheck.stdout || "").trim();
@@ -168,12 +170,13 @@ PY`)}`,
   }
 
   const blockingMountGateFiles: string[] = [];
+  const pagePath = legacy ? /^app\/(?:[A-Za-z0-9._@()\[\]-]+\/)*(?:page|layout)\.tsx$/ : /^frontend\/src\/(?:[A-Za-z0-9._@()\[\]-]+\/)*App\.tsx$/;
   for (const relativePath of (sourceFileList.stdout || "").split("\n")) {
     const cleanPath = relativePath.trim();
-    if (!/^(?:frontend|backend)\/(?:[A-Za-z0-9._@()\[\]-]+\/)*[A-Za-z0-9._@()\[\]-]+\.tsx?$/.test(cleanPath)) continue;
+    if (!pagePath.test(cleanPath) || cleanPath.split("/").includes("..")) continue;
     try {
       const source = await sandbox.files.read(`${session.workDir}/${cleanPath}`);
-      if (/^frontend\/src\/(?:[A-Za-z0-9._@()\[\]-]+\/)*App\.tsx$/.test(cleanPath) && hasBlockingFullPageMountGate(source)) {
+      if (hasBlockingFullPageMountGate(source)) {
         blockingMountGateFiles.push(cleanPath);
       }
     } catch {

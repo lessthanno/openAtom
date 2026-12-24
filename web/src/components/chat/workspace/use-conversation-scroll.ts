@@ -1,5 +1,5 @@
 import { useRef, useEffect, useLayoutEffect, useCallback } from "react";
-import { scrollStudioConversationToBottom } from "@/lib/studioConversationScroll";
+import { followStudioConversation } from "@/lib/studioConversationScroll";
 import type { useSessionState } from "./use-session-state";
 import type { usePreviewState } from "./use-preview-state";
 import type { useTurnState } from "./use-turn-state";
@@ -20,6 +20,9 @@ export function useConversationScroll(state: ReturnType<typeof useSessionState> 
     programmaticConversationScrollRef,
   } = state;
 
+  // Keep the mounted chat and its nested review state while Code or Report
+  // is open. Hidden elements report zero metrics, so never sample them.
+  const visible = state.chatOpen;
   /* First-paint: when the page mounts with restored history (refresh /
      RECENTS click after a build), the scroller MUST already be at the
      bottom before the user sees it — otherwise a long conversation
@@ -33,12 +36,13 @@ export function useConversationScroll(state: ReturnType<typeof useSessionState> 
     }
     conversationScrollFrameRef.current = window.requestAnimationFrame(() => {
       const scroller = conversationScrollRef.current;
-      if (!scroller) {
+      if (!scroller?.clientHeight || !followConversationTailRef.current) {
+        programmaticConversationScrollRef.current = false;
         conversationScrollFrameRef.current = null;
         return;
       }
       programmaticConversationScrollRef.current = true;
-      scrollStudioConversationToBottom(scroller);
+      followStudioConversation(scroller);
       previousConversationScrollTopRef.current = scroller.scrollTop;
       conversationScrollFrameRef.current = window.requestAnimationFrame(() => {
         conversationScrollFrameRef.current = null;
@@ -58,22 +62,24 @@ export function useConversationScroll(state: ReturnType<typeof useSessionState> 
 
   useEffect(() => {
     const content = conversationContentRef.current;
-    if (!content || typeof ResizeObserver === "undefined") return;
+    if (!visible || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (followConversationTailRef.current) followConversationTail();
+      if (content.clientHeight && followConversationTailRef.current) followConversationTail();
     });
     observer.observe(content);
+    // Suggestions and the composer can resize the viewport independently of messages.
+    if (conversationScrollRef.current) observer.observe(conversationScrollRef.current);
     return () => observer.disconnect();
-  }, [followConversationTail]);
+  }, [followConversationTail, visible]);
 
   useLayoutEffect(() => {
-    if (initialScrollDoneRef.current) return;
+    if (!visible || initialScrollDoneRef.current) return;
     if (hydratingEditor) return;
     const scroller = conversationScrollRef.current;
     if (!scroller) return;
     if (history.length === 0) return; // wait until history hydrates
     programmaticConversationScrollRef.current = true;
-    scrollStudioConversationToBottom(scroller);
+    followStudioConversation(scroller);
     followConversationTailRef.current = true;
     previousConversationScrollTopRef.current = scroller.scrollTop;
     initialScrollDoneRef.current = true;
@@ -81,39 +87,46 @@ export function useConversationScroll(state: ReturnType<typeof useSessionState> 
     // Markdown and restored activity disclosures can finish layout one frame
     // after the history commit. Re-apply once before the user can interact.
     const frame = window.requestAnimationFrame(() => {
+      if (!followConversationTailRef.current) {
+        programmaticConversationScrollRef.current = false;
+        return;
+      }
       programmaticConversationScrollRef.current = true;
-      scrollStudioConversationToBottom(scroller);
+      followStudioConversation(scroller);
       previousConversationScrollTopRef.current = scroller.scrollTop;
       window.requestAnimationFrame(() => {
         programmaticConversationScrollRef.current = false;
       });
     });
-    return () => window.cancelAnimationFrame(frame);
-  }, [history.length, hydratingEditor]);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      programmaticConversationScrollRef.current = false;
+    };
+  }, [history.length, hydratingEditor, visible]);
 
   /* Subsequent auto-scroll uses intent captured by onScroll before the next
      SSE frame changes scrollHeight. Appending content must not itself disable
      following; only an upward user scroll does. */
   useLayoutEffect(() => {
-    if (!initialScrollDoneRef.current) return;
+    if (!initialScrollDoneRef.current || !visible) return;
     const scroller = conversationScrollRef.current;
     if (!scroller) return;
     if (followConversationTailRef.current) {
       programmaticConversationScrollRef.current = true;
-      scrollStudioConversationToBottom(scroller);
+      followStudioConversation(scroller);
       previousConversationScrollTopRef.current = scroller.scrollTop;
       window.requestAnimationFrame(() => {
         programmaticConversationScrollRef.current = false;
       });
     }
-  }, [history, loading, phase]);
+  }, [history, loading, phase, visible]);
 
   /* Auto-resize textarea */
   useEffect(() => {
     const el = taRef.current;
-    if (!el) return;
+    if (!visible || !el) return;
     el.style.height = "auto";
     el.style.height = Math.min(el.scrollHeight, 180) + "px";
-  }, [input]);
+  }, [input, visible]);
   return { followConversationTail };
 }

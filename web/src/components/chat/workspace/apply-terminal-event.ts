@@ -1,3 +1,4 @@
+import { settlePendingInteraction } from "./interaction-recovery";
 import { flushSync } from "react-dom";
 import type { WebBuildEvent } from "@atoms-demo/harness";
 import { shouldVerifyPreviewAfterStreamEnd } from "@/lib/studioEventStream";
@@ -5,7 +6,7 @@ import { buildStudioCompletionFallback, resolveStudioUiLanguage } from "@/lib/st
 import { reconcileStudioTerminalHistory, projectStudioTerminalHistory, resolveTerminalStatus, isStudioVerificationIssue } from "@/lib/studioTurnProjection";
 import { isStudioPreviewRuntimeFailure } from "@/lib/studioLivePhase";
 import { type BuildEventState } from "./use-build-events";
-import { createLocalStudioProblem } from "./studio-runtime";
+import { createLocalStudioProblem, isHttpUrl } from "./studio-runtime";
 import { stringValue } from "./session-data";
 import { shouldHidePreviewAfterTerminalFailure } from "./preview-view";
 
@@ -58,6 +59,7 @@ export function applyTerminalEvent(
     const status = resolveTerminalStatus(cancellationWon ? "cancelled" : j.terminalStatus, terminalError);
     const terminalFailed = status === "failed";
     lastBuildTerminalRef.current = status;
+    settlePendingInteraction(state);
     const source = (j as { source?: { kind?: string } }).source;
     if (status === "completed" && source?.kind === "snapshot") {
       state.hasRestorableSnapshotRef.current = true;
@@ -84,16 +86,26 @@ export function applyTerminalEvent(
       void persistCurrentSessionImmediately(historyRef.current);
       return true;
     }
+    // The first saved build can settle before the delayed /status probe.
+    // A missing frame in that interval is not a failed availability check.
+    if (status === "completed" && source?.kind === "snapshot" && state.runtimeSidRef.current && !isHttpUrl(iframeUrlRef.current)) {
+      setIsRestoring(true);
+      state.setPreviewRuntimePhase("loading-preview");
+    }
     dispatchLifecycle({ type: "turn-terminal", turnId: terminalTurnId, status });
+    const hadVerifiedPreviewBeforeTurn = turnHadVerifiedPreviewRef.current.get(terminalTurnId);
     if (verificationIssue) {
+      const retained = hadVerifiedPreviewBeforeTurn && state.displayedPreviewUrlRef.current === iframeUrlRef.current;
       raiseStudioProblem(
         createLocalStudioProblem({
           code: "PREVIEW_VERIFICATION_INCOMPLETE",
           owner: "preview",
           surface: "preview",
-          title: "Preview verification incomplete",
-          message: "This version failed verification. Retry the build from the conversation.",
-          action: "none",
+          title: "The app did not pass verification",
+          message: retained
+            ? "The preview may include unverified changes. Retry the build in chat."
+            : "Retry the build in chat to get a verified preview.",
+          action: retained && !previewReadyRef.current ? "retry-preview" : "none",
           attemptId: lifecycleRef.current.attempt.attemptId,
           turnId: terminalTurnId,
           technicalDetails: terminalError,
@@ -131,7 +143,7 @@ export function applyTerminalEvent(
         surface: "preview",
         title: "Preview environment interrupted",
         message: getSavedSnapshotRestoreRef()
-          ? "The build environment stopped or could not be restored. Existing activity and work are preserved."
+          ? "The preview was interrupted. Retry to reconnect. If a new environment is needed, saved code can be restored but local records are not included."
           : "The build environment stopped before Preview was saved. Existing activity is preserved. Retry from the conversation.",
         action: getSavedSnapshotRestoreRef() ? "retry-preview" : "none",
       });
@@ -171,7 +183,6 @@ export function applyTerminalEvent(
       });
     });
     pendingCompletionSummariesRef.current.delete(terminalTurnId);
-    const hadVerifiedPreviewBeforeTurn = turnHadVerifiedPreviewRef.current.get(terminalTurnId);
     // The first live frame can mount before the API exists or while the agent
     // is checking sample data. Reload once after the verified snapshot, never
     // on replay or on follow-ups where the user already has an active page.
@@ -182,6 +193,17 @@ export function applyTerminalEvent(
       // A fresh E2B runtime starts with a neutral scaffold. If the model
       // fails before writing user source, never promote that scaffold into
       // the product Preview after the terminal event.
+      if (!verificationIssue && !isStudioPreviewRuntimeFailure(terminalCode, terminalStage)) {
+        raiseLocalProblem({
+          code: "PREVIEW_BUILD_FAILED",
+          owner: "preview",
+          surface: "preview",
+          title: "The build failed before the preview was ready",
+          message: "Retry the build in chat.",
+          action: "none",
+        });
+      }
+      state.verifiedPreviewRef.current = false;
       iframeUrlRef.current = "/";
       setIframeUrl("/");
       previewReadyRef.current = false;

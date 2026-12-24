@@ -1,4 +1,6 @@
 import { generateStudioModelMessage, type AnthropicLikeMessage } from "@atoms-demo/harness";
+import { requestsStudioClarification } from "@/lib/studio-instruction-mode";
+import type { BuildAppDto } from "./dto";
 import type { AppRuntimeEnv } from "@/lib/app-runtime";
 import { randomBytes } from "node:crypto";
 
@@ -32,6 +34,7 @@ export type StudioPlanGateQuestion = {
 export type StudioPlanGateResult = {
   brief: string;
   summary: string;
+  clarifications?: string;
   skipped: boolean;
   answers: Record<string, string>;
 };
@@ -51,6 +54,8 @@ export type RunStudioPlanGateInput = {
   language: "Chinese" | "English";
   env: AppRuntimeEnv;
   emit: PlanGateEmitter;
+  approvalOnly?: boolean;
+  planningRetry?: BuildAppDto["planningRetry"];
   waitForAnswers: (requestId: string) => Promise<Record<string, string>>;
   generate?: PlanGateGenerate;
   createRequestId?: () => string;
@@ -195,17 +200,19 @@ function emitPlanDraft(emit: PlanGateEmitter, summary: string, requestId: string
   });
 }
 
-export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<StudioPlanGateResult> {
-  const generate = input.generate ?? ((request) => generateStudioPlanText(input.env, request.system, request.user));
-  const createRequestId = input.createRequestId ?? (() => `q_${randomBytes(6).toString("hex")}`);
-  input.emit.agentEnter(STUDIO_LEAD_AGENT, "Confirming scope and drafting a plan");
-
+async function clarify(input: RunStudioPlanGateInput, generate: PlanGateGenerate, createRequestId: () => string) {
+  const retry = input.planningRetry;
+  if (retry && (retry.skipped || retry.pairs.length)) {
+    const questions = retry.pairs.map(({ question }, i) => ({ id: String(i), q: question, type: "text" as const }));
+    const answers = Object.fromEntries(retry.pairs.map(({ answer }, i) => [String(i), answer]));
+    return { answers, skipped: retry.skipped, answersText: formatAnswers(questions, answers, retry.skipped, input.language) };
+  }
   const fallbackQuestions = fallbackStudioPlanQuestions(input.message, input.language);
   let draftedQuestions = fallbackQuestions;
   try {
     const raw = await generate({
       system:
-        "You are Mike, openAtom team lead. Ask 2-3 clarifying questions. Output JSON only: {\"intro\":\"why you ask\",\"questions\":[{\"id\":\"scope\",\"q\":\"...\",\"type\":\"choice\",\"options\":[\"a\",\"b\",\"c\"]}]}. Cover scope, style, and audience. Do not write code. Write the questions in English.",
+        'You are Mike, openAtom team lead. Ask three concise, project-specific questions in English. Prioritize the topics and input types explicitly requested by the user, including exact text as free input. Only when unspecified, use these defaults: scope (choice, three short options formatted "Title: description"), style (choice, six distinct, short visual themes suitable for this project), audience (free text about who will use it or any constraints). Return JSON only with this shape: {"intro":"why you ask","questions":[{"id":"scope","q":"...","type":"choice","options":["..."]},{"id":"style","q":"...","type":"choice","options":["..."]},{"id":"audience","q":"...","type":"text"}]}. Do not write code.',
       user: input.message,
     });
     draftedQuestions = parseStudioPlanQuestions(extractJsonObject(raw), fallbackQuestions);
@@ -218,21 +225,45 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
   input.emit.agentQuestion("lead", draftedQuestions.questions, questionRequestId);
   const questionAnswers = await input.waitForAnswers(questionRequestId);
   const skipped = questionAnswers[STUDIO_PLAN_SKIP_KEY] === "true";
+  if (!skipped && draftedQuestions.questions.some(({ id }) => typeof questionAnswers[id] !== "string" || !questionAnswers[id].trim())) {
+    throw new Error("Clarification answers are incomplete.");
+  }
   const answers = skipped ? defaultAnswers(draftedQuestions.questions, input.language) : questionAnswers;
   const answersText = formatAnswers(draftedQuestions.questions, answers, skipped, input.language);
+  return { answers, skipped, answersText };
+}
 
-  input.emit.agentSpeak(
-    "lead",
-    `${skipped ? "You skipped the questions, so I will draft the plan with defaults." : "I have your answers and will draft the plan next."}\n\n`
-  );
+export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<StudioPlanGateResult> {
+  const generate = input.generate ?? ((request) => generateStudioPlanText(input.env, request.system, request.user));
+  const createRequestId = input.createRequestId ?? (() => `q_${randomBytes(6).toString("hex")}`);
+  input.emit.agentEnter(STUDIO_LEAD_AGENT, "Confirming scope and drafting a plan");
 
+  let approvalOnly = input.approvalOnly;
+  let { answers, skipped, answersText } = approvalOnly
+    ? { answers: {}, skipped: false, answersText: "" }
+    : await clarify(input, generate, createRequestId);
+  if (!input.approvalOnly) {
+    input.emit.agentSpeak(
+      "lead",
+      `${skipped ? "You skipped the questions, so I will draft the plan with defaults." : "I have your answers and will draft the plan next."}\n\n`
+    );
+  }
+
+  const revisions: string[] = [];
   const draftPlan = async (feedback?: string) => {
-    const fallback = fallbackStudioPlanDraft({ message: input.message, answersText, language: input.language });
+    if (feedback) revisions.push(feedback);
+    const request = [input.message, ...revisions.map(text => "Revision: " + text)].join("\n");
+    const fallback = approvalOnly
+      ? { summary: "Apply only the requested changes and verify the result.\n" + request, brief: request }
+      : fallbackStudioPlanDraft({ message: request, answersText, language: input.language });
     try {
       const raw = await generate({
-        system: "You are Mike. Write a plan as JSON only: {\"summary\":\"user-facing paragraph\",\"brief\":\"bullet requirements for the engineer\"}. Do not write code. Write in English. " +
+        system: approvalOnly
+          ? 'Use up to four short lines separated by JSON newline escapes, one action per line. Draft an actionable plan as JSON {"summary":"the complete plan for approval"}. Cover only the requested change, preserve existing behavior, and include verification. Apply revisions in order. No code or claims of completed work.'
+          : "You are Mike. Write a plan as JSON only: {\"summary\":\"short user-facing plan\",\"brief\":\"bullet requirements for the engineer\"}. Do not write code. Write in English. " +
+          "Clarification is complete. Do not propose asking questions. Reflect the supplied answers in the plan, preserve exact user text and apply later revisions in order. Use up to four short lines separated by JSON newline escapes, one action per line. " +
           "The app scaffold uses Vite and React with a Hono server. When durable data is required, plan for a Hono API with server-side PGlite via getDb() in backend/src/db.ts, never browser storage or IndexedDB. Do not require a database for a static app.",
-        user: [`Request: ${input.message}`, `Clarification: ${answersText}`, feedback ? `Revision: ${feedback}` : ""].filter(Boolean).join("\n\n"),
+        user: [`Request: ${request}`, answersText ? `Clarification: ${answersText}` : ""].filter(Boolean).join("\n\n"),
       });
       return parseStudioPlanDraftText(raw, fallback);
     } catch {
@@ -241,24 +272,36 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
   };
 
   let draft = await draftPlan();
-  for (let revision = 0; revision < 3; revision += 1) {
+  for (let revision = 0; ; revision += 1) {
     const planRequestId = createRequestId();
     emitPlanDraft(input.emit, draft.summary, planRequestId, "awaiting_approval");
     const decision = await input.waitForAnswers(planRequestId);
     if (decision[STUDIO_PLAN_ACTION_KEY] === "revise") {
+      if (revision >= 3) throw new Error("The revision limit was reached without plan approval.");
       const feedback = (decision[STUDIO_PLAN_FEEDBACK_KEY] ?? "").trim() || "Please revise the plan";
       input.emit.agentSpeak("lead", `I will revise the plan: ${feedback}\n\n`);
-      draft = await draftPlan(feedback);
+      if (requestsStudioClarification(feedback)) {
+        // A request to ask the user is a change to the review process, not
+        // a feature to add to the app. The previous plan cannot be approved.
+        const renewed = await clarify({
+          ...input,
+          planningRetry: undefined,
+          message: [input.message, ...revisions, "Questions requested by the user: " + feedback].join("\n"),
+        }, generate, createRequestId);
+        approvalOnly = false;
+        answers = renewed.answers;
+        answersText = [answersText, renewed.answersText].filter(Boolean).join("\n");
+        skipped = renewed.skipped;
+        draft = await draftPlan();
+      } else {
+        draft = await draftPlan(feedback);
+      }
       continue;
     }
+    if (decision[STUDIO_PLAN_ACTION_KEY] !== "approve") throw new Error("The plan was not approved.");
     emitPlanDraft(input.emit, draft.summary, planRequestId, "approved");
     input.emit.agentSpeak("lead", "Plan confirmed. I am handing the approved brief to @Alex.");
     input.emit.agentDone("lead", draft.summary);
-    return { brief: draft.brief, summary: draft.summary, skipped, answers };
+    return { brief: approvalOnly ? draft.summary : draft.brief, summary: draft.summary, skipped, answers, clarifications: answersText };
   }
-
-  emitPlanDraft(input.emit, draft.summary, createRequestId(), "approved");
-  input.emit.agentSpeak("lead", "Revision limit reached. Handing the current plan to @Alex.");
-  input.emit.agentDone("lead", draft.summary);
-  return { brief: draft.brief, summary: draft.summary, skipped, answers };
 }

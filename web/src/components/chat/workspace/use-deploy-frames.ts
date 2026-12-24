@@ -4,7 +4,7 @@ import type { useSessionState } from "./use-session-state";
 import type { useWorkspaceState } from "./use-workspace-state";
 import type { usePreviewState } from "./use-preview-state";
 import type { useTurnState } from "./use-turn-state";
-import { type AppDeployFrame, mapDeployPhaseToPublishState, toPublishFailureState } from "./publish-state";
+import { type AppDeployFrame, mapDeployPhaseToPublishState, isPublishUnconfigured, toPublishFailureState } from "./publish-state";
 import { phaseToDisplayText, ANSI_ESCAPE_RE } from "./studio-runtime";
 import { toErrorString } from "./studio-errors";
 
@@ -20,6 +20,7 @@ export function useDeployFrames(
     lastPublishedStateRef,
     lastDeployedUrlRef,
     previewStatusSeqRef,
+    publishInFlightRef,
     preserveLoadedPreviewDuringRestart,
     setLogLines,
     schedulePreviewStatusPoll,
@@ -31,12 +32,17 @@ export function useDeployFrames(
         schedulePreviewStatusPoll(1_000);
       }
       if (j.phase) {
-        if (["prebuilding", "packaging", "fly-launching", "fly-deploying"].includes(j.phase)) {
+        if (["pausing-preview", "prebuilding"].includes(j.phase) && publishInFlightRef.current !== "releasing") {
           preserveLoadedPreviewDuringRestart("publishing");
-          schedulePreviewStatusPoll(4_000);
+        }
+        // Packaging follows the preview restart attempt, even if that attempt failed.
+        // Only a successful runtime probe can make the retained document interactive.
+        const nextState = mapDeployPhaseToPublishState(j.phase);
+        if (nextState?.phase === "publishing" && publishInFlightRef.current !== "releasing") {
+          if (publishInFlightRef.current) publishInFlightRef.current = "releasing";
+          schedulePreviewStatusPoll(0);
         }
         setPhase(phaseToDisplayText(j.phase, j.message));
-        const nextState = mapDeployPhaseToPublishState(j.phase);
         if (nextState) setPublishState(nextState);
         const phaseLine = j.message || phaseToDisplayText(j.phase);
         if (phaseLine) {
@@ -66,7 +72,7 @@ export function useDeployFrames(
       }
       if (j.error) {
         const errText = toErrorString(j.error);
-        raiseLocalProblem({
+        if (!isPublishUnconfigured(errText)) raiseLocalProblem({
           code: "PUBLISH_FAILED",
           owner: "publish",
           surface: "publish",

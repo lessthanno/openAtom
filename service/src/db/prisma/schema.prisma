@@ -81,6 +81,7 @@ model AgentVersion {
 }
 
 model BuildSession {
+  previewData PreviewData?
   id     String @id // frontend-generated sid (12-char hex)
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -164,7 +165,27 @@ model StudioBuildEvent {
   @@map("studio_build_events")
 }
 
+model PreviewData {
+  buildSessionId String       @id @db.VarChar(191)
+  project        BuildSession @relation(fields: [buildSessionId], references: [id], onDelete: Cascade)
+  payload        Bytes        @db.MediumBlob
+  sha256         String       @db.Char(64)
+  updatedAt      DateTime     @default(now()) @updatedAt @db.DateTime(3)
+
+  @@map("preview_data")
+}
+
+model ProjectCover {
+  snapshotId String      @id @db.VarChar(191)
+  snapshot   AppSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  jpeg       Bytes       @db.Blob
+  createdAt  DateTime    @default(now())
+
+  @@map("project_covers")
+}
+
 model AppSnapshot {
+  cover          ProjectCover?
   id             String        @id @default(cuid())
   /**
    * Legacy link — kept nullable for the migration window. New writes

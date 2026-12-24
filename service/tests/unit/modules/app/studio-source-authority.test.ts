@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   STUDIO_TRANSIENT_SCAFFOLD_MARKER,
   inspectStudioSourceAuthority,
-  pinExplicitStudioVersion,
   selectNewestValidStudioSource,
   sourceContainsTransientScaffoldMarker,
 } from "@/modules/app/studio-source-authority";
@@ -62,19 +61,6 @@ describe("studio source authority", () => {
         validSnapshot({ id: "snap-1", revision: 1, createdAt: "2026-08-29T00:00:00.000Z" }),
       ])
     ).toMatchObject({ kind: "snapshot", id: "snap-1", revision: 1 });
-  });
-
-  it("pins an explicit verified version instead of selecting newest", () => {
-    const pinned = pinExplicitStudioVersion(
-      validSnapshot({
-        kind: "version",
-        id: "ver-1",
-        revision: 1,
-        evidence: "verified-published-version",
-      })
-    );
-    expect(pinned).toMatchObject({ kind: "version", id: "ver-1", revision: 1 });
-    expect(pinExplicitStudioVersion(validSnapshot({ kind: "snapshot", id: "snap-2" }))).toEqual({ kind: "none", reason: "invalid" });
   });
 
   it("rejects marker-deleted scaffolds that still lack provenance", () => {

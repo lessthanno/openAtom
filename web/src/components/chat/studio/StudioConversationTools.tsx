@@ -68,17 +68,17 @@ export function StudioAttachments({ query, onInsert, onMention, disabled }: Draf
 
 export function StudioSuggestions({ project, onInsert }: { project: string; onInsert: (v: string) => void }) {
   const prompts = [
-    ["Add dark mode", `Add a light and dark theme switch to ${project}. Remember the setting across visits.`],
+    ["Dark mode", `Add a light and dark theme switch to ${project}. Remember the setting across visits.`],
     ["Mobile layout", `Optimize ${project} for narrow phone screens. Keep all current features and prevent horizontal scrolling.`],
     ["Accessibility", `Check ${project} for keyboard navigation, readable contrast and clear focus states. Fix the issues you find.`],
   ];
   return (
-    <div className="oa-suggestions flex gap-2 overflow-x-auto px-px pt-1 pb-2 [scrollbar-width:none] [scroll-snap-type:x_proximity]" aria-label="Suggested edits">
+    <div className="oa-suggestions flex flex-wrap gap-1.5 px-px pt-1 pb-2" aria-label="Suggested edits">
       {prompts.map(([label, prompt]) => (
         <button
           type="button"
           key={label}
-          className="shrink-0 snap-start rounded-[7px] border border-[#e1e0df] bg-transparent px-[11px] py-[3px] text-sm leading-5 whitespace-nowrap shadow-[0_2px_3px_#00000006] hover:bg-white @max-[390px]:px-2 @max-[390px]:text-xs"
+          className="shrink-0 rounded-[7px] border border-[#e1e0df] bg-transparent px-[11px] py-[3px] text-sm leading-5 whitespace-nowrap shadow-[0_2px_3px_#00000006] hover:bg-white @max-[390px]:px-1.5 @max-[390px]:text-xs"
           title={prompt}
           onClick={() => onInsert(prompt)}
         >

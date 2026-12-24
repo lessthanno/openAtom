@@ -1,5 +1,5 @@
 import { sseStream } from "@/lib/app-runtime";
-import { markSessionStateIfCurrent, type SessionRecord } from "@/lib/e2b-sessions";
+import { getSession, markSessionStateIfCurrent, type SessionRecord } from "@/lib/e2b-sessions";
 import { getRuntimeRedis } from "@/lib/runtime-redis";
 import { beginTurn, getActiveTurn, getLog, TurnInProgressError } from "@/lib/session-events";
 import { type BuildQuotaReservation } from "@/modules/quota/build-quota.service";
@@ -7,12 +7,11 @@ import { BadRequestException, HttpException, HttpStatus } from "@nestjs/common";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { BuildAppDto } from "../dto";
-import { replaceStudioRuntimeLease, studioRuntimeLeaseKey } from "../studio-runtime-lease";
+import { acquireStudioRuntimeLease, studioRuntimeLeaseKey } from "../studio-runtime-lease";
 import {
   activeTurnRequestAction,
   isStudioRuntimeReadyForBuildTurn,
   resolveBuildTurnRestoreRef,
-  shouldIsolateBuildTurnFromPreviewRuntime,
   shouldRequireSavedSnapshotForBuildSessionRestore,
   shouldReuseLiveRuntimeForRestoreOnlyTurn,
   studioBuildSseHeaders,
@@ -30,12 +29,12 @@ export async function startBuildTurn(
   const requestStartedAt = Date.now();
   const { message, restoreFromSid, buildSessionId, env, requestedSessionId, buildSessionRuntimeId, buildSessionBuiltAgentId, existingSession } =
     await resolveBuildSession(resources, body, opts.userId);
-  const activeTurnSessionId = requestedSessionId ?? buildSessionRuntimeId;
+  const activeTurnSessionId = buildSessionRuntimeId ?? requestedSessionId;
   const existingActiveTurn = activeTurnSessionId ? await getActiveTurn(activeTurnSessionId) : null;
-  let runtimeSessionId =
+  const runtimeSessionId =
     existingSession?.sessionId ?? (activeTurnSessionId && existingActiveTurn ? activeTurnSessionId : `s_${randomBytes(8).toString("hex")}`);
-  let existingLog = await getLog(runtimeSessionId);
-  let resumeFromId = existingLog && existingLog.events.length > 0 ? (existingLog.events[existingLog.events.length - 1]?.id ?? 0) : 0;
+  const existingLog = await getLog(runtimeSessionId);
+  const resumeFromId = existingLog && existingLog.events.length > 0 ? (existingLog.events[existingLog.events.length - 1]?.id ?? 0) : 0;
 
   const reconnectActiveTurn = (
     sessionId: string,
@@ -154,14 +153,12 @@ export async function startBuildTurn(
     buildSessionId,
     createIfMissing: false,
   });
-  if (message) {
-  }
 
   const buildLockKey = resolveBuildLockKey(resources, {
     userId: opts.userId,
     buildSessionId,
     restoreFromSid,
-    requestedSessionId,
+    requestedSessionId: activeTurnSessionId,
     message,
   });
   const buildLockTtlMs = requestedSessionId || restoreFromSid || buildSessionId ? 120_000 : 10_000;
@@ -226,13 +223,14 @@ export async function startBuildTurn(
   }
 
   const runtimeLeaseRef = buildSessionId ?? requestedSessionId ?? restoreFromSid ?? runtimeSessionId;
-  let runtimeLeaseClaim;
+  let runtimeLease;
   try {
-    runtimeLeaseClaim = await replaceStudioRuntimeLease(runtimeRedis, studioRuntimeLeaseKey(opts.userId, runtimeLeaseRef), {
+    runtimeLease = await acquireStudioRuntimeLease(runtimeRedis, studioRuntimeLeaseKey(opts.userId, runtimeLeaseRef), {
       ttlMs: 120_000,
       renewIntervalMs: 40_000,
       tokenFactory: () => `build:${randomUUID()}`,
     });
+    if (!runtimeLease) throw new HttpException({ code: "RUNTIME_BUSY", message: "The app runtime is busy. Please retry shortly." }, HttpStatus.CONFLICT);
   } catch (error) {
     await runtimeRedis.del(buildLockKey).catch(() => {});
     throw error;
@@ -241,21 +239,11 @@ export async function startBuildTurn(
   let turnExistingSession: SessionRecord | null;
   let turnRestoreFromSid: string | null;
   try {
-    // Preview restoration is expendable; an accepted user turn is not. If a
-    // Preview restore was in flight, continue on a fresh runtime id so its
-    // fenced cleanup cannot mutate the build's session record.
-    const isolateFromPreview = shouldIsolateBuildTurnFromPreviewRuntime({
-      displacedPreview: Boolean(runtimeLeaseClaim.displacedToken?.startsWith("preview:")),
-      sessionState: existingSession?.state ?? null,
-    });
-    if (isolateFromPreview) {
-      runtimeSessionId = `s_${randomBytes(8).toString("hex")}`;
-      existingLog = await getLog(runtimeSessionId);
-      resumeFromId = existingLog && existingLog.events.length > 0 ? (existingLog.events[existingLog.events.length - 1]?.id ?? 0) : 0;
-      await runtimeRedis.set(buildLockKey, runtimeSessionId, "PX", buildLockTtlMs);
+    // Preview may have finished between the first lookup and acquiring the lease.
+    turnExistingSession = activeTurnSessionId ? await getSession(activeTurnSessionId) : null;
+    if (turnExistingSession?.sandboxId !== existingSession?.sandboxId || turnExistingSession?.generation !== existingSession?.generation) {
+      throw new HttpException({ code: "RUNTIME_CHANGED", message: "The app runtime changed. Please retry." }, HttpStatus.CONFLICT);
     }
-
-    turnExistingSession = isolateFromPreview ? null : existingSession;
     const runtimeReady = isStudioRuntimeReadyForBuildTurn(turnExistingSession);
     let hasRestorableTurnSnapshot = false;
     if (!restoreFromSid && !runtimeReady && buildSessionId) {
@@ -269,11 +257,17 @@ export async function startBuildTurn(
     turnRestoreFromSid = resolveBuildTurnRestoreRef({
       explicitRestoreFromSid: restoreFromSid,
       buildSessionId,
-      hasExistingRuntime: isStudioRuntimeReadyForBuildTurn(turnExistingSession),
+      hasExistingRuntime: runtimeReady,
       hasRestorableSnapshot: hasRestorableTurnSnapshot,
     });
+    if (!turnExistingSession && turnRestoreFromSid && message) {
+      throw new HttpException({
+        code: "STUDIO_RUNTIME_INTERRUPTED",
+        message: "Reopen Preview before editing. Restoring source alone does not recover local records.",
+      }, HttpStatus.CONFLICT);
+    }
   } catch (error) {
-    await runtimeLeaseClaim.lease.release().catch(() => {});
+    await runtimeLease.release().catch(() => {});
     await runtimeRedis.del(buildLockKey).catch(() => {});
     throw error;
   }
@@ -281,12 +275,13 @@ export async function startBuildTurn(
   try {
     await persistBuildSessionBeforeTurn(resources, {
       plan: buildSessionPlan,
+      expectedRuntimeSessionId: buildSessionRuntimeId,
       userId: opts.userId,
       runtimeSessionId,
       message,
     });
   } catch (e) {
-    await runtimeLeaseClaim.lease.release().catch(() => {});
+    await runtimeLease.release().catch(() => {});
     await runtimeRedis.del(buildLockKey).catch(() => {});
     throw e;
   }
@@ -310,7 +305,7 @@ export async function startBuildTurn(
           const retried = await beginTurn(runtimeSessionId, requestStartedAt);
           turnId = retried.turnId;
         } catch (retryError) {
-          await runtimeLeaseClaim.lease.release().catch(() => {});
+          await runtimeLease.release().catch(() => {});
           await runtimeRedis.del(buildLockKey).catch(() => {});
           if (retryError instanceof TurnInProgressError) {
             if (activeTurnRequestAction(message) === "reject-new-message") {
@@ -327,7 +322,7 @@ export async function startBuildTurn(
           throw retryError;
         }
       } else {
-        await runtimeLeaseClaim.lease.release().catch(() => {});
+        await runtimeLease.release().catch(() => {});
         await runtimeRedis.del(buildLockKey).catch(() => {});
         if (activeTurnRequestAction(message) === "reject-new-message") {
           rejectOverlappingMessageTurn();
@@ -340,7 +335,7 @@ export async function startBuildTurn(
         );
       }
     } else {
-      await runtimeLeaseClaim.lease.release().catch(() => {});
+      await runtimeLease.release().catch(() => {});
       await runtimeRedis.del(buildLockKey).catch(() => {});
       throw e;
     }
@@ -358,10 +353,11 @@ export async function startBuildTurn(
       userId: opts.userId,
       buildSessionId,
       history: body.history ?? [],
+      planningRetry: body.planningRetry,
     })
     .finally(() => {
       void opts.reservation?.release();
-      void runtimeLeaseClaim.lease.release().catch(() => {});
+      void runtimeLease.release().catch(() => {});
       void runtimeRedis.del(buildLockKey).catch(() => {});
     })
     .catch((error) => {

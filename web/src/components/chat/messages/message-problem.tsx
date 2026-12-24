@@ -126,7 +126,7 @@ export function TerminalProblemSummary({
         <circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.5" />
         <path d="M10 5.5v5M10 13.5v.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
       </svg>
-      <span className="x-studio-terminal-problem-copy min-w-0 truncate text-[13.5px] leading-[1.45]" title={details}>
+      <span className="x-studio-terminal-problem-copy min-w-0 whitespace-normal [overflow-wrap:anywhere] text-[13.5px] leading-[1.45]" title={details}>
         {reason}
       </span>
       {onRetry ? (

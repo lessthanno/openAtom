@@ -2,12 +2,29 @@ import { describe, expect, it } from "vitest";
 
 import {
   appendAcceptedStudioUserMessage,
+  restoreStudioPendingInteraction,
+  presentStudioQuestions,
   isStudioComposerBusy,
   resolveStudioTurnStatus,
   shouldAppendStudioAgentTurnMessage,
   shouldRenderStudioAgentActivity,
 } from "@/lib/studioSendState";
 import type { ChatMessage } from "@/lib/types";
+
+it("replaces a revised plan with editable clarification on arrival and reload", () => {
+  const message: ChatMessage = {
+    role: "assistant", content: "", agent: { key: "lead", role: "Lead", name: "Mike", initial: "M", color: "#333" },
+    planDraft: { status: "awaiting_approval", requestId: "old", summary: "Draft" },
+    questions: [{ id: "old", type: "text", q: "Old?" }], answers: { old: "Old answer" },
+  };
+  const questions = [{ id: "layout", q: "Layout?", type: "text" as const }];
+  const next = presentStudioQuestions(message, questions);
+  expect(next.planDraft).toBeUndefined();
+  expect(next.answers).toBeUndefined();
+  expect(next.questions).toEqual(questions);
+  expect(restoreStudioPendingInteraction([message], { agentKey: "lead", requestId: "new", questions })).toEqual([next]);
+  expect(presentStudioQuestions({ ...next, answers: { layout: "Cards" } }, questions).answers?.layout).toBe("Cards");
+});
 
 describe("appendAcceptedStudioUserMessage", () => {
   it("adds the user turn only after the request has been accepted", () => {

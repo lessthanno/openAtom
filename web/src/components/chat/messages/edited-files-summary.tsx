@@ -1,14 +1,16 @@
+import type { CodeTarget } from "@/components/chat/workspace/code-target";
+import { messageFilePath } from "./message-content";
 import { useMemo, useState } from "react";
 import type { ChatMessage } from "@/lib/types";
 
 const EDITED_FILES_INITIAL_LIMIT = 3;
 
-export function EditedFilesSummary({ files, onOpenFile }: { files: NonNullable<ChatMessage["files"]>; onOpenFile?: (path: string) => void }) {
+export function EditedFilesSummary({ files, onOpenCode }: { files: NonNullable<ChatMessage["files"]>; onOpenCode?: (target: CodeTarget) => void }) {
   const [expanded, setExpanded] = useState(false);
   const uniqueFiles = useMemo(() => {
     const byPath = new Map<string, NonNullable<ChatMessage["files"]>[number]>();
     for (const file of files) {
-      const path = file.path.trim();
+      const path = messageFilePath(file.path);
       if (!path) continue;
       const previous = byPath.get(path);
       byPath.set(path, {
@@ -54,17 +56,19 @@ export function EditedFilesSummary({ files, onOpenFile }: { files: NonNullable<C
 
       <div className="x-edited-files-list flex flex-col px-1.5 pt-1 pb-1.5">
         {visibleFiles.map((file) => {
-          const clickable = Boolean(onOpenFile);
+          const clickable = Boolean(onOpenCode);
           return (
             <button
               key={file.path}
               type="button"
               className="x-edited-files-row grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 rounded-lg px-3 py-2 text-left text-[var(--text-primary)] enabled:cursor-pointer enabled:hover:bg-[var(--bg-subtle)] disabled:cursor-default"
-              onClick={() => onOpenFile?.(file.path)}
+              onClick={() => onOpenCode?.({ mode: "diff", path: file.path, additions: file.additions, deletions: file.deletions })}
               disabled={!clickable}
               title={clickable ? `Open ${file.path}` : file.path}
             >
-              <span className="x-edited-files-path min-w-0 truncate text-sm leading-[1.35]">{file.path}</span>
+              <span className="x-edited-files-path min-w-0 truncate text-left text-sm leading-[1.35]" dir="rtl" title={file.path}>
+                <bdi dir="ltr">{file.path}</bdi>
+              </span>
               {(file.additions !== undefined || file.deletions !== undefined) && (
                 <span className="x-edited-files-stats inline-flex shrink-0 gap-1.5 font-mono text-[11.5px] tabular-nums" aria-label={`${file.additions ?? 0} additions, ${file.deletions ?? 0} deletions`}>
                   <span className="is-addition text-[#16833d]">+{file.additions ?? 0}</span>

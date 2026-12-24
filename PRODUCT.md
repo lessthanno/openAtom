@@ -14,7 +14,7 @@ Secondary users are operators who self-host the stack, and contributors who chan
 
 ## Product Purpose
 
-openAtom turns a natural-language request into a runnable web application. The build is visible while it runs. Source and versions persist. The user can keep editing, restore an earlier version, or publish a public URL when Fly is configured.
+openAtom turns a natural-language request into a runnable web application. The build is visible while it runs. The current source persists. The user can keep editing or publish a public URL when Fly is configured.
 
 Success means a visitor can start from the home page, see real progress in the studio, and operate the generated preview.
 
@@ -39,7 +39,7 @@ Confirmed capabilities:
 - Home page request, example prompts, text-file import, project list, and project delete.
 - First-build clarifying questions, skippable defaults, plan draft, revise (bounded), and approval before implementation.
 - Studio chat, live progress, operable preview, follow-up edits, and resume after refresh or disconnect.
-- Code view, verification report with executed evidence, version list, and restore.
+- Code view and verification report with executed evidence.
 - Optional Fly publish and unpublish.
 - Anonymous visitor identity and quota enforcement.
 
@@ -47,15 +47,15 @@ Confirmed constraints:
 
 - OpenRouter and E2B credentials are required. Fly is optional; without it, publish reports that it is not configured.
 - Model and Fly credentials stay on the service and do not enter the sandbox.
-- Sandboxes expire. Checkpoints and versions in the database are the source of truth.
-- Restore keeps history: restored source becomes the latest version. Preview data is not stored with versions. Published apps keep data on a Fly volume.
+- Sandboxes expire. Checkpoints and saved source in the database are the source of truth.
+- Preview data is separate from saved source. Published apps keep data on a Fly volume.
 - Public access is quota-limited per visitor and globally, including concurrent builds and published apps. The current UI does not display the daily visitor quota.
 - Losing browser site data loses access to that visitor’s projects.
 - Secrets are not committed. `.env` stays local.
 - Do not invent customer quotes, star counts, unused expert rosters, or capabilities that are not implemented.
 - Visual editing, GitHub project sync, and multi-model racing are undecided and are not current product capabilities.
 
-Terminology used in the product: home, studio, preview, report, versions, publish, visitor.
+Terminology used in the product: home, studio, preview, report, publish, visitor.
 
 ## Brand Commitments
 
@@ -65,7 +65,7 @@ Official Atoms mascot art, logos, and other trademark assets stay out of the pro
 
 ## Evidence on Hand
 
-On hand: the home page, studio, example requests, local runnable services, verification reports, and version restore.
+On hand: the home page, studio, example requests, local runnable services, verification reports, and current workspace recovery.
 
 Not on hand: customer testimonials, press, third-party endorsements, or a public production URL in this repository. Future work must not fabricate that evidence.
 
@@ -77,4 +77,4 @@ License and copyright live in `LICENSE`. Setup and operator instructions live in
 - Show only steps and states that actually happen.
 - Accept a build from executed checks, not from the model’s self-report.
 - Treat generated code as untrusted, and keep credentials off the sandbox.
-- Persist source in checkpoints and versions so a disposable sandbox can be rebuilt.
+- Persist source in checkpoints and saved snapshots so a disposable sandbox can be rebuilt.

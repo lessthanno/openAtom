@@ -21,6 +21,7 @@ export type StudioPreviewReadiness =
 export interface StudioPreviewReadinessOptions {
   rejectDefaultScaffold?: boolean;
   portAttempts?: number;
+  probeHttpDirectly?: boolean;
   retryDelayMs?: number;
   sleep?: (delayMs: number) => Promise<void>;
 }
@@ -75,8 +76,10 @@ export async function verifyStudioPreviewReadiness(
 ): Promise<StudioPreviewReadiness> {
   const attempts = Math.max(1, options.portAttempts ?? DEFAULT_PORT_ATTEMPTS);
   const sleep = options.sleep ?? ((delayMs: number) => new Promise<void>((resolve) => setTimeout(resolve, delayMs)));
-  let portOpen = false;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+  // On a fresh VM, let curl wait locally for bind to avoid an extra remote
+  // TCP round trip per attempt. Keep the same HTTP and HTML checks below.
+  let portOpen = options.probeHttpDirectly === true;
+  for (let attempt = 0; !portOpen && attempt < attempts; attempt += 1) {
     const result = await sandbox.commands.run(PORT_PROBE_COMMAND, {
       timeoutMs: 4_000,
       requestTimeoutMs: 8_000,
@@ -89,7 +92,10 @@ export async function verifyStudioPreviewReadiness(
   }
   if (!portOpen) return { status: "port-closed" };
 
-  const page = await sandbox.commands.run(ROOT_HTTP_PROBE_COMMAND, {
+  const command = options.probeHttpDirectly
+    ? ROOT_HTTP_PROBE_COMMAND.replace("curl -sS", "curl -sS --retry 1 --retry-connrefused")
+    : ROOT_HTTP_PROBE_COMMAND;
+  const page = await sandbox.commands.run(command, {
     timeoutMs: 8_000,
     requestTimeoutMs: 12_000,
   });
@@ -142,6 +148,7 @@ export async function waitForStudioPreviewReadiness(
     last = await verifyStudioPreviewReadiness(sandbox, {
       rejectDefaultScaffold: options.rejectDefaultScaffold,
       portAttempts: options.portAttempts ?? 1,
+      probeHttpDirectly: options.probeHttpDirectly,
       retryDelayMs: options.retryDelayMs,
       sleep,
     });

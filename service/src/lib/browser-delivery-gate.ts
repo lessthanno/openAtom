@@ -17,6 +17,8 @@ export type BrowserDeliveryProbeResult = {
 
 export type BrowserDeliveryEvidence = {
   version: 1;
+  projectCover?: string;
+  reusedPersistence?: boolean;
   previewUrl: string;
   documentStatus: number | null;
   visibleTextLength: number;
@@ -145,11 +147,20 @@ export function parseBrowserDeliveryEvidence(output: string): BrowserDeliveryEvi
   return value;
 }
 
+// Never forward serialized evidence (including a truncated screenshot) to
+// diagnostics, public events, or an implementation repair prompt.
+function safeGateFailureDetail(result: BrowserDeliveryCommandResult): string {
+  return (result.stderr || result.stdout)
+    .split(/\r?\n/)
+    .filter(line => !line.includes("ATOMS_DELIVERY_EVIDENCE=") && !/[A-Za-z0-9+/_-]{100,}/.test(line))
+    .join("\n").trim().slice(-1_500);
+}
+
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-export function buildBrowserDeliveryGateCommand(previewUrl: string, mode: "all" | "persistence-only" = "all"): string {
+export function buildBrowserDeliveryGateCommand(previewUrl: string, mode: "all" | "persistence-only" | "interactions-only" = "all"): string {
   return `node ${shellQuote(BROWSER_DELIVERY_RUNNER_PATH)} ${shellQuote(previewUrl)} ${shellQuote(BROWSER_DELIVERY_MANIFEST_PATH)} ${shellQuote(mode)}`;
 }
 
@@ -165,7 +176,7 @@ export async function runBrowserDeliveryGate(args: {
   try {
     evidence = parseBrowserDeliveryEvidence(processResult.stdout);
   } catch (error) {
-    const processDetail = (processResult.stderr || processResult.stdout).trim().slice(-1_500);
+    const processDetail = safeGateFailureDetail(processResult);
     return {
       ok: false,
       issues: [`${error instanceof Error ? error.message : "Browser delivery evidence was invalid"}${processDetail ? `\n${processDetail}` : ""}`],
@@ -180,19 +191,28 @@ export async function runBrowserDeliveryGate(args: {
 
 /** Database gate proof: real manifest write -> browser reload -> read -> cleanup. */
 export async function runBrowserDeliveryPersistenceGate(args: {
+  includeInteractions?: boolean;
+  previousPersistence?: BrowserDeliveryProbeResult[];
   previewUrl: string;
   execute: (command: string) => Promise<BrowserDeliveryCommandResult>;
 }): Promise<BrowserDeliveryGateResult> {
-  const processResult = await args.execute(buildBrowserDeliveryGateCommand(args.previewUrl, "persistence-only"));
+  const previous = args.includeInteractions && args.previousPersistence?.length && args.previousPersistence.every(probe => probe.ok)
+    ? args.previousPersistence : undefined;
+  const processResult = await args.execute(buildBrowserDeliveryGateCommand(args.previewUrl, previous ? "interactions-only" : args.includeInteractions ? "all" : "persistence-only"));
   let evidence: BrowserDeliveryEvidence;
   try {
     evidence = parseBrowserDeliveryEvidence(processResult.stdout);
   } catch (error) {
-    const processDetail = (processResult.stderr || processResult.stdout).trim().slice(-1_500);
+    const processDetail = safeGateFailureDetail(processResult);
     return {
       ok: false,
       issues: [`${error instanceof Error ? error.message : "Browser persistence evidence was invalid"}${processDetail ? `\n${processDetail}` : ""}`],
     };
+  }
+  // Only the persistence result may come from a previous delivery. Require
+  // the browser to open and validate the current manifest in this run.
+  if (previous && evidence.reusedPersistence && evidence.manifestFound && !evidence.manifestError && evidence.persistence.length === 0) {
+    evidence.persistence = previous;
   }
   const assessed = assessBrowserDeliveryEvidence(evidence, { interaction: false, persistence: true, download: false });
   if (processResult.exitCode !== 0) assessed.issues.unshift(`Browser persistence gate exited with code ${processResult.exitCode}.`);

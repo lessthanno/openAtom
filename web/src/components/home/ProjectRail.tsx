@@ -14,6 +14,8 @@ export interface Project {
   status: "built" | "draft";
   builtAgentName: string | null;
   updatedAt: string;
+  coverUrl?: string | null;
+  published?: boolean;
 }
 
 type RailProps = {
@@ -28,6 +30,10 @@ type RailProps = {
 
 export function ProjectRail({ projects, view, currentId, navigate, openProject, toggle, toggleSide }: RailProps) {
   const help = useRef<HTMLDialogElement>(null);
+  const sorted = [...(projects ?? [])].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const recent = sorted.slice(0, 8);
+  const current = currentId && sorted.find((project) => project.id === currentId);
+  if (current && !recent.includes(current)) recent[7] = current;
   const brand = (
     <button aria-label={`${PRODUCT_NAME} home`} onClick={() => navigate("home")}>
       <Wordmark />
@@ -62,19 +68,16 @@ export function ProjectRail({ projects, view, currentId, navigate, openProject, 
         {projects && projects.length > 0 && (
           <div className="fh-recent">
             <h2>Recent projects</h2>
-            {[...projects]
-              .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-              .slice(0, 8)
-              .map((p) => (
-                <button
-                  key={p.id}
-                  title={resolveStudioAppTitle({ builtAgentName: p.builtAgentName, sessionTitle: p.title })}
-                  aria-current={p.id === currentId ? "page" : undefined}
-                  onClick={() => openProject(p.id)}
-                >
-                  <span>{resolveStudioAppTitle({ builtAgentName: p.builtAgentName, sessionTitle: p.title })}</span>
-                </button>
-              ))}
+            {recent.map((p) => (
+              <button
+                key={p.id}
+                title={resolveStudioAppTitle({ builtAgentName: p.builtAgentName, sessionTitle: p.title })}
+                aria-current={p.id === currentId ? "page" : undefined}
+                onClick={() => openProject(p.id)}
+              >
+                <span>{resolveStudioAppTitle({ builtAgentName: p.builtAgentName, sessionTitle: p.title })}</span>
+              </button>
+            ))}
           </div>
         )}
         <footer>

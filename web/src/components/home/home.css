@@ -361,9 +361,6 @@
 .home .fh-sample:hover span {
   color: var(--accent);
 }
-.home .fh-discover .fh-sample:nth-child(n + 4) {
-  display: none;
-}
 .home .fh-page .fh-library {
   padding-top: 90px;
 }

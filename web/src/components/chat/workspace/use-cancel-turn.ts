@@ -1,3 +1,4 @@
+import { settlePendingInteraction } from "./interaction-recovery";
 import { apiFetch } from "@/lib/apiUrl";
 import { resolveStudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { projectStudioTerminalHistory, projectStudioTurnCompletion } from "@/lib/studioTurnProjection";
@@ -58,6 +59,7 @@ export function useCancelTurn(
       lastOpenAssistant?.turnId || turnId?.trim() || lifecycleRef.current.attempt.turnId || `cancelled:${lifecycleRef.current.attempt.attemptId ?? "local"}`;
     rememberCancelledTurnId(settledTurnId);
     lastBuildTerminalRef.current = "cancelled";
+    settlePendingInteraction(state);
     settleInterruptedPreview();
     rememberCancelledTurnId(turnId);
     rememberCancelledTurnId(lifecycleRef.current.attempt.turnId);

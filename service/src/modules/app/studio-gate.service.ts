@@ -1,10 +1,11 @@
 import { runCaptured, shellEscape } from "@/lib/app-runtime";
-import { runBrowserDeliveryGate, runBrowserDeliveryPersistenceGate } from "@/lib/browser-delivery-gate";
+import { assessBrowserDeliveryEvidence, detectBrowserDeliveryRequirements, type BrowserDeliveryEvidence, runBrowserDeliveryGate, runBrowserDeliveryPersistenceGate } from "@/lib/browser-delivery-gate";
 import { type SessionRecord } from "@/lib/e2b-sessions";
 import { type StudioGateEvaluationContext } from "@atoms-demo/harness";
 import { Injectable } from "@nestjs/common";
 import { Sandbox } from "e2b";
 import { sanitizeStudioDiagnostic } from "./studio-build-checkpoint-projection";
+import { isLegacyNextWorkspace } from "./legacy-next";
 import { validateStudioDatabaseInvariant } from "./studio-db-invariant";
 import { verifyStudioPreviewReadiness } from "./studio-preview-readiness";
 import { isTransientPreviewDeliveryFailure, runPreviewVerificationOperation, StudioCancellationProbe, waitForPreviewProbeRetry } from "./studio-turn-support";
@@ -16,6 +17,21 @@ function describePassedProbes(kind: string, probes: ReadonlyArray<{ name: string
   return names.length > 0 ? [`${kind}: ${names.join(", ")}`] : [];
 }
 
+// Scoped to one verification pass. Never retain evidence across edits or restores.
+export type ProbePair = {
+  collectCover?: boolean;
+  previousPersistence?: BrowserDeliveryEvidence["persistence"];
+  proof?: {
+    persistenceOnly?: boolean;
+    snapshot: StudioGateEvaluationContext["afterSnapshot"];
+    executionId: string;
+    sandbox: Sandbox;
+    url: string;
+    workDir: string;
+    evidence: BrowserDeliveryEvidence;
+  };
+};
+
 /** Decides whether a generated app really works: code, database and browser. */
 
 @Injectable()
@@ -25,7 +41,9 @@ export class StudioGateService {
     sandbox: Sandbox,
     session: SessionRecord,
     userRequest: string,
-    isCancellationRequested?: StudioCancellationProbe
+    isCancellationRequested?: StudioCancellationProbe,
+    onProjectCover?: (jpeg: string) => void,
+    pair?: ProbePair
   ): Promise<{ status: "passed" | "failed" | "not_applicable"; evidence: string[] }> {
     if (context.gate === "code") {
       const result = await runCaptured(sandbox, "npx --no-install tsc --noEmit --pretty false", {
@@ -41,32 +59,39 @@ export class StudioGateService {
           };
     }
 
+    const legacy = isLegacyNextWorkspace(context.beforeSnapshot.files);
+    if (legacy && !isLegacyNextWorkspace(context.afterSnapshot.files)) {
+      return { status: "failed", evidence: ["The existing Next.js app no longer has its original workspace structure."] };
+    }
     if (context.gate === "database") {
       // File paths cannot prove that an earlier persistence check succeeded.
       const backendSelected = context.graph.nodes.some((node) => node.capabilityId === "backend-data");
       if (!backendSelected) {
         return { status: "not_applicable", evidence: ["This app does not persist data"] };
       }
-      const beforeDatabaseSource = context.beforeSnapshot.files.find((file) => file.path === "backend/src/db.ts")?.text;
-      const afterDatabaseSource = context.afterSnapshot.files.find((file) => file.path === "backend/src/db.ts")?.text;
+      const databasePath = legacy ? "lib/db.ts" : "backend/src/db.ts";
+      const beforeDatabaseSource = context.beforeSnapshot.files.find((file) => file.path === databasePath)?.text;
+      const afterDatabaseSource = context.afterSnapshot.files.find((file) => file.path === databasePath)?.text;
       const sourceInvariant = validateStudioDatabaseInvariant({ beforeSource: beforeDatabaseSource, afterSource: afterDatabaseSource });
       if (!sourceInvariant.ok) {
         return {
           status: "failed",
-          evidence: sourceInvariant.issues.slice(0, 8).map((issue) => `Canonical database source invariant failed: ${issue}`),
+          evidence: sourceInvariant.issues.slice(0, 8).map((issue) => `Canonical database source invariant failed: ${issue.replaceAll("backend/src/db.ts", databasePath)}`),
         };
       }
+      const scanRoots = legacy ? "app lib components" : "backend/src frontend/src";
+      const migrations = legacy ? "lib/migrations.ts" : "backend/src/migrations.ts";
       const canonicalDatabaseInventory = [
         "set -eu",
-        "test -f backend/src/db.ts",
-        "grep -q 'globalThis' backend/src/db.ts",
-        "grep -q 'getDb' backend/src/db.ts",
-        "grep -q 'PGlite.create' backend/src/db.ts",
-        "! grep -Eq 'new[[:space:]]+PGlite[[:space:]]*\\(' backend/src/db.ts",
-        "duplicate=$(find backend/src frontend/src -type f \\( -name '*.ts' -o -name '*.tsx' \\) ! -path 'backend/src/db.ts' -print0 | xargs -0 grep -lE 'new[[:space:]]+PGlite[[:space:]]*\\(|PGlite\\.create[[:space:]]*\\(' 2>/dev/null || true)",
+        `test -f ${databasePath}`,
+        `grep -q 'globalThis' ${databasePath}`,
+        `grep -q 'getDb' ${databasePath}`,
+        `grep -q 'PGlite.create' ${databasePath}`,
+        `! grep -Eq 'new[[:space:]]+PGlite[[:space:]]*\\(' ${databasePath}`,
+        `duplicate=$(find ${scanRoots} -type f \\( -name '*.ts' -o -name '*.tsx' \\) ! -path '${databasePath}' -print0 | xargs -0 grep -lE 'new[[:space:]]+PGlite[[:space:]]*\\(|PGlite\\.create[[:space:]]*\\(' 2>/dev/null || true)`,
         'test -z "$duplicate"',
-        "if test -f backend/src/migrations.ts; then ! grep -Eq '(let|var)[[:space:]]+_?migrated' backend/src/migrations.ts; fi",
-        "find backend/src -type f \\( -name '*.ts' -o -name '*.tsx' \\) ! -path 'backend/src/db.ts' -print | sort",
+        `if test -f ${migrations}; then ! grep -Eq '(let|var)[[:space:]]+_?migrated' ${migrations}; fi`,
+        `find ${legacy ? "app/api" : "backend/src"} -type f \\( -name '*.ts' -o -name '*.tsx' \\) ! -path '${databasePath}' -print | sort`,
       ].join("; ");
       const inventory = await runCaptured(sandbox, `bash -lc ${shellEscape(canonicalDatabaseInventory)}`, {
         cwd: session.workDir,
@@ -76,7 +101,9 @@ export class StudioGateService {
       const routeFiles = (inventory.stdout || "")
         .split("\n")
         .map((line) => line.trim())
-        .filter((line) => /^backend\/src\/(?:[A-Za-z0-9._@()-]+\/)*[A-Za-z0-9._@()-]+\.tsx?$/.test(line) && !line.includes("["))
+        .filter((line) => legacy
+          ? /^app\/api\/(?:[A-Za-z0-9._@()\[\]-]+\/)*route\.ts$/.test(line) && !line.split("/").includes("..")
+          : /^backend\/src\/(?:[A-Za-z0-9._@()-]+\/)*[A-Za-z0-9._@()-]+\.tsx?$/.test(line) && !line.includes("["))
         .slice(0, 20);
       if (inventory.exitCode !== 0 || routeFiles.length === 0) {
         return {
@@ -88,11 +115,14 @@ export class StudioGateService {
           ],
         };
       }
+      const mutationPattern = legacy
+        ? "export[[:space:]]+((async[[:space:]]+)?function|const)[[:space:]]+(POST|PUT|PATCH|DELETE)[[:space:]]*[(=:]"
+        : "\\.(post|put|patch|delete)[[:space:]]*\\(";
       const mutationEvidenceCommand = [
         "matched=0",
         ...routeFiles.map(
           (file) =>
-            `if grep -Eq '\\.(post|put|patch|delete)[[:space:]]*\\(' ${shellEscape(file)} && ` +
+            `if grep -Eq '${mutationPattern}' ${shellEscape(file)} && ` +
             `grep -Eq '(getDb|query|exec)[[:space:]]*\\(' ${shellEscape(file)}; then echo ${shellEscape(file)}; matched=1; fi`
         ),
         'test "$matched" = 1',
@@ -126,12 +156,17 @@ export class StudioGateService {
       }
       // Disk evidence is checked next to the actual write in the isolated
       // runner. A new preview need not initialize its own database on GET.
-      const persistenceDelivery = await runBrowserDeliveryPersistenceGate({
+      if (pair) delete pair.proof;
+      const contract = pair?.previousPersistence && context.afterSnapshot.files.find(f => f.path === ".atoms-delivery.json")?.digest;
+      const contractArg = contract && /^[a-f0-9]{64}$/.test(contract) ? " --verified-contract=" + contract : "";
+      const probe = (includeInteractions: boolean) => runBrowserDeliveryPersistenceGate({
+        includeInteractions,
+        previousPersistence: includeInteractions ? pair?.previousPersistence : undefined,
         previewUrl: session.previewUrl,
         execute: async (command) => {
           const result = await runPreviewVerificationOperation(
             () =>
-              runCaptured(sandbox, command, {
+              runCaptured(sandbox, command + (includeInteractions && (onProjectCover || pair?.collectCover) ? " --project-cover" : "") + (includeInteractions ? contractArg : ""), {
                 cwd: session.workDir,
                 timeoutMs: 90_000,
                 requestTimeoutMs: 100_000,
@@ -150,6 +185,16 @@ export class StudioGateService {
           return { exitCode: result.exitCode, stdout: result.stdout || "", stderr: result.stderr || "" };
         },
       });
+      let persistenceDelivery = await probe(Boolean(pair));
+      // Keep interaction failures on the browser gate's normal diagnostic and retry path.
+      const persistenceOnly = !persistenceDelivery.ok;
+      if (pair && persistenceOnly) persistenceDelivery = await probe(false);
+      if (pair && persistenceDelivery.ok && persistenceDelivery.evidence) {
+        pair.proof = {
+          persistenceOnly, snapshot: context.afterSnapshot, executionId: context.executionId, sandbox,
+          url: session.previewUrl, workDir: session.workDir, evidence: persistenceDelivery.evidence,
+        };
+      }
       if (!persistenceDelivery.ok) {
         return {
           status: "failed",
@@ -165,7 +210,9 @@ export class StudioGateService {
         status: "passed",
         evidence: [
           `Write endpoints: ${(mutationEvidence.stdout || "").trim().split(/\s+/).join(", ")}`,
-          `Wrote, reloaded, and read back in a real browser; data remained: ${persistenceNames}`,
+          persistenceDelivery.evidence?.reusedPersistence
+            ? `Prior database write, reload and read-back verified for an unchanged data path: ${persistenceNames}`
+            : `Wrote, reloaded, and read back in a real browser; data remained: ${persistenceNames}`,
         ],
       };
     }
@@ -180,20 +227,28 @@ export class StudioGateService {
       }
       const publicIssues = await this.verifyPublicPreviewAssets(session.previewUrl, isCancellationRequested);
       if (publicIssues.length > 0) return { status: "failed", evidence: publicIssues.slice(0, 8) };
+      const sourcePath = legacy ? /^(?:app|lib|components)\/.+\.tsx?$/ : /^(?:frontend|backend)\/.+\.(?:ts|tsx)$/;
       const sourceByPath = Object.fromEntries(
         context.afterSnapshot.files
-          .filter((file): file is typeof file & { text: string } => typeof file.text === "string" && /^(?:frontend|backend)\/.+\.(?:ts|tsx)$/.test(file.path))
+          .filter((file): file is typeof file & { text: string } => typeof file.text === "string" && sourcePath.test(file.path))
           .map((file) => [file.path, file.text])
       );
       let delivery: Awaited<ReturnType<typeof runBrowserDeliveryGate>> | null = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      const proof = pair?.proof;
+      if (pair) delete pair.proof;
+      if (proof && !proof.persistenceOnly && proof.snapshot === context.afterSnapshot && proof.executionId === context.executionId &&
+          proof.sandbox === sandbox && proof.url === session.previewUrl && proof.workDir === session.workDir) {
+        const assessment = assessBrowserDeliveryEvidence(proof.evidence, detectBrowserDeliveryRequirements(sourceByPath));
+        if (assessment.ok) delivery = { ...assessment, evidence: proof.evidence };
+      }
+      for (let attempt = 0; !delivery?.ok && attempt < 3; attempt++) {
         delivery = await runBrowserDeliveryGate({
           previewUrl: session.previewUrl,
           sourceByPath,
           execute: async (command) => {
             const result = await runPreviewVerificationOperation(
               () =>
-                runCaptured(sandbox, command, {
+                runCaptured(sandbox, onProjectCover ? command + " --project-cover" : command, {
                   cwd: session.workDir,
                   timeoutMs: 90_000,
                   requestTimeoutMs: 100_000,
@@ -216,6 +271,7 @@ export class StudioGateService {
         if (attempt < 2) await waitForPreviewProbeRetry(1_500, isCancellationRequested);
       }
       if (!delivery) return { status: "failed", evidence: ["Browser delivery verification did not run."] };
+      if (delivery.ok && delivery.evidence?.projectCover) onProjectCover?.(delivery.evidence.projectCover);
       return delivery.ok
         ? {
             status: "passed",
@@ -251,7 +307,7 @@ export class StudioGateService {
     return verifyPublicPreviewAssets(previewUrl, isCancellationRequested);
   }
 
-  public async verifyGeneratedAppRender(sandbox: Sandbox, session: SessionRecord): Promise<{ ok: boolean; issues: string[] }> {
-    return verifyGeneratedAppRender(sandbox, session, this.verifyPublicPreviewAssets.bind(this));
+  public async verifyGeneratedAppRender(sandbox: Sandbox, session: SessionRecord, legacy = false): Promise<{ ok: boolean; issues: string[] }> {
+    return verifyGeneratedAppRender(sandbox, session, this.verifyPublicPreviewAssets.bind(this), legacy);
   }
 }

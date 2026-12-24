@@ -41,7 +41,7 @@ export class StudioRefService {
       throw new BadRequestException({ code: "BAD_REQUEST", message: "id is required" });
     }
 
-    const directSession = await getSession(requestedRef).catch(() => null);
+    const directSession = await getSession(requestedRef);
     if (directSession) {
       await this.assertRuntimeOwner(actor, requestedRef, directSession);
       return {
@@ -68,7 +68,7 @@ export class StudioRefService {
         this.runtimeForbidden();
       }
       const runtimeSessionId = buildSession.runtimeSessionId ?? requestedRef;
-      const runtimeSession = buildSession.runtimeSessionId ? await getSession(buildSession.runtimeSessionId).catch(() => null) : null;
+      const runtimeSession = buildSession.runtimeSessionId ? await getSession(buildSession.runtimeSessionId) : null;
       if (runtimeSession) {
         await this.assertRuntimeOwner(actor, runtimeSessionId, runtimeSession);
       } else if (!actor) {
@@ -101,7 +101,6 @@ export class StudioRefService {
     const snapshot = await this.prisma.appSnapshot.findFirst({
       where: {
         OR: [
-          { id: args.requestedRef },
           ...(args.buildSessionId ? [{ buildSessionId: args.buildSessionId }] : []),
           ...(agent?.id ? [{ agentId: agent.id }] : []),
         ],
@@ -112,7 +111,7 @@ export class StudioRefService {
     if (snapshot?.id) return snapshot.id;
     if (!args.buildSessionId) return null;
     const executions = await this.prisma.studioBuildExecution.findMany({
-      where: { buildSessionId: args.buildSessionId },
+      where: { buildSessionId: args.buildSessionId, revision: { gt: 0 } },
       select: { executionId: true, checkpoint: true },
       orderBy: { updatedAt: "desc" },
       take: 5,

@@ -2,10 +2,10 @@ import type { AuthUser } from "@/common/guards/auth.guard";
 import { loadAppRuntimeEnv } from "@/lib/app-runtime";
 import { markSessionStateIfCurrent } from "@/lib/e2b-sessions";
 import { getRuntimeRedis } from "@/lib/runtime-redis";
-import { NotFoundException } from "@nestjs/common";
+import { BadGatewayException, NotFoundException } from "@nestjs/common";
 import { Sandbox } from "e2b";
 import { type StudioPublishResources } from "./resources";
-import { recordDeployFrame } from "./deploy-state";
+import { recordDeployFrame, deployLookupIds, deploySeqKey, deployStateKey, deployStreamKey } from "./deploy-state";
 
 export async function cancelDeploy(resources: StudioPublishResources, id: string, opts: { user?: AuthUser } = {}) {
   const runtime = await resources.refs.resolveRuntimeSessionRef(id, opts.user);
@@ -52,31 +52,37 @@ export async function unpublish(resources: StudioPublishResources, id: string, o
     throw new NotFoundException({ code: "NOT_FOUND", message: "App not found" });
   }
   const teardown = agent.flyAppName ? await destroyFlyApp(resources, agent.flyAppName) : { ok: true, skipped: true as const };
-  await resources.prisma.agent.update({
-    where: { id: agent.id },
-    data: {
-      status: "DRAFT",
-      deployedUrl: null,
-      flyAppName: null,
-      publishedAt: null,
-    },
-  });
-  if (buildSessionId) {
-    await resources.prisma.buildSession
-      .update({
-        where: { id: buildSessionId },
-        data: { builtAgentUrl: null },
-      })
-      .catch(() => {});
+  if (!teardown.ok) {
+    throw new BadGatewayException("Could not confirm the app was removed. Try unpublishing again.");
   }
-  const runtimeSessionIds = [session?.sessionId, buildSession?.runtimeSessionId, agent.sid].filter((value): value is string => Boolean(value));
-  await Promise.all(
-    [...new Set(runtimeSessionIds)].map((sessionId) =>
-      getRuntimeRedis()
-        .hdel(`atoms:e2b:session:${sessionId}`, "flyAppName", "deployedUrl")
-        .catch(() => {})
-    )
-  );
+  const projectId = agent.buildSessionId ?? buildSessionId;
+  await resources.prisma.$transaction(async tx => {
+    await tx.agent.update({
+      where: { id: agent.id, creatorId: agent.creatorId, publishedAt: agent.publishedAt, flyAppName: agent.flyAppName },
+      data: { status: "DRAFT", deployedUrl: null, flyAppName: null, publishedAt: null },
+    });
+    if (projectId) {
+      await tx.buildSession.update({
+        where: { id: projectId, userId: agent.creatorId },
+        data: { builtAgentUrl: null },
+      });
+    } else {
+      await tx.buildSession.updateMany({
+        where: { builtAgentId: agent.id, userId: agent.creatorId },
+        data: { builtAgentUrl: null },
+      });
+    }
+  });
+  // Invalidate both editor and runtime aliases, without deleting publish locks.
+  const ids = new Set([...deployLookupIds(resources, id, { buildSession, session, agent }), projectId]);
+  const redis = getRuntimeRedis();
+  const batch = redis.multi();
+  for (const key of ids) {
+    if (!key) continue;
+    batch.del(deployStateKey(resources, key), deployStreamKey(resources, key), deploySeqKey(resources, key));
+    batch.hdel("atoms:e2b:session:" + key, "flyAppName", "deployedUrl");
+  }
+  await batch.exec();
   return {
     ok: true,
     agent: {

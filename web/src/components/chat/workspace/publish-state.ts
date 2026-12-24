@@ -24,6 +24,8 @@ export function mapDeployPhaseToPublishState(phase: string): PublishMenuState | 
     case "publish-rechecking":
       return { phase: "rechecking" };
     case "packaging":
+    case "bundle-transfer":
+    case "saving-release":
     case "fly-launching":
     case "fly-deploying":
     case "publish-verifying":
@@ -31,6 +33,10 @@ export function mapDeployPhaseToPublishState(phase: string): PublishMenuState | 
     default:
       return null;
   }
+}
+
+export function isPublishUnconfigured(message: string): boolean {
+  return /\b(?:publish(?:ing)? is not configured|FLY_(?:API_TOKEN|ORG_SLUG|REGION|PUBLIC_APPS_DOMAIN))\b/i.test(message);
 }
 
 export function toPublishFailureState(message: string): PublishMenuState {

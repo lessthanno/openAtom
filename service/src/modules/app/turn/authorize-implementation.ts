@@ -5,7 +5,6 @@ import { type PlanBuildResult } from "./plan-build";
 
 export async function authorizeImplementation(ctx: PlanBuildResult) {
   const {
-    params,
     services,
     result,
     recordTurnIncrement,
@@ -26,7 +25,7 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
   } = ctx;
   let { awaitingStudioCheckpoint } = ctx;
   const persistenceRequired = requiresStudioPersistence({
-    userRequest: params.message,
+    userRequest: ctx.implementationRequest,
     buildSpec: directPatchMode ? "" : engineerSkillMd,
   });
   let studioBuildGraph = studioBuildGraphRef.current;

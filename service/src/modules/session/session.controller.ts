@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Put, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 
 import { CurrentUser } from "@/common/decorators/current-user.decorator";
@@ -13,8 +13,9 @@ export class SessionController {
   constructor(private readonly service: SessionService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthUser) {
-    return this.service.list(user);
+  @Header("Cache-Control", "private, no-store")
+  list(@CurrentUser() user: AuthUser, @Query("covers") covers?: string) {
+    return this.service.list(user, covers === "1");
   }
 
   @Post()
@@ -24,8 +25,9 @@ export class SessionController {
   }
 
   @Get(":sid")
-  get(@CurrentUser() user: AuthUser, @Param("sid") sid: string) {
-    return this.service.get(user, sid);
+  @Header("Cache-Control", "private, no-store")
+  get(@CurrentUser() user: AuthUser, @Param("sid") sid: string, @Query("exists") exists?: string) {
+    return exists === "1" ? this.service.checkAccess(user, sid) : this.service.get(user, sid);
   }
 
   @Put(":sid")

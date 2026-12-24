@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { type DecisionResponse } from "@atoms-demo/decision-ui";
 import { recordAcceptedStudioAnswer, isPlanWaiting } from "@/lib/studioAnswer";
+import { rememberAnswer } from "./interaction-recovery";
 import { apiFetch } from "@/lib/apiUrl";
 import { buildAnswerPayload } from "@/lib/decision-answer-payload";
 import type { useSessionState } from "./use-session-state";
@@ -26,10 +27,19 @@ export function useDecisionAnswers(state: ReturnType<typeof useSessionState> & R
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const planLoading = isPlanWaiting(state.pendingQuestion?.requestId, submittingId, state.loading);
   const onSubmitAnswers = useCallback(
-    async (agentKey: string, answers: Record<string, string>) => {
+    async (agentKey: string, answers: Record<string, string>, planRequestId?: string) => {
       const appRef = sidRef.current || runtimeSid;
       const requestId = pendingRequestRef.current;
       if (!appRef || !requestId || inFlight.current.has(requestId)) return;
+      if (answers.__plan_action && planRequestId !== requestId) return;
+      const turnId = state.activeTurnIdRef.current;
+      if (!turnId && !state.loadingRef.current) {
+        raiseLocalProblem({
+          code: "DISCUSSION_INTERRUPTED", owner: "transport", surface: "composer",
+          title: "Planning was interrupted", message: "This request is no longer active. Retry to continue.", action: "retry-turn",
+        });
+        return;
+      }
       inFlight.current.add(requestId);
       setSubmittingId(requestId);
       try {
@@ -38,25 +48,34 @@ export function useDecisionAnswers(state: ReturnType<typeof useSessionState> & R
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ requestId, answers, approved: true }),
+          signal: AbortSignal.timeout(20_000),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const receipt = await response.json();
         if (receipt?.ok !== true) throw new Error("The pending request was not accepted.");
+        if (turnId !== state.activeTurnIdRef.current || state.lastBuildTerminalRef.current) return;
+        rememberAnswer(appRef, requestId, answers);
         // The next plan can arrive over SSE before the previous POST resolves.
         if (pendingRequestRef.current === requestId) {
           pendingRequestRef.current = null;
           setRuntimeState((prev) => (prev.pendingQuestion?.requestId === requestId ? { ...prev, pendingQuestion: null } : prev));
+          state.setLoading(true);
           dispatchLifecycle({ type: "attempt-execution", execution: "running", turnId: lifecycleRef.current.attempt.turnId });
         }
-        setHistory((prev) => recordAcceptedStudioAnswer(prev, agentKey, requestId, answers));
+        // A queued response does not prove approval. The confirmed plan event owns that state.
+        if (!answers.__plan_action) setHistory((prev) => recordAcceptedStudioAnswer(prev, agentKey, requestId, answers));
       } catch (cause) {
-        if (pendingRequestRef.current !== requestId) return;
+        if (pendingRequestRef.current !== requestId || turnId !== state.activeTurnIdRef.current || state.lastBuildTerminalRef.current) return;
+        // Leave the live stream and the unanswered card intact for a retry.
+        state.setLoading(false);
+        state.setIsResumingLiveRun(false);
+        dispatchLifecycle({ type: "attempt-execution", execution: "idle", turnId: turnId ?? undefined });
         raiseLocalProblem({
           code: "DECISION_SUBMIT_FAILED",
           owner: "decision",
           surface: "composer",
-          title: "Answer was not sent",
-          message: "The answer was not sent. Your choices are still here. Try again.",
+          title: "Answer not confirmed",
+          message: "We could not confirm your answer. Your choices are still here. Try again.",
           action: "none",
           technicalDetails: cause instanceof Error ? cause.message : undefined,
         });

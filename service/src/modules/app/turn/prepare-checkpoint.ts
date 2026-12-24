@@ -1,3 +1,6 @@
+import { requestsStudioClarification, requestsStudioPlanApproval } from "@/lib/studio-instruction-mode";
+import { StudioTurnCancelledError } from "./planner-answer";
+import { requestTurnPlan } from "./turn-plan";
 import { confirmSandboxLoss } from "../studio-sandbox-recovery";
 import { BROWSER_DELIVERY_RUNNER_PATH } from "@/lib/browser-delivery-gate";
 import { BROWSER_DELIVERY_GATE_SOURCE } from "../browser-delivery-gate-source";
@@ -32,6 +35,24 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
     workspace,
   } = ctx;
 
+  // Stop before scaffold migrations, resume shortcuts, or any coding tools.
+  // Only the current turn's server-side decision can open this gate.
+  let approvedPlan;
+  const clarifyFirst = requestsStudioClarification(params.message) || Boolean(params.planningRetry);
+  if (clarifyFirst || requestsStudioPlanApproval(params.message)) {
+    try {
+      approvedPlan = await requestTurnPlan(ctx, !clarifyFirst);
+      if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioTurnCancelledError();
+    } catch (error) {
+      if (error instanceof StudioTurnCancelledError) {
+        await emitCancelled();
+      } else {
+        result.error = "The plan was not approved. Retry to request a new plan.";
+        await recordTurnIncrement(session);
+      }
+      return;
+    }
+  }
   await workspace.sandbox.files.write(BROWSER_DELIVERY_RUNNER_PATH, BROWSER_DELIVERY_GATE_SOURCE);
   await migrateStudioScaffoldLayout(workspace.sandbox, session.workDir).catch(() => {
     services.log.warn({ turnId }, "Could not migrate the legacy template. The render gate will check it.");
@@ -141,7 +162,10 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
   if (!buildGraphSession) throw new Error("Studio BuildGraph requires an active E2B session");
   let beforeWorkspaceSnapshot: WorkspaceSnapshot | null = null;
   try {
-    beforeWorkspaceSnapshot = await captureStudioWorkspaceSnapshot(workspace.sandbox, buildGraphSession.workDir);
+    [beforeWorkspaceSnapshot] = await Promise.all([
+      captureStudioWorkspaceSnapshot(workspace.sandbox, buildGraphSession.workDir),
+      services.runtime.inspectReconnectedDependencies?.(workspace.sandbox, buildGraphSession),
+    ]);
   } catch (error) {
     services.log.warn({ err: error, sid: session.sessionId, turnId }, "failed to capture Studio turn start snapshot");
   }
@@ -152,7 +176,6 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
   emit.phase("invoking-harness", "Invoking Harness in-process (SDK planner/personas)...");
 
   const workDirForSkill = session.workDir ?? "/home/user/app";
-  const sessionIdForQuestions = session.sessionId;
   const durableStudioBuildSessionId = buildSessionId ?? session.buildSessionId ?? null;
   const studioExecutionId = `studio:${durableStudioBuildSessionId ?? session.sessionId}:${turnId}`;
 
@@ -161,6 +184,10 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
     if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioBuildCancelledError();
     if (!(await confirmSandboxLoss(() => workspace.sandbox.getInfo({ requestTimeoutMs: 10_000 })))) {
       throw new Error("Preview connection interrupted. Retry to reconnect to the same sandbox and keep its data.");
+    }
+    // An existing build must not be verified against a fresh, empty database.
+    if (params.session || restoreFromSid || buildGraphSession.originSid) {
+      throw new Error("The previous sandbox is unavailable. Reopen Preview before editing.");
     }
     const recoveryRef = durableStudioBuildSessionId ?? buildGraphSession.originSid ?? restoreFromSid;
     if (!recoveryRef) throw new Error("Studio sandbox recovery has no durable source reference.");
@@ -307,7 +334,7 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
     beforeWorkspaceSnapshot,
     existingDeliveryManifestText,
     workDirForSkill,
-    sessionIdForQuestions,
+    approvedPlan,
     durableStudioBuildSessionId,
     studioExecutionId,
     recoverStudioSandboxWithinTurn,

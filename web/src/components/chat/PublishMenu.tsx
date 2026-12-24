@@ -1,5 +1,6 @@
 "use client";
 
+import { isPublishUnconfigured } from "./workspace/publish-state";
 import { useEffect, useRef, useState } from "react";
 
 export type PublishState =
@@ -46,6 +47,7 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
   const wrapRef = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLPreElement>(null);
   const busyLabel = BUSY_LABEL[state.phase];
+  const missingConfiguration = (state.phase === "error" || state.phase === "blocked") && isPublishUnconfigured(state.message);
   const url = state.phase === "published" ? state.url : undefined;
 
   useEffect(() => {
@@ -90,19 +92,31 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
           role="dialog"
           aria-label="Publish app"
         >
-          {busyLabel ? (
+          {missingConfiguration ? (
+            <p role="alert" className="m-0 text-[var(--text-secondary)]">
+              Publishing isn’t set up for this workspace. Contact your administrator to enable it.
+            </p>
+          ) : busyLabel ? (
             <>
               <strong>{busyLabel}</strong>
               <p className="m-0 text-[var(--text-secondary)]" aria-live="polite">
                 {progressText || "This usually takes 1 to 3 minutes. You can close this panel and keep browsing."}
               </p>
               {progressLines.length > 0 && (
-                <pre
-                  ref={logRef}
-                  className="publish-log m-0 max-h-[180px] overflow-auto rounded-lg bg-[#1c1917] px-3 py-2.5 font-mono text-xs leading-[1.6] break-words whitespace-pre-wrap text-[#e7e5e2]"
+                <details
+                  className="min-w-0"
+                  onToggle={() => {
+                    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+                  }}
                 >
-                  {progressLines.join("\n")}
-                </pre>
+                  <summary className="cursor-pointer text-xs text-[var(--text-secondary)]">Build logs</summary>
+                  <pre
+                    ref={logRef}
+                    className="publish-log mt-2 mb-0 max-h-[180px] overflow-auto rounded-lg bg-[#1c1917] px-3 py-2.5 font-mono text-xs leading-[1.6] break-words whitespace-pre-wrap text-[#e7e5e2]"
+                  >
+                    {progressLines.join("\n")}
+                  </pre>
+                </details>
               )}
               <button type="button" className={secondaryBtn} onClick={onCancel}>
                 Cancel publish

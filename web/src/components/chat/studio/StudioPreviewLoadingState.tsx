@@ -28,7 +28,7 @@ function PreviewElapsedTime() {
 export function StudioPreviewLoadingState({ title, detail, overlay = false, error, onRetry, stage, active = true }: StudioPreviewLoadingStateProps) {
   return (
     <div
-      className={`x-studio-preview-loading relative flex min-h-0 flex-1 items-start justify-center overflow-auto bg-[#f6f6f5] px-5 py-8 text-[var(--color-ink)] ${overlay ? "is-overlay absolute inset-0 z-[2]" : ""}${error ? " is-error" : ""}`}
+      className={`x-studio-preview-loading flex min-h-0 items-start justify-center overflow-auto bg-[#f6f6f5] px-5 py-8 text-[var(--color-ink)] ${overlay ? "is-overlay absolute inset-0 z-[2]" : "relative flex-1"}${error ? " is-error" : ""}`}
       data-stage={stage}
     >
       <div className="x-studio-preview-process my-auto w-[min(560px,100%)] text-left">

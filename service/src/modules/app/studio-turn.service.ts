@@ -7,6 +7,7 @@ import { StudioPreviewRuntimeService } from "./studio-preview-runtime.service";
 import { StudioPublishService } from "./studio-publish.service";
 import { StudioSnapshotService } from "./studio-snapshot.service";
 import { type TurnRequest, createTurnContext } from "./turn/turn-context";
+import { timed } from "./turn/verification-proof";
 import { openTurnWorkspace } from "./turn/open-workspace";
 import { prepareBuildCheckpoint } from "./turn/prepare-checkpoint";
 import { planBuild } from "./turn/plan-build";
@@ -40,9 +41,10 @@ export class StudioTurnService {
       builderAnswerKey: this.builderAnswerKey.bind(this),
     });
     try {
-      const workspace = await openTurnWorkspace(ctx);
+      const sid = ctx.buildSessionId ?? ctx.runtimeSessionId;
+      const workspace = await timed(this.log, sid, ctx.turnId, "workspace-open", () => openTurnWorkspace(ctx));
       if (!workspace) return;
-      const checkpoint = await prepareBuildCheckpoint(workspace);
+      const checkpoint = await timed(this.log, sid, ctx.turnId, "workspace-prepare", () => prepareBuildCheckpoint(workspace));
       if (!checkpoint) return;
       const plan = await planBuild(checkpoint);
       if (!plan) return;

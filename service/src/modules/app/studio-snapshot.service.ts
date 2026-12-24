@@ -1,4 +1,3 @@
-import type { AuthUser } from "@/common/guards/auth.guard";
 import { PrismaService } from "@/infra/prisma/prisma.service";
 import { type SessionRecord } from "@/lib/e2b-sessions";
 import { type AgentRuntimeState } from "@atoms-demo/harness";
@@ -8,7 +7,6 @@ import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { StudioPreviewRuntimeService } from "./studio-preview-runtime.service";
 import { StudioRefService } from "./studio-ref.service";
 import { type StudioSnapshotResources } from "./snapshots/resources";
-import { versions, appendRestoredVersion } from "./snapshots/versions";
 import { snapshotRestoreRefs, restoreSandboxFromCandidates, isDefaultWebScaffold, rebuildTurnSandboxFromDurableSource } from "./snapshots/restore-candidates";
 import { archiveAndPersistApp } from "./snapshots/save-source";
 import { restoreSandboxFromSid } from "./snapshots/restore-source";
@@ -26,10 +24,6 @@ export class StudioSnapshotService {
   ) {
     this.snapshotsResources = { prisma, refs, runtime, log };
   }
-  async versions(id: string, opts: { user?: AuthUser } = {}) {
-    return versions(this.snapshotsResources, id, opts);
-  }
-
   public snapshotRestoreRefs(requestRef: string | null | undefined, session: SessionRecord): string[] {
     return snapshotRestoreRefs(this.snapshotsResources, requestRef, session);
   }
@@ -82,10 +76,6 @@ export class StudioSnapshotService {
     return archiveAndPersistApp(this.snapshotsResources, sandbox, session, opts);
   }
 
-  async appendRestoredVersion(buildSessionId: string, versionId: string): Promise<{ id: string; sourceRevision: number | null }> {
-    return appendRestoredVersion(this.snapshotsResources, buildSessionId, versionId);
-  }
-
   public async rebuildTurnSandboxFromDurableSource(input: {
     createSandbox: () => Promise<Sandbox | null>;
     session: SessionRecord;
@@ -101,7 +91,8 @@ export class StudioSnapshotService {
     agentRef: string,
     session?: SessionRecord,
     ownerUserId?: string | null,
-    onPhase?: (phase: string) => void
+    onPhase?: (phase: string) => void,
+    previewData?: Buffer
   ): Promise<{
     restored: boolean;
     reason?: string;
@@ -109,7 +100,7 @@ export class StudioSnapshotService {
     appDescription?: string;
     agentId?: string;
   }> {
-    return restoreSandboxFromSid(this.snapshotsResources, sandbox, agentRef, session, ownerUserId, onPhase);
+    return restoreSandboxFromSid(this.snapshotsResources, sandbox, agentRef, session, ownerUserId, onPhase, previewData);
   }
 
   public async loadPersistedStudioResumeData(sessionRef: string): Promise<{ prompt: string | null; runtimeState: AgentRuntimeState | null }> {

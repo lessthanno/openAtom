@@ -1,4 +1,5 @@
 import { isStudioLivePhaseActivity, sanitizeStudioActivityNarration } from "@/lib/studioActivityTimeline";
+import { normalizePreviewFilePath } from "../workspace/studio-runtime";
 import type { ChatMessage } from "@/lib/types";
 
 export function toRenderableText(value: unknown, fallback = ""): string {
@@ -24,20 +25,16 @@ export function toRenderableText(value: unknown, fallback = ""): string {
 }
 
 export function summarizeToolCall(tool: NonNullable<ChatMessage["toolCalls"]>[number]): string {
-  const summary = typeof tool.meta?.summary === "string" ? tool.meta.summary.trim() : "";
-  const text = typeof tool.meta?.text === "string" ? tool.meta.text.trim() : "";
-  const fallbackText = text ? (text.length > 80 ? `${text.slice(0, 80).trimEnd()}...` : text) : "";
-  if (tool.state === "running") {
-    if (summary) return summary;
-    if (fallbackText) return fallbackText;
-    return "Running…";
-  }
-  // Keep the timeline focused on the tool action ("Read app/page.tsx",
-  // "Bash npm run build"). Raw diagnostics stay out of the conversation UI.
-  if (summary) return summary;
-  if (fallbackText) return fallbackText;
-  if (tool.state === "done") return "Done";
-  return "Error";
+  // Results and diagnostics belong in Code, never in the chat row.
+  const meta = tool.meta;
+  return [meta?.command, meta?.query, meta?.pattern, meta?.summary]
+    .find((value): value is string => typeof value === "string" && Boolean(value.trim()))?.trim() ?? "";
+}
+
+export function messageFilePath(value: string): string {
+  const path = normalizePreviewFilePath(value.trim()).replace(/:\d+$/, "");
+  if (!path || path.startsWith("/") || path.split("/").includes("..")) return "";
+  return /^[\p{L}\p{N}_@./()+[\] -]+$/u.test(path) ? path : "";
 }
 
 export function extractFileOutputs(content: string): Array<{ action: string; path: string }> {

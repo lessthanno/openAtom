@@ -21,6 +21,6 @@ export function studioPreviewRestoreHint(recoverable: boolean): {
     nextAction: recoverable ? "RESTORE_SNAPSHOT" : "REBUILD_FROM_CONVERSATION",
     guidance: recoverable
       ? "Restore the latest saved snapshot."
-      : "No saved source snapshot exists. Rebuild from the saved conversation to create a recoverable version.",
+      : "No saved source snapshot exists. Rebuild the app from the saved conversation.",
   };
 }

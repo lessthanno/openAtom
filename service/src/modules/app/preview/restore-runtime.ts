@@ -1,4 +1,8 @@
-import { isConfirmedSandboxLoss } from "../studio-sandbox-recovery";
+import { readPreviewData } from "./data-store";
+import { lockPreviewData } from "./data-sync";
+import { localStage } from "../local-stage";
+import { fillPreviewCover } from "./fill-project-cover";
+import { confirmSandboxLoss, isConfirmedSandboxLoss } from "../studio-sandbox-recovery";
 import { STUDIO_PAUSE_ON_TIMEOUT } from "../studio-sandbox-lifetime";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { AppRuntimeError, loadAppRuntimeEnv, type AppRuntimeEnv } from "@/lib/app-runtime";
@@ -16,7 +20,7 @@ import { type PreviewResources } from "./resources";
 export async function restoreRuntime(
   resources: PreviewResources,
   id: string,
-  body: { restoreFromSid?: string },
+  _body: { restoreFromSid?: string },
   opts: { user: AuthUser; onPhase?: (phase: string) => void }
 ): Promise<{
   sessionId: string;
@@ -24,6 +28,7 @@ export async function restoreRuntime(
   previewUrl: string;
   state: "active";
   restoredFromSnapshot: boolean;
+  sourceOnly?: boolean;
 }> {
   let env: AppRuntimeEnv;
   try {
@@ -42,10 +47,8 @@ export async function restoreRuntime(
   }
   const runtime = await resources.refs.resolveRuntimeSessionRef(id, opts.user);
   opts.onPhase?.("checking-source");
-  const restoreRef = body.restoreFromSid?.trim() || runtime.buildSessionId || id.trim();
-  const explicitVersionRestore = Boolean(body.restoreFromSid?.trim()) && restoreRef !== runtime.buildSessionId && restoreRef !== id.trim();
-  // Later recoveries must follow the session's newest version, not stay pinned to this one.
-  const originSid = explicitVersionRestore ? (runtime.buildSessionId ?? restoreRef) : restoreRef;
+  const restoreRef = runtime.buildSessionId || id.trim();
+  const originSid = restoreRef;
   const restorableSnapshotId = await resources.refs.findRestorableSnapshotId({
     requestedRef: restoreRef,
     buildSessionId: runtime.buildSessionId,
@@ -99,6 +102,7 @@ export async function restoreRuntime(
   let session = runtime.session;
   let sandbox: Sandbox | null = null;
   let createdSandbox = false;
+  let dataLease: Awaited<ReturnType<typeof lockPreviewData>> = null;
   try {
     if (session) {
       const priorState = session.state;
@@ -117,7 +121,7 @@ export async function restoreRuntime(
           }),
           portAttempts: 1,
         });
-        const requiresSource = explicitVersionRestore || previewReadiness.status === "default-scaffold";
+        const requiresSource = previewReadiness.status === "default-scaffold";
         if (requiresSource) {
           markedRestoring = await markSessionStateIfCurrent(session.sessionId, "restoring", session.sandboxId);
           const restored = await resources.snapshots.restoreSandboxFromSid(sandbox, restoreRef, session, opts.user.id, opts.onPhase);
@@ -139,9 +143,11 @@ export async function restoreRuntime(
           previewUrl,
           workDir: session.workDir,
           state: "active",
-          ...(explicitVersionRestore ? { originSid } : {}),
         });
         if (!runtimeUpdated) throw new StudioRuntimeLeaseLostError();
+        if (runtime.buildSessionId) {
+          void fillPreviewCover(resources, sandbox, opts.user.id, runtime.buildSessionId, session.sessionId, previewUrl);
+        }
         return {
           sessionId: session.sessionId,
           sandboxId: session.sandboxId,
@@ -157,10 +163,20 @@ export async function restoreRuntime(
           await markSessionStateIfCurrent(session.sessionId, priorState, session.sandboxId).catch(() => false);
         }
         if (sandbox || error instanceof AppRuntimeError || !isConfirmedSandboxLoss(error)) throw error;
+        const previousId = session.sandboxId;
+        if (!(await confirmSandboxLoss(() => Sandbox.getInfo(previousId, {
+          apiKey: env.E2B_API_KEY, requestTimeoutMs: 10_000,
+        })))) throw error;
         sandbox = null;
       }
     }
 
+    let backup: Buffer | null = null;
+    if (runtime.buildSessionId) {
+      dataLease = await lockPreviewData(runtime.buildSessionId);
+      if (!dataLease) throw new HttpException("Preview sync busy.", 409);
+      backup = await readPreviewData(resources.prisma, runtime.buildSessionId, opts.user.id);
+    }
     opts.onPhase?.("creating-sandbox");
     sandbox = await Sandbox.create(env.E2B_TEMPLATE_ID, {
       apiKey: env.E2B_API_KEY,
@@ -206,7 +222,9 @@ export async function restoreRuntime(
       });
     }
 
-    const restored = await resources.snapshots.restoreSandboxFromSid(sandbox, restoreRef, session, opts.user.id, opts.onPhase);
+    const restoreStarted = performance.now();
+    const restored = await resources.snapshots.restoreSandboxFromSid(sandbox, restoreRef, session, opts.user.id, opts.onPhase, backup ?? undefined);
+    if (dataLease && !await dataLease.isCurrent()) throw new StudioRuntimeLeaseLostError();
     if (!restored.restored) {
       throw new AppRuntimeError(`Source snapshot restore failed: ${restored.reason ?? "unknown"}.`, 500);
     }
@@ -236,12 +254,17 @@ export async function restoreRuntime(
       },
       "studio preview runtime restored without creating an agent turn"
     );
+    if (runtime.buildSessionId) {
+      void localStage(runtime.buildSessionId, backup ? "preview-data-restored" : "preview-source-only", Math.round(performance.now() - restoreStarted));
+      void fillPreviewCover(resources, sandbox, opts.user.id, runtime.buildSessionId, session.sessionId, previewUrl);
+    }
     return {
       sessionId: session.sessionId,
       sandboxId: sandbox.sandboxId,
       previewUrl,
       state: "active",
       restoredFromSnapshot: true,
+      sourceOnly: !backup,
     };
   } catch (error) {
     if (error instanceof StudioRuntimeLeaseLostError) {
@@ -272,6 +295,7 @@ export async function restoreRuntime(
       details: { guidance: "Retry the preview. Your completed conversation is unchanged." },
     });
   } finally {
+    await dataLease?.release().catch(() => false);
     await restoreLease.release().catch(() => false);
   }
 }

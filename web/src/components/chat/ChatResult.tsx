@@ -1,6 +1,5 @@
 "use client";
-import { VersionCard, type VersionControls } from "./studio/version-controls";
-import { placeVersions, type AppVersion } from "@/lib/version-timeline";
+import type { CodeTarget } from "@/components/chat/workspace/code-target";
 import { useState } from "react";
 import { MessageActions } from "@/components/ui";
 import { resolveStudioUiLanguage } from "@/lib/studioActivityTimeline";
@@ -22,7 +21,6 @@ import { AssistantMsg } from "./messages/assistant-message";
 
 export function ChatResult({
   history,
-  versions,
   onOpenResult,
   loading,
   error,
@@ -33,7 +31,7 @@ export function ChatResult({
   planLoading,
   onSubmitAnswers,
   onRetry,
-  onOpenFile,
+  onOpenCode,
   plannerPlanJson,
   minimal,
   showStreamingCursor = true,
@@ -42,8 +40,7 @@ export function ChatResult({
   pendingUserContent,
 }: {
   history: ChatMessage[];
-  versions?: VersionControls;
-  onOpenResult?: (tab: "preview" | "versions", version?: AppVersion) => void;
+  onOpenResult?: () => void;
   loading: boolean;
   error: unknown;
   /** Current CLI/orchestrator phase text (e.g. "Starting Claude CLI…", "Waiting for model response…").
@@ -54,14 +51,11 @@ export function ChatResult({
   onRevisePlan?: (feedback: string) => void;
   planLoading?: boolean;
   /** Called when the user submits answers so the paused orchestrator can resume. */
-  onSubmitAnswers?: (agentKey: string, answers: Record<string, string>) => void;
+  onSubmitAnswers?: (agentKey: string, answers: Record<string, string>, requestId?: string) => void;
   /** When set, the error block renders a "Retry" button that re-sends the last
       user message. Caller owns what "retry" means (rebuild / re-ask / etc). */
   onRetry?: () => void;
-  /** When set alongside an error, renders a "Top Up" link button. */
-  /** Called when the user clicks a file chip inside an assistant bubble —
-      the host (WebStudio) switches to the Code tab and selects that file. */
-  onOpenFile?: (path: string) => void;
+  onOpenCode?: (target: CodeTarget) => void;
   plannerPlanJson?: string | null;
   /** Replaces a user turn, drops superseded messages, and immediately starts
       a new Studio turn. Omit in surfaces that do not support branching. */
@@ -93,25 +87,16 @@ export function ChatResult({
     }
   }
   const conversationTurns = groupStudioConversationTurns(history);
-  const timeline = placeVersions(versions?.versions ?? [], conversationTurns);
   let lastDate = "";
 
+  const bubbleLayout = "flex min-w-0 max-w-[86%] flex-col items-end @max-[390px]:max-w-[92%]";
   const renderUserRow = (msg: ChatMessage, i: number) => {
     const content = toRenderableText(msg.content);
     return (
       <div
         className="group x-user-row flex items-start justify-end"
       >
-        <div
-          style={{
-            width: editingUserIndex === i ? "100%" : "auto",
-            maxWidth: editingUserIndex === i ? "100%" : "76%",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-end",
-            minWidth: 0,
-          }}
-        >
+        <div className={editingUserIndex === i ? "w-full min-w-0" : bubbleLayout}>
           {editingUserIndex === i ? (
             <UserMessageEditor
               originalContent={content}
@@ -130,7 +115,7 @@ export function ChatResult({
           ) : (
             <>
               <UserMessageBubble content={content} />
-              <div className="x-msg-actions mt-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 max-[640px]:hidden">
+              <div className="x-msg-actions mt-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 max-[641px]:hidden">
                 <MessageActions
                   onCopy={() => {
                     void navigator.clipboard.writeText(content);
@@ -152,7 +137,7 @@ export function ChatResult({
     );
   };
 
-  const renderAssistant = (msg: ChatMessage, i: number, isLast: boolean, version?: AppVersion) => {
+  const renderAssistant = (msg: ChatMessage, i: number, isLast: boolean) => {
     const content = toRenderableText(msg.content);
     const responseLanguage = resolveStudioUiLanguage(
       [...history]
@@ -179,14 +164,12 @@ export function ChatResult({
       <AssistantMsg
         key={i}
         content={content}
-        versionCard={version && versions && <VersionCard controls={versions} version={version} />}
-        onOpenResult={
-          onOpenResult && (version || (isLast && !msg.problem && msg.turnStatus === "completed"))
-            ? (tab) => onOpenResult(tab, version)
-            : undefined
-        }
+        onOpenResult={isLast && !msg.problem && msg.turnStatus === "completed" ? onOpenResult : undefined}
         contentFinalized={msg.contentFinalized}
         turnStatus={msg.turnStatus}
+        turnId={msg.turnId}
+        liveTurn={Boolean(loading && !pendingSubmission && !msg.turnStatus && !latestMessage?.turnStatus &&
+          (isLast || (msg.turnId && msg.turnId === latestMessage?.turnId)))}
         options={msg.options}
         plan={msg.plan}
         planDraft={msg.planDraft}
@@ -214,7 +197,7 @@ export function ChatResult({
         onRevisePlan={onRevisePlan}
         planLoading={planLoading}
         onSubmitAnswers={onSubmitAnswers}
-        onOpenFile={onOpenFile}
+        onOpenCode={onOpenCode}
         plannerPlanJson={plannerPlanJson}
         showStreamingCursor={showStreamingCursor}
         responseLanguage={responseLanguage}
@@ -226,11 +209,6 @@ export function ChatResult({
   return (
     <div className="flex flex-col gap-4">
       {conversationTurns.map((turn, turnIndex) => {
-        const version = timeline.placed.get(turnIndex);
-        const lastReply = turn.assistants.at(-1)?.message;
-        const inlineVersion = lastReply && !lastReply.problem && lastReply.turnStatus === "completed" && studioAssistantHasVisibleStream(lastReply)
-          ? version
-          : undefined;
         const start = turn.assistants.find(({ message }) => message.turnStartedAt)?.message.turnStartedAt;
         const date = start && Number.isFinite(start) ? new Date(start).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "";
         const showDate = date && date !== lastDate;
@@ -247,11 +225,9 @@ export function ChatResult({
             {turn.assistants.map(({ message, index }, assistantIndex) => {
               const isLiveAssistant = isLastTurn && !pendingSubmission && !livePlaceholder && assistantIndex === turn.assistants.length - 1;
               const emptyCancelled = studioAssistantIsEmptyCancelled(message);
-              if (emptyCancelled && !(typeof message.content === "string" && message.content.trim())) return null;
-              if (!studioAssistantHasVisibleStream(message) && !emptyCancelled && !(isLiveAssistant && loading)) return null;
-              return renderAssistant(message, index, isLiveAssistant, assistantIndex === turn.assistants.length - 1 ? inlineVersion : undefined);
+              const visible = studioAssistantHasVisibleStream(message) || (emptyCancelled ? !!message.content?.trim() : isLiveAssistant && loading);
+              return visible ? renderAssistant(message, index, isLiveAssistant) : null;
             })}
-            {versions && version && !inlineVersion && <VersionCard controls={versions} version={version} />}
             {livePlaceholder ? (
               <AssistantMsg
                 content=""
@@ -266,7 +242,7 @@ export function ChatResult({
                 onRevisePlan={onRevisePlan}
                 planLoading={planLoading}
                 onSubmitAnswers={onSubmitAnswers}
-                onOpenFile={onOpenFile}
+                onOpenCode={onOpenCode}
                 plannerPlanJson={plannerPlanJson}
                 responseLanguage={resolveStudioUiLanguage(toRenderableText(latestMessage?.content))}
                 turnStartedAt={activeTurnStartedAt}
@@ -275,11 +251,10 @@ export function ChatResult({
           </div>
         );
       })}
-      {versions && timeline.rest.map((v) => <VersionCard key={v.id} version={v} controls={versions} />)}
       {pendingSubmission && (
         <div className="x-studio-turn has-sse flex flex-col gap-3.5">
           <div className="group x-user-row flex items-start justify-end">
-            <div style={{ width: "auto", maxWidth: "76%", display: "flex", flexDirection: "column", alignItems: "flex-end", minWidth: 0 }}>
+            <div className={bubbleLayout}>
               <UserMessageBubble content={pendingUserContent?.trim() ?? ""} />
             </div>
           </div>
@@ -296,7 +271,7 @@ export function ChatResult({
             onRevisePlan={onRevisePlan}
             planLoading={planLoading}
             onSubmitAnswers={onSubmitAnswers}
-            onOpenFile={onOpenFile}
+            onOpenCode={onOpenCode}
             plannerPlanJson={plannerPlanJson}
             responseLanguage={resolveStudioUiLanguage(pendingUserContent ?? "")}
             turnStartedAt={activeTurnStartedAt}

@@ -1,12 +1,14 @@
 export type StudioFailureLanguage = "Chinese" | "English" | "zh" | "en";
 
+const SOURCE_RECOVERY_FAILED = /source snapshot restore failed|no snapshot or valid owner-bound checkpoint|no durable source snapshot|failed to restore source/i;
+
 const STUDIO_VERIFICATION_INCOMPLETE_RE =
   /verification|checkpoint|gate failed|verified renderable app|render verification|completion gate|deterministic|completion verification failed|database gate failed|failed to produce a verified renderable app|preview not ready|未通过交互与页面渲染验证|应用检查未通过/i;
 
 const STUDIO_NO_SOURCE_CHANGE_RE = /no current-turn source changes|no workspace progress|did not apply the requested source change|没有应用用户要求的源码修改/i;
 
 export function isStudioVerificationIssue(error: string): boolean {
-  return STUDIO_VERIFICATION_INCOMPLETE_RE.test(error);
+  return !SOURCE_RECOVERY_FAILED.test(error) && STUDIO_VERIFICATION_INCOMPLETE_RE.test(error);
 }
 
 export function isStudioNoSourceChangeIssue(error: string): boolean {
@@ -34,6 +36,7 @@ export function classifyStudioFailure(error: string | undefined): {
   stage: StudioTurnStage;
 } {
   const normalized = (error ?? "").trim();
+  if (SOURCE_RECOVERY_FAILED.test(normalized)) return { code: "STUDIO_RUNTIME_INTERRUPTED", retryable: true, stage: "source-restore" };
   const upper = normalized.toUpperCase();
   if (upper === "STUDIO_SNAPSHOT_MISSING") return { code: "STUDIO_RUN_FAILED", retryable: true, stage: "snapshot" };
   if (/scaffold marker|expected text was not visible after interaction/i.test(normalized))
@@ -59,6 +62,7 @@ export function classifyStudioFailure(error: string | undefined): {
 /** Single public failure summary for service SSE terminals and web failure cards. */
 export function buildStudioFailureSummary(error: string | undefined, _language: StudioFailureLanguage = "en"): string {
   const normalized = (error ?? "").trim();
+  if (SOURCE_RECOVERY_FAILED.test(normalized)) return "Studio could not restore the saved app source, so editing never started. Retry from the conversation.";
   if (!normalized) {
     return "This run ended before openAtom received a detailed failure reason. Studio preserved the activity it received and any work that was saved. Try again from the latest available state.";
   }
@@ -66,7 +70,7 @@ export function buildStudioFailureSummary(error: string | undefined, _language: 
     return "The model service is out of credit. Your saved work is preserved.";
   }
   if (/Scaffold marker on <html>/i.test(normalized)) {
-    return "Render verification failed because the starter marker remains in app/layout.tsx. Retry to repair the layout and verify the app before saving a version.";
+    return "Render verification failed because the starter marker remains in app/layout.tsx. Retry to repair the layout and verify the app before saving the app.";
   }
   if (/Starter scaffold marker remains/i.test(normalized)) {
     return "Render verification failed because the preview still shows the starter page. Retry to finish app/page.tsx and verify the app.";
@@ -74,7 +78,7 @@ export function buildStudioFailureSummary(error: string | undefined, _language: 
   if (/expected text was not visible after interaction/i.test(normalized)) {
     return "Browser verification failed because the expected text did not appear after the interaction. Retry to check the updated page.";
   }
-  if (normalized === "STUDIO_SNAPSHOT_MISSING") return "This version could not be saved. Retry the build to create a recoverable version.";
+  if (normalized === "STUDIO_SNAPSHOT_MISSING") return "The app source could not be saved. Retry the build to save the changes.";
   if (/no current-turn source changes|no workspace progress/i.test(normalized) || isStudioNoSourceChangeIssue(normalized)) {
     return "This run did not apply the requested source change, so it was not marked complete. Studio preserved the full activity history and previously saved work. Retry to continue the change.";
   }

@@ -174,8 +174,23 @@ export function resolveStudioUiLanguage(_input?: string): StudioUiLanguage {
   return "en";
 }
 
+export function isAppChange(path: string): boolean {
+  return !!path && !/(^|\/)(SKILL\.md|\.atoms-delivery\.json)$/i.test(path.trim());
+}
+
+// Clean only the file list from older generated summaries. Leave user and model prose alone.
+export function visibleCompletionSummary(text: string): string {
+  if (!text.startsWith("The requested changes are complete and the page passed render verification.")) return text;
+  return text.replace(/^Updated (.+)\.$/m, (line, list: string) => {
+    const paths = Array.from(list.matchAll(/`([^`]+)`/g), match => match[1]!);
+    const visible = paths.filter(isAppChange);
+    if (visible.length === paths.length) return line;
+    return visible.length ? "Updated " + visible.map(path => "`" + path + "`").join(", ") + "." : "";
+  });
+}
+
 export function buildStudioCompletionFallback(files: ChatMessage["files"], _language: StudioUiLanguage): string {
-  const editedFileCount = new Set((files ?? []).map((file) => file.path).filter(Boolean)).size;
+  const editedFileCount = new Set((files ?? []).map((file) => file.path).filter(isAppChange)).size;
   return editedFileCount > 0
     ? `The requested changes are complete. ${editedFileCount} ${editedFileCount === 1 ? "file was" : "files were"} updated; review the file list above and the result in Preview.`
     : "This run has finished. Review the activity above or the result in Preview.";

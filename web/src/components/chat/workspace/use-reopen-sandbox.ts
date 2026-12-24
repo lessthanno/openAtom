@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { previewRequest, STATUS_TIMEOUT_MS, RESTORE_TIMEOUT_MS } from "./preview-request";
 import { apiFetch } from "@/lib/apiUrl";
 import { readStudioRestoreResponse } from "@/lib/studioEventStream";
 import { studioPreviewLoadingCopy } from "@/lib/studioLivePhase";
@@ -7,7 +8,6 @@ import type { useWorkspaceState } from "./use-workspace-state";
 import type { usePreviewState } from "./use-preview-state";
 import type { useTurnState } from "./use-turn-state";
 import { type AppRuntimeStatus, UI_LANGUAGE, resolvePreviewSnapshotUnavailableMessage } from "./studio-runtime";
-import { VERSION_RESTORE_REFUSALS } from "../WebStudio";
 
 export function useReopenSandbox(
   state: ReturnType<typeof useSessionState> & ReturnType<typeof useWorkspaceState> & ReturnType<typeof usePreviewState> & ReturnType<typeof useTurnState>
@@ -27,15 +27,12 @@ export function useReopenSandbox(
     getSavedSnapshotRestoreRef,
     setPhase,
     setPreviewRuntimePhase,
-    toast,
     setPreviewVersion,
     previewStatusSeqRef,
-    previewReadyRef,
     setIsRestoring,
     setRuntimeSid,
     runtimeSidRef,
     setRuntimeState,
-    iframeUrlRef,
     setPreviewUrlPendingLoad,
     keepWorkspaceTabsReady,
     lastPreviewBootPhase,
@@ -43,17 +40,31 @@ export function useReopenSandbox(
     lastEventIdRef,
     setFollowBuildStream,
     schedulePreviewStatusPoll,
+    clearPreviewStatusPoll,
     setSystemNotice,
     showSnapshotRestoreUnavailable,
   } = state;
 
-  /* Reopen Preview runtime without creating an agent turn. This endpoint is
-     deliberately REST/JSON rather than build SSE: E2B lifecycle must not
-     mutate Completed chat history, elapsed time, or Working state. */
+  const requestRef = useRef<AbortController | null>(null);
+  const pendingRestoreRef = useRef<number | null>(null);
+  const cancelRestore = useCallback(() => {
+    previewOperationSeqRef.current += 1;
+    pendingRestoreRef.current = null;
+    reopenInFlightRef.current = null;
+    requestRef.current?.abort();
+    requestRef.current = null;
+  }, [previewOperationSeqRef, reopenInFlightRef]);
+  useLayoutEffect(() => cancelRestore, [cancelRestore, sid]);
+  useLayoutEffect(() => {
+    if (state.loading) cancelRestore();
+  }, [state.loading, cancelRestore]);
+
+  // Acquire the slot before preflight. Neither a second click nor a status
+  // poll may issue a competing POST while the first request is pending.
   const reopenSandbox = useCallback(
-    async (versionId?: string) => {
-      const restoreSid = versionId ?? restoreSidRef.current;
-      if (!restoreSid) return;
+    async () => {
+      const restoreSid = restoreSidRef.current;
+      if (!restoreSid || reopenInFlightRef.current !== null || pendingRestoreRef.current === previewOperationSeqRef.current) return;
       // An accepted/running build owns runtime recovery. A stale iframe error or
       // restore callback may not start a second restore and detach its SSE.
       if (loadingRef.current || activeTurnIdRef.current) return;
@@ -64,40 +75,16 @@ export function useReopenSandbox(
         return;
       }
       const appRef = currentBuildSessionId || restoreSid;
-      const preflightGeneration = previewOperationSeqRef.current;
-      // A chosen version must replace the running preview, so a healthy one is no reason to stop.
-      if (!versionId)
-        try {
-          const liveRes = await apiFetch(`/api/app/${encodeURIComponent(appRef)}/status`, { method: "POST" });
-          const liveStatus = (await liveRes.json().catch(() => ({}))) as AppRuntimeStatus;
-          if (preflightGeneration !== previewOperationSeqRef.current || loadingRef.current || activeTurnIdRef.current) return;
-          if (
-            liveRes.ok &&
-            liveStatus.previewUrl &&
-            /^https?:\/\//.test(liveStatus.previewUrl) &&
-            !["stale", "expired", "deploying", "starting-preview"].includes(liveStatus.state ?? "")
-          ) {
-            restoreSidRef.current = null;
-            if (liveStatus.sessionId && liveStatus.sessionId !== runtimeSidRef.current) {
-              runtimeSidRef.current = liveStatus.sessionId;
-              setRuntimeSid(liveStatus.sessionId);
-            }
-            setPreviewUrlPendingLoad(liveStatus.previewUrl, { forcePending: true });
-            ensureBuiltAgentForUrl(liveStatus.previewUrl, {
-              id: liveStatus.sessionId ?? builtAgentRef.current?.id ?? appRef,
-            });
-            keepWorkspaceTabsReady();
-            return;
-          }
-        } catch {
-          // Fall through to a full restore when status is unavailable.
-        }
-      if (preflightGeneration !== previewOperationSeqRef.current || loadingRef.current || activeTurnIdRef.current || reopenInFlightRef.current !== null) {
-        return;
-      }
       const previewOperationId = ++previewOperationSeqRef.current;
+      const controller = new AbortController();
+      requestRef.current = controller;
+      const ownsRestore = () =>
+        previewOperationId === previewOperationSeqRef.current &&
+        (sidRef.current || sid || restoreSid) === appRef &&
+        !loadingRef.current && !activeTurnIdRef.current;
       reopenInFlightRef.current = previewOperationId;
       previewStatusSeqRef.current += 1;
+      clearPreviewStatusPoll();
       restoreSidRef.current = null;
       setFollowBuildStream(false);
       clearStudioProblems("preview");
@@ -112,19 +99,50 @@ export function useReopenSandbox(
       setSystemNotice(bootLine);
       let restorationPending = false;
       try {
-        const restorePath = versionId ? `versions/${encodeURIComponent(versionId)}/restore` : "runtime/restore";
-        const res = await apiFetch(`/api/app/${encodeURIComponent(appRef)}/${restorePath}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-          body: JSON.stringify(versionId || restoreSid === appRef ? {} : { restoreFromSid: restoreSid }),
+        const { liveStatus, ok } = await previewRequest(controller, STATUS_TIMEOUT_MS, async (signal) => {
+          const response = await apiFetch(`/api/app/${encodeURIComponent(appRef)}/status`, { method: "POST", signal, headers: { "X-Studio-Preview": "open" } });
+          return { liveStatus: (await response.json()) as AppRuntimeStatus, ok: response.ok };
         });
-        if (previewOperationId !== previewOperationSeqRef.current) return;
-        const result = await readStudioRestoreResponse(res, (runtimePhase) => {
-          if (previewOperationId !== previewOperationSeqRef.current || loadingRef.current || activeTurnIdRef.current) return;
-          setPreviewRuntimePhase(runtimePhase);
-          lastPreviewBootPhase.current = studioPreviewLoadingCopy(undefined, UI_LANGUAGE, "environment", runtimePhase).detail;
+        if (!ownsRestore()) return;
+        if (ok && (liveStatus.activeTurn || ["deploying", "starting-preview", "building"].includes(liveStatus.state ?? ""))) {
+          restorationPending = true;
+          schedulePreviewStatusPoll(1_000);
+          return;
+        }
+        if (
+          ok &&
+          liveStatus.previewUrl &&
+          /^https?:\/\//.test(liveStatus.previewUrl) &&
+          !["stale", "expired", "deploying", "starting-preview", "building"].includes(liveStatus.state ?? "")
+        ) {
+          restoreSidRef.current = null;
+          if (liveStatus.sessionId && liveStatus.sessionId !== runtimeSidRef.current) {
+            runtimeSidRef.current = liveStatus.sessionId;
+            setRuntimeSid(liveStatus.sessionId);
+          }
+          state.verifiedPreviewRef.current = true;
+          setPreviewUrlPendingLoad(liveStatus.previewUrl, { forcePending: true });
+          ensureBuiltAgentForUrl(liveStatus.previewUrl, {
+            id: liveStatus.sessionId ?? builtAgentRef.current?.id ?? appRef,
+          });
+          keepWorkspaceTabsReady();
+          return;
+        }
+        const result = await previewRequest(controller, RESTORE_TIMEOUT_MS, async (signal) => {
+          const res = await apiFetch(`/api/app/${encodeURIComponent(appRef)}/runtime/restore`, {
+            method: "POST",
+            signal,
+            headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+            body: JSON.stringify(restoreSid === appRef ? {} : { restoreFromSid: restoreSid }),
+          });
+          signal.throwIfAborted();
+          return readStudioRestoreResponse(res, (runtimePhase) => {
+            if (!ownsRestore() || signal.aborted) return;
+            setPreviewRuntimePhase(runtimePhase);
+            lastPreviewBootPhase.current = studioPreviewLoadingCopy(undefined, UI_LANGUAGE, "environment", runtimePhase).detail;
+          });
         });
-        if (previewOperationId !== previewOperationSeqRef.current) return;
+        if (!ownsRestore()) return;
         if (!result.ok) {
           const d = result.data as {
             code?: string;
@@ -133,28 +151,12 @@ export function useReopenSandbox(
             diagnosticId?: unknown;
             details?: { guidance?: unknown };
           };
-          if (d.code === "PREVIEW_RESTORE_IN_PROGRESS") {
+          if (d.code === "PREVIEW_RESTORE_IN_PROGRESS" || d.code === "PREVIEW_RESTORE_SUPERSEDED") {
+            // The server owns this restore or handed it to another build.
+            // Observe status without replaying the POST.
+            pendingRestoreRef.current = previewOperationId;
             restorationPending = true;
-            setPhase("Opening sandbox + restoring source…");
-            setSystemNotice("Opening sandbox + restoring source…");
             schedulePreviewStatusPoll(1_000);
-            return;
-          }
-          if (d.code === "PREVIEW_RESTORE_SUPERSEDED") {
-            restorationPending = true;
-            // A user instruction has taken ownership of the runtime. This is a
-            // successful handoff, not a conversation or Preview failure; the
-            // build stream will publish the replacement Preview when it is ready.
-            clearStudioProblems("preview");
-            if (loadingRef.current || activeTurnIdRef.current) setFollowBuildStream(true);
-            dispatchLifecycle({ type: "preview-state", preview: { runtime: "starting", document: "loading", verification: "unknown" } });
-            return;
-          }
-          if (d.code && VERSION_RESTORE_REFUSALS[d.code]) {
-            // Refused before anything changed, so the running preview is still valid.
-            toast?.danger(VERSION_RESTORE_REFUSALS[d.code]);
-            if (iframeUrlRef.current) setPreviewUrlPendingLoad(iframeUrlRef.current, { forcePending: true });
-            setPreviewVersion((version) => version + 1);
             return;
           }
           if (d.code === "PREVIEW_SNAPSHOT_NOT_FOUND") {
@@ -173,8 +175,7 @@ export function useReopenSandbox(
           dispatchLifecycle({ type: "preview-state", preview: { runtime: "failed", document: "unavailable", verification: "incomplete" } });
           return;
         }
-        const restored = result.data as { sessionId?: string; previewUrl?: string; state?: string } | null;
-        if (previewOperationId !== previewOperationSeqRef.current) return;
+        const restored = result.data as { sourceOnly?: boolean; sessionId?: string; previewUrl?: string; state?: string } | null;
         const runtimeSid = restored?.sessionId?.trim();
         const previewUrl = restored?.previewUrl?.trim();
         setPreviewRuntimePhase("loading-preview");
@@ -196,19 +197,26 @@ export function useReopenSandbox(
         }
         runtimeSidRef.current = runtimeSid;
         setRuntimeSid(runtimeSid);
+        // A successful server restore is also a source of a usable prior
+        // runtime for the next turn. It does not complete the next build.
+        if (restored?.sourceOnly) state.setSourceOnlyPreview(true);
+        state.verifiedPreviewRef.current = true;
         setPreviewUrlPendingLoad(previewUrl, { forcePending: true });
         ensureBuiltAgentForUrl(previewUrl, { id: builtAgentRef.current?.id ?? runtimeSid });
         keepWorkspaceTabsReady();
         setPreviewVersion((version) => version + 1);
         dispatchLifecycle({ type: "preview-state", preview: { runtime: "starting", document: "loading", verification: "unknown" } });
       } catch {
-        if (previewOperationId !== previewOperationSeqRef.current) return;
+        if (!ownsRestore()) return;
+        const timedOut = controller.signal.reason?.name === "TimeoutError";
         raiseLocalProblem({
-          code: "PREVIEW_RESTORE_FAILED",
+          code: timedOut ? "PREVIEW_RESTORE_TIMEOUT" : "PREVIEW_RESTORE_FAILED",
           owner: "preview",
           surface: "preview",
           title: "Preview restore failed",
-          message: "The restore request did not finish. Check your network and try again.",
+          message: timedOut
+            ? "Preview is taking too long. Retry to check the existing environment."
+            : "The restore request did not finish. Check your network and try again.",
           action: "retry-preview",
         });
         dispatchLifecycle({ type: "preview-state", preview: { runtime: "failed", document: "unavailable", verification: "incomplete" } });
@@ -216,7 +224,8 @@ export function useReopenSandbox(
         // Only the operation that acquired the restore slot may release it. A
         // superseded response cannot unlock a newer restore coordinator.
         if (reopenInFlightRef.current === previewOperationId) reopenInFlightRef.current = null;
-        if (previewOperationId === previewOperationSeqRef.current && !restorationPending && !previewReadyRef.current) {
+        if (requestRef.current === controller) requestRef.current = null;
+        if (ownsRestore() && !restorationPending) {
           setIsRestoring(false);
           setPhase("");
           setSystemNotice("");
@@ -226,6 +235,7 @@ export function useReopenSandbox(
     [
       ensureBuiltAgentForUrl,
       clearStudioProblems,
+      clearPreviewStatusPoll,
       getSavedSnapshotRestoreRef,
       keepWorkspaceTabsReady,
       raiseLocalProblem,
@@ -233,9 +243,8 @@ export function useReopenSandbox(
       setPreviewUrlPendingLoad,
       showSnapshotRestoreUnavailable,
       sid,
-      toast,
       UI_LANGUAGE,
     ]
   );
-  return { reopenSandbox };
+  return { reopenSandbox, cancelRestore, pendingRestoreRef };
 }

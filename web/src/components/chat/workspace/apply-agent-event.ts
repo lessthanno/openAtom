@@ -22,7 +22,6 @@ export function applyAgentEvent(
     setHistory,
     setBuiltAgent,
     setPhase,
-    setActiveTab,
     setSkillMd,
     engSkillBufRef,
     runtimeSidRef,
@@ -103,7 +102,7 @@ export function applyAgentEvent(
               }
         );
       }
-      setActiveTab("preview");
+
     }
   }
   if (j.type === "agent_done" && j.agentKey === "impl") {

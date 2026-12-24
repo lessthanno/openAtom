@@ -1,3 +1,5 @@
+import { installationId, recentEvidence } from "./gates/dependency-state";
+import { localStage } from "./local-stage";
 import { runCaptured, shellEscape, type SseSend } from "@/lib/app-runtime";
 import { BROWSER_DELIVERY_RUNNER_PATH } from "@/lib/browser-delivery-gate";
 import { markSessionStateIfCurrent, setPrebuildPassedIfCurrent, type SessionRecord } from "@/lib/e2b-sessions";
@@ -6,10 +8,12 @@ import { Injectable } from "@nestjs/common";
 import { Sandbox } from "e2b";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { BROWSER_DELIVERY_GATE_SOURCE } from "./browser-delivery-gate-source";
+import { DATA_RUNTIME_SOURCE } from "./preview/data-runtime";
 import { PREVIEW_PROXY_PATH, PREVIEW_PROXY_SOURCE } from "./preview-proxy-source";
 import { waitForStudioPreviewReadiness } from "./studio-preview-readiness";
 import { STUDIO_SANDBOX_LEASE_MS as E2B_MAX_TIMEOUT_MS } from "./studio-sandbox-lifetime";
-import { PREVIEW_DEV_COMMAND, PREVIEW_STOP_COMMAND } from "./studio-turn-support";
+import { previewLaunch } from "./preview/launch";
+import { PREVIEW_PROCESSES, PREVIEW_STOP_COMMAND } from "./studio-turn-support";
 import { PREVIEW_LOG_PATH } from "./preview-proxy-source";
 
 /** Keeps the dev server, dependencies and proxy inside one sandbox healthy. */
@@ -38,7 +42,7 @@ export class StudioPreviewRuntimeService {
 
   public async pausePreviewServerForPublishBuild(sandbox: Sandbox, sessionId: string, workDir: string, send: SseSend): Promise<boolean> {
     const result = await sandbox.commands.run(
-      `bash -lc 'if pgrep -f "[p]review-proxy.mjs|[s]cripts/dev.mjs|[n]pm run dev|[v]ite --config frontend/vite.config.ts|[b]ackend/src/index.ts" >/dev/null; then ` +
+      `bash -lc 'if pgrep -f "${PREVIEW_PROCESSES}" >/dev/null; then ` +
         PREVIEW_STOP_COMMAND +
         "echo PAUSED; " +
         "else echo NOT_RUNNING; fi'",
@@ -62,8 +66,10 @@ export class StudioPreviewRuntimeService {
   }
 
   public async restartPreviewServerAfterPublishBuild(sandbox: Sandbox, sessionId: string, workDir: string): Promise<void> {
+    const { legacy, command } = await previewLaunch(sandbox, workDir);
+    const cache = legacy ? ".next" : "frontend/dist backend/dist";
     await sandbox.commands.run(
-      "bash -lc '" + PREVIEW_STOP_COMMAND + "sleep 1; " + `rm -rf frontend/dist backend/dist ${PREVIEW_LOG_PATH}` + "'",
+      "bash -lc '" + PREVIEW_STOP_COMMAND + "sleep 1; " + `rm -rf ${cache} ${PREVIEW_LOG_PATH}` + "'",
       {
         cwd: workDir,
         timeoutMs: 15_000,
@@ -75,18 +81,21 @@ export class StudioPreviewRuntimeService {
       timeoutMs: 10_000,
       requestTimeoutMs: 15_000,
     });
-    await this.installPreviewProxyRuntime(sandbox);
-    await sandbox.commands.run(PREVIEW_DEV_COMMAND, {
+    if (!legacy) await this.installPreviewProxyRuntime(sandbox);
+    await sandbox.commands.run(command, {
       cwd: workDir,
       background: true,
       timeoutMs: E2B_MAX_TIMEOUT_MS,
       requestTimeoutMs: 30_000,
       envs: {
         DATABASE_URL: `pglite://${workDir}/pgdata`,
+        NEXT_TELEMETRY_DISABLED: "1",
       },
     });
+    const deadline = Date.now() + 60_000;
     const previewReadiness = await waitForStudioPreviewReadiness(sandbox, {
       attempts: 60,
+      isCancellationRequested: () => Date.now() > deadline,
       portAttempts: 1,
       retryDelayMs: 1_000,
       rejectDefaultScaffold: true,
@@ -112,6 +121,9 @@ export class StudioPreviewRuntimeService {
     const redis = getRuntimeRedis();
     const paused = await redis.exists(this.deployPreviewPausedKey(session.sessionId)).catch(() => 0);
     if (!paused) return false;
+    // The build owner restarts preview. A status poll between build processes
+    // must never restart the server or release another request's publish lock.
+    if (await redis.exists(this.deployLockKey(session.sessionId)).catch(() => 1)) return true;
 
     const running = await sandbox.commands.run(
       "bash -lc 'if pgrep -f \"[n]ext build|[n]pm run build|[f]ly deploy|[f]lyctl\" >/dev/null; then echo RUNNING; else echo IDLE; fi'",
@@ -134,7 +146,6 @@ export class StudioPreviewRuntimeService {
         "failed to recover preview after interrupted deploy"
       );
     });
-    await redis.del(this.deployLockKey(session.sessionId)).catch(() => {});
     await markSessionStateIfCurrent(session.sessionId, "active", session.sandboxId).catch(() => false);
     return false;
   }
@@ -174,44 +185,71 @@ export class StudioPreviewRuntimeService {
     }
   }
 
+  private readonly installations = recentEvidence<string>();
+
   public async refreshSessionDependencyFingerprint(sandbox: Sandbox, session: SessionRecord): Promise<void> {
-    session.syncedDependencyFingerprint = await this.readDependencyFingerprint(sandbox, session.workDir ?? "/home/user/app");
+    const workDir = session.workDir ?? "/home/user/app";
+    const id = await installationId(sandbox, workDir);
+    this.installations.set(session, id);
+    session.syncedDependencyFingerprint = id ?? await this.readDependencyFingerprint(sandbox, workDir);
+  }
+
+  // On a worker restart, validate an already running tree before the model can
+  // edit anything. After editing we still compare every installed fingerprint.
+  public async inspectReconnectedDependencies(sandbox: Sandbox, session: SessionRecord) {
+    if (session.syncedDependencyFingerprint || this.installations.get(session)) return;
+    const id = await installationId(sandbox, session.workDir, undefined, true);
+    if (!id) return;
+    session.syncedDependencyFingerprint = id;
+    void localStage(session.buildSessionId ?? session.sessionId, "dependencies-cold-validated", 0);
   }
 
   public async syncDependenciesForManifestChange(sandbox: Sandbox, session: SessionRecord, send: SseSend): Promise<void> {
     const workDir = session.workDir ?? "/home/user/app";
-    const currentFingerprint = await this.readDependencyFingerprint(sandbox, workDir);
-    if (!currentFingerprint) {
-      session.syncedDependencyFingerprint = undefined;
+    const measure = async <T>(name: string, fn: () => Promise<T>) => {
+      const start = performance.now();
+      try { return await fn(); }
+      finally { void localStage(session.buildSessionId ?? session.sessionId, name, Math.round(performance.now() - start)); }
+    };
+    let invalidTree = false;
+    const id = await measure("dependencies-inspect", () => installationId(sandbox, workDir, reason => {
+      invalidTree = ["lock", "installed-lock", "package", "version", "external-link", "tree"].includes(reason);
+      void localStage(session.buildSessionId ?? session.sessionId, "dependencies-miss-" + reason, 0);
+    }));
+    const previous = session.syncedDependencyFingerprint ?? this.installations.get(session);
+    if (id && id !== previous) {
+      void localStage(session.buildSessionId ?? session.sessionId, previous ? "dependencies-miss-changed" : "dependencies-miss-cold", 0);
+    }
+    if (id && previous === id) {
+      session.syncedDependencyFingerprint = id;
+      void localStage(session.buildSessionId ?? session.sessionId, "dependencies-reused", 0);
       return;
     }
-    if (session.syncedDependencyFingerprint === currentFingerprint) {
-      return;
+    if (!id && !invalidTree) {
+      // Preserve the legacy fallback for unsupported layouts and unavailable
+      // probes. A known invalid installation must never pass on manifest alone.
+      const manifest = await this.readDependencyFingerprint(sandbox, workDir);
+      if (!manifest || session.syncedDependencyFingerprint === manifest) {
+        session.syncedDependencyFingerprint = manifest;
+        return;
+      }
     }
-
-    send({
-      phase: "installing-deps",
-      message: "Detected package.json dependency changes. Syncing npm dependencies...",
-    });
+    this.installations.set(session, undefined);
+    session.syncedDependencyFingerprint = undefined;
+    send({ phase: "installing-deps", message: "Syncing npm dependencies..." });
     session.prebuildPassed = undefined;
     await setPrebuildPassedIfCurrent(session.sessionId, session.sandboxId, undefined);
-    const install = await runCaptured(sandbox, "npm install --no-audit --no-fund --legacy-peer-deps", {
-      cwd: workDir,
-      timeoutMs: E2B_MAX_TIMEOUT_MS,
-      requestTimeoutMs: E2B_MAX_TIMEOUT_MS,
-    });
+    const install = await measure("dependencies-install", () => runCaptured(sandbox, "npm install --no-audit --no-fund --legacy-peer-deps", {
+      cwd: workDir, timeoutMs: E2B_MAX_TIMEOUT_MS, requestTimeoutMs: E2B_MAX_TIMEOUT_MS,
+    }));
     if (install.stdout) send({ log: install.stdout.slice(-1500) });
     if (install.stderr) send({ log: install.stderr.slice(-1000) });
     if (install.exitCode !== 0) {
       throw new Error(`npm install failed after package.json changed (exit ${install.exitCode})\n${(install.stderr || install.stdout || "").slice(-1200)}`);
     }
-
-    session.syncedDependencyFingerprint = currentFingerprint;
-    send({
-      phase: "starting-preview",
-      message: "Restarting preview after dependency sync...",
-    });
-    await this.restartPreviewServerAfterPublishBuild(sandbox, session.sessionId, workDir);
+    send({ phase: "starting-preview", message: "Restarting preview after dependency sync..." });
+    await measure("dependencies-restart", () => this.restartPreviewServerAfterPublishBuild(sandbox, session.sessionId, workDir));
+    await this.refreshSessionDependencyFingerprint(sandbox, session);
   }
 
   /**
@@ -234,6 +272,7 @@ export class StudioPreviewRuntimeService {
       timeoutMs: 10_000,
       requestTimeoutMs: 15_000,
     });
+    await sandbox.files.write("/home/user/.atoms/data-runtime.mjs", DATA_RUNTIME_SOURCE);
     await sandbox.files.write(PREVIEW_PROXY_PATH, PREVIEW_PROXY_SOURCE);
     await sandbox.files.write(BROWSER_DELIVERY_RUNNER_PATH, BROWSER_DELIVERY_GATE_SOURCE);
   }
@@ -245,17 +284,14 @@ export class StudioPreviewRuntimeService {
    */
   public async autoInstallMissingDepsFromNextLog(sandbox: Sandbox, session: SessionRecord, send: SseSend): Promise<void> {
     const extractMissing = async (): Promise<string[]> => {
-      const res = await runCaptured(
-        sandbox,
-        `bash -lc "if [ -f ${PREVIEW_LOG_PATH} ]; then ` +
-          `rg -o \\\"(Can't resolve '[^']+'|Failed to resolve import \\\\\\\"[^\\\\\\\"]+\\\\\\\"|Failed to resolve import '[^']+')\\\" ${PREVIEW_LOG_PATH} | ` +
-          `sed -E \\\"s/.*['\\\\\\\"]([^'\\\\\\\"]+)['\\\\\\\"].*/\\\\1/\\\" | sort -u; fi"`,
-        { cwd: session.workDir, timeoutMs: 10_000, requestTimeoutMs: 15_000 }
-      );
-      const specs = (res.stdout || "")
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean);
+      // Read a bounded tail once. A missing log or a transport timeout is
+      // not a failed build: the mandatory fresh render and type checks follow.
+      const res = await sandbox.commands.run(
+        "tail -c 65536 " + shellEscape(PREVIEW_LOG_PATH),
+        { cwd: session.workDir, timeoutMs: 3_000, requestTimeoutMs: 5_000 }
+      ).catch(() => null);
+      if (!res || res.exitCode !== 0) return [];
+      const specs = Array.from((res.stdout || "").matchAll(/(?:Can't resolve|Failed to resolve import) ["']([^"'\\\r\n]+)["']/g), match => match[1]);
       const toPkg = (spec: string): string => {
         if (spec.startsWith("@")) {
           const parts = spec.split("/");
@@ -279,7 +315,7 @@ export class StudioPreviewRuntimeService {
           specs
             .filter((s) => !skip(s))
             .map(toPkg)
-            .filter(Boolean)
+            .filter(pkg => /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(pkg))
         )
       );
       return pkgs;

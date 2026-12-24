@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/modules/app/studio-restore-lock", () => ({ withStudioRestoreMutex: (_key: string, fn: () => unknown) => fn() }));
 vi.mock("@/modules/app/studio-turn-support", () => ({ PREVIEW_DEV_COMMAND: "start-preview" }));
 vi.mock("@/modules/app/studio-preview-readiness", () => ({
-  verifyStudioPreviewReadiness: async () => ({ status: "ready" }),
+  verifyStudioPreviewReadiness: async () => ({ status: "default-scaffold" }),
   waitForStudioPreviewReadiness: mocks.ready,
 }));
 vi.mock("@/lib/app-runtime", () => ({
@@ -91,10 +91,10 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as out:
 `,
   ]);
   const resources = {
-    prisma: { appSnapshot: { findFirst: async () => ({ archive }) }, buildSession: { findFirst: async () => null } },
+    prisma: { buildSession: { findFirst: async () => ({ appSnapshots: [{ archive }], studioBuildExecutions: [] }) } },
     runtime: { installPreviewProxyRuntime: async () => {} },
   };
-  return restoreSandboxFromSid(resources as never, sandbox as never, "version", undefined, "user");
+  return restoreSandboxFromSid(resources as never, sandbox as never, "build", undefined, "user");
 }
 
 it("switches source in place while retaining the original database directory even with a legacy archive", async () => {
@@ -136,7 +136,7 @@ it.each([true, false])("restores the previous status only while still holding th
     snapshots: { restoreSandboxFromSid: async () => ({ restored: false }) },
     log: { error: vi.fn() },
   };
-  await expect(restoreRuntime(resources as never, "build", { restoreFromSid: "version" }, { user: { id: "user" } })).rejects.toMatchObject({ status: 500 });
+  await expect(restoreRuntime(resources as never, "build", {}, { user: { id: "user" } })).rejects.toMatchObject({ status: 500 });
   expect(mocks.mark.mock.calls).toEqual(
     current
       ? [

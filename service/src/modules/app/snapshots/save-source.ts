@@ -1,3 +1,4 @@
+import type { Prisma } from "@/db";
 import { meaningfulProjectName } from "@/modules/app/studio-project-title";
 import { runCaptured } from "@/lib/app-runtime";
 import { type SessionRecord } from "@/lib/e2b-sessions";
@@ -6,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { STUDIO_SANDBOX_LEASE_MS as E2B_MAX_TIMEOUT_MS } from "../studio-sandbox-lifetime";
 import { type StudioSnapshotResources } from "./resources";
 import { isDefaultWebScaffold } from "./restore-candidates";
-import { appendVersion, pruneOlderDraftSnapshots } from "./versions";
+import { storeSourceSnapshot, pruneOlderDraftSnapshots } from "./store-source";
 
 /**
  * Tar up /home/user/app (excluding node_modules / dist / pgdata / etc.),
@@ -60,6 +61,7 @@ export async function archiveAndPersistApp(
     sandbox,
     `cd /home/user && tar ` +
       `--exclude='app/node_modules' ` +
+      `--exclude='app/.next' ` +
       `--exclude='app/frontend/dist' ` +
       `--exclude='app/backend/dist' ` +
       `--exclude='app/dist' ` +
@@ -93,7 +95,9 @@ export async function archiveAndPersistApp(
   } catch {
     // No SKILL.md yet (first turn before Engineer agent ran) — leave blank.
   }
-  const proposedName = meaningfulProjectName(opts.name, derivedName);
+  const page = await sandbox.files.read(workDir + "/frontend/index.html", { format: "text" }).catch(() => "");
+  const pageTitle = String(page).match(/<title[^>]*>([^<]{1,90})<\/title>/i)?.[1]?.trim();
+  const proposedName = meaningfulProjectName(opts.name, pageTitle, derivedName);
   const finalDesc = opts.description ?? derivedDesc;
 
   // 3. Resolve creatorId. AuthGuard on /api/app/* must already have
@@ -211,7 +215,6 @@ export async function archiveAndPersistApp(
     description: finalDesc || "",
     icon: "🌐",
     productType: "web",
-    template: "web",
     skillMd: "",
     status,
     creatorId,
@@ -220,7 +223,7 @@ export async function archiveAndPersistApp(
     ...(opts.deployedUrl ? { deployedUrl: opts.deployedUrl } : {}),
     ...(publishedAt ? { publishedAt } : {}),
     ...(shouldLinkBuildSession ? { buildSessionId } : {}),
-  };
+  } satisfies Prisma.AgentUncheckedCreateInput;
   let agent: { id: string } | null = null;
   if (opts.existingAgentId) {
     agent = await resources.prisma.agent.findFirst({
@@ -267,7 +270,7 @@ export async function archiveAndPersistApp(
   // 6. Insert snapshot — dual-write: agentId (legacy) + buildSessionId (new
   //    canonical). Phase 4 reads switch to buildSessionId; agentId is
   //    retired in Phase 5.
-  const snap = await appendVersion(resources, {
+  const snap = await storeSourceSnapshot(resources, {
     agentId: agent?.id ?? null,
     buildSessionId,
     archive,

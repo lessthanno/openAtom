@@ -1,6 +1,6 @@
 /** Default Fly.io region when `FLY_REGION` is unset. Keep static fly.toml / scripts in sync. */
 
-export const DEFAULT_FLY_REGION = "nrt";
+export const DEFAULT_FLY_REGION = "iad";
 
 /** Public hostname suffix of published apps. */
 
@@ -129,9 +129,9 @@ export function loadAppRuntimeEnv(source: EnvSource = process.env): AppRuntimeEn
     ANTHROPIC_BASE_URL,
     ANTHROPIC_DEFAULT_SONNET_MODEL,
     ANTHROPIC_DEFAULT_HAIKU_MODEL,
-    FLY_API_TOKEN: readEnv(source, "FLY_API_TOKEN"),
-    FLY_ORG_SLUG: readEnv(source, "FLY_ORG_SLUG"),
-    FLY_REGION: readEnv(source, "FLY_REGION") || DEFAULT_FLY_REGION,
+    FLY_API_TOKEN: readTrimmedEnv(source, "FLY_API_TOKEN"),
+    FLY_ORG_SLUG: readTrimmedEnv(source, "FLY_ORG_SLUG") ?? readTrimmedEnv(source, "FLY_ORG"),
+    FLY_REGION: readTrimmedEnv(source, "FLY_REGION") || DEFAULT_FLY_REGION,
     FLY_PUBLIC_APPS_DOMAIN: normalizeDomain(readTrimmedEnv(source, "FLY_PUBLIC_APPS_DOMAIN")) ?? DEFAULT_FLY_PUBLIC_APPS_DOMAIN,
   };
 }
@@ -139,11 +139,8 @@ export function loadAppRuntimeEnv(source: EnvSource = process.env): AppRuntimeEn
 export function assertFlyEnv(
   env: AppRuntimeEnv
 ): asserts env is AppRuntimeEnv & Required<Pick<AppRuntimeEnv, "FLY_API_TOKEN" | "FLY_ORG_SLUG" | "FLY_REGION" | "FLY_PUBLIC_APPS_DOMAIN">> {
-  if (!env.FLY_API_TOKEN) {
-    throw new AppRuntimeError("Publish is not configured: missing FLY_API_TOKEN", 500);
-  }
-  if (!env.FLY_ORG_SLUG) {
-    throw new AppRuntimeError("Publish is not configured: missing FLY_ORG_SLUG", 500);
+  if (!env.FLY_API_TOKEN?.trim() || !env.FLY_ORG_SLUG?.trim()) {
+    throw new AppRuntimeError("Publish is not configured for this workspace.", 503);
   }
   if (!env.FLY_PUBLIC_APPS_DOMAIN) {
     env.FLY_PUBLIC_APPS_DOMAIN = DEFAULT_FLY_PUBLIC_APPS_DOMAIN;

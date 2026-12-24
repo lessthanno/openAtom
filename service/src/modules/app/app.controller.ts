@@ -1,24 +1,27 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, Headers, HttpCode, Inject, Param, Post, Query, Req, Res, StreamableFile } from "@nestjs/common";
 import { ApiBearerAuth, ApiHeader, ApiProduces, ApiTags } from "@nestjs/swagger";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { StudioPreviewService } from "./studio-preview.service";
 import { StudioReportService } from "./studio-report.service";
 import { StudioPublishService } from "./studio-publish.service";
-import { StudioSnapshotService } from "./studio-snapshot.service";
 
 import { CurrentUser } from "@/common/decorators/current-user.decorator";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { AppBuildService } from "./app.service";
 import { BuildAppDto, RestoreAppRuntimeDto } from "./dto";
+import { PrismaService } from "@/infra/prisma/prisma.service";
+import { turnFile } from "./snapshots/turn-file";
+import { exportSource } from "./snapshots/export-source";
 
 @ApiTags("app")
 @ApiBearerAuth()
 @Controller("app")
 export class AppBuildController {
+  @Inject(PrismaService) private readonly prisma!: PrismaService;
+
   constructor(
     private readonly service: AppBuildService,
     private readonly preview: StudioPreviewService,
-    private readonly snapshots: StudioSnapshotService,
     private readonly publish: StudioPublishService,
     private readonly reports: StudioReportService
   ) {}
@@ -41,8 +44,15 @@ export class AppBuildController {
   /** POST /api/app/:id/status */
   @Post(":id/status")
   @HttpCode(200)
-  status(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.preview.status(id, { user });
+  status(@CurrentUser() user: AuthUser, @Param("id") id: string, @Headers("x-studio-preview") preview?: string) {
+    return this.preview.status(id, { user, editorPreview: preview === "open" });
+  }
+
+  @Post(":id/preview-data")
+  @HttpCode(200)
+  savePreviewData(@CurrentUser() user: AuthUser, @Param("id") id: string,
+    @Body() body: { runtimeSessionId?: string; previewUrl?: string }) {
+    return this.preview.syncData(id, user, body);
   }
 
   /**
@@ -143,28 +153,19 @@ export class AppBuildController {
     return this.preview.sessionFiles(sid, path, { user });
   }
 
-  /** GET /api/app/:id/versions */
-  @Get(":id/versions")
-  versions(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.snapshots.versions(id, { user });
+  @Get(":id/turn-file")
+  @Header("Cache-Control", "private, no-store")
+  turnFile(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("turnId") turnId: string, @Query("path") path: string) {
+    return turnFile(this.prisma, user, id, turnId, path);
   }
 
-  /** POST /api/app/:id/versions/:versionId/restore */
-  @Post(":id/versions/:versionId/restore")
-  @HttpCode(200)
-  restoreVersion(
-    @CurrentUser() user: AuthUser,
-    @Param("id") id: string,
-    @Param("versionId") versionId: string,
-    @Req() req: FastifyRequest,
-    @Res({ passthrough: true }) res: FastifyReply
-  ) {
-    if (req.headers.accept?.includes("text/event-stream")) {
-      const { stream, headers } = this.preview.restoreVersionSse(id, versionId, { user });
-      res.hijack();
-      return this.pipeSse(res, stream, headers);
-    }
-    return this.preview.restoreVersion(id, versionId, { user });
+  @Get(":id/export")
+  @Header("Cache-Control", "private, no-store")
+  @Header("X-Content-Type-Options", "nosniff")
+  @ApiProduces("application/gzip")
+  async exportSource(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    const archive = await exportSource(this.prisma, user, id);
+    return new StreamableFile(archive, { type: "application/gzip", disposition: 'attachment; filename="app-source.tar.gz"', length: archive.length });
   }
 
   /** GET /api/app/:id/report — how the latest build was checked */

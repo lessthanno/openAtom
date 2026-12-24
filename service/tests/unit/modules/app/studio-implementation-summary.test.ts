@@ -80,3 +80,9 @@ describe("Studio implementation turn authority", () => {
     expect(implAttemptSummaryForRequest("legacy unscoped summary", "Add a task named Prepare tomorrow")).toBe("");
   });
 });
+
+it("counts only application files in the verified summary", () => {
+  const result = buildImplCompletionSummary([], "English", ["SKILL.md", ".atoms-delivery.json", "frontend/src/App.tsx"]);
+  expect(result).toContain("frontend/src/App.tsx");
+  expect(result).not.toMatch(/SKILL|delivery|more/);
+});

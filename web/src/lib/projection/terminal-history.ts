@@ -75,6 +75,7 @@ function normalizePersistedStudioProblem(message: ChatMessage, language: "zh" | 
   // The general error classifier also matches positive summaries like "passed render verification".
   const gateFromCompletedContent =
     message.turnStatus === "completed" &&
+    !/(?:verification failed|gate failed|verification did not pass)[\s\S]{0,140}\b(?:but |then |now |finally |later )+(?:it |the check |the page )?(?:passed|succeeded)\b/i.test(content) &&
     (noSourceIssue || LEGACY_STUDIO_TERMINAL_FAILURE_RE.test(content) || /render verification failed|未通过交互与页面渲染验证|应用检查未通过/i.test(content));
   const gateFromInterruptedTitle =
     Boolean(problem) && (problem?.title === "构建中断" || problem?.title === "Build interrupted") && isStudioCompletionGateIssue(text);
@@ -110,6 +111,8 @@ export function reconcileStudioTerminalHistory(messages: ChatMessage[]): ChatMes
       !current.turnStatus &&
       hasRunActivity &&
       next?.role === "assistant" &&
+      (!current.turnId || !next.turnId || current.turnId === next.turnId) &&
+      !next.turnStatus &&
       !next.activityEvents?.length &&
       LEGACY_STUDIO_TERMINAL_FAILURE_RE.test(next.content.trim());
     if (standaloneFailure) {
@@ -128,6 +131,7 @@ export function reconcileStudioTerminalHistory(messages: ChatMessage[]): ChatMes
   }
   const compacted: ChatMessage[] = [];
   let hasStructuredTerminalInAttempt = false;
+  let terminalTurnId: string | undefined;
   for (const message of reconciled) {
     if (message.role === "user") {
       hasStructuredTerminalInAttempt = false;
@@ -136,11 +140,13 @@ export function reconcileStudioTerminalHistory(messages: ChatMessage[]): ChatMes
     }
     if (message.turnStatus && (message.activityEvents?.length || message.toolCalls?.length)) {
       hasStructuredTerminalInAttempt = true;
+      terminalTurnId = message.turnId;
       compacted.push(message);
       continue;
     }
     const isRedundantStandaloneFailure =
       hasStructuredTerminalInAttempt &&
+      (!terminalTurnId || !message.turnId || terminalTurnId === message.turnId) &&
       !message.turnStatus &&
       !message.activityEvents?.length &&
       !message.toolCalls?.length &&
@@ -154,6 +160,15 @@ export function reconcileStudioTerminalHistory(messages: ChatMessage[]): ChatMes
     const priorUser = [...compacted.slice(0, index)].reverse().find((item) => item.role === "user");
     const language = resolveStudioUiLanguage(typeof priorUser?.content === "string" ? priorUser.content : "");
     let next = message;
+    // A planner hands off to the engineer in the same turn. A later prompt
+    // must not turn that successful handoff into a second, failed build.
+    const handedOff = message.role === "assistant" && message.agent?.key === "lead" && (!message.planDraft || message.planDraft.status === "approved") &&
+      !!message.turnId && compacted.slice(index + 1).some((reply) =>
+        reply.role === "assistant" && reply.turnId === message.turnId && reply.agent?.key === "impl" && !!reply.turnStatus
+      );
+    if (handedOff && (!message.turnStatus || (message.turnStatus === "failed" && message.problem?.code === "STUDIO_TURN_FAILED"))) {
+      return { ...message, turnStatus: undefined, problem: undefined, thinkingDurationMs: undefined };
+    }
     if (message.role === "assistant" && !message.turnStatus && hasRunActivity && laterUser) {
       next = projectStudioTurnCompletion(message, {
         error: "This run ended before the task finished.",

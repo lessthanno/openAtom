@@ -1,8 +1,9 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFlyCli, deployToFly, ensureDataVolume, ensureFlyApp, ensurePublicAddresses, type FlyCli } from "@/lib/fly-cli";
+import { runtimeArchiveCommand, createFlyCli, deployToFly, ensureDataVolume, ensureFlyApp, ensurePublicAddresses, type FlyCli } from "@/lib/fly-cli";
 
 function scriptedFly(replies: Record<string, { exitCode?: number; output?: string }>): FlyCli & { calls: string[] } {
   const calls: string[] = [];
@@ -46,7 +47,7 @@ describe("fly publish steps", () => {
 
   it("reuses an app left behind by a cancelled publish", async () => {
     const fly = scriptedFly({ "apps create": { exitCode: 1, output: "Name has already been taken" }, status: { exitCode: 0 } });
-    await expect(ensureFlyApp(fly, "atoms-1", "me")).resolves.toBeUndefined();
+    await expect(ensureFlyApp(fly, "atoms-1", "me")).resolves.toBe("existing");
   });
 
   it("surfaces the end of the deploy log when the build fails", async () => {
@@ -95,4 +96,25 @@ describe("createFlyCli", () => {
   it("explains a missing flyctl", async () => {
     await expect(createFlyCli("t", path.join(dir, "missing")).run(["version"])).rejects.toThrow("flyctl");
   });
+});
+
+it.each([true, false])("packages runtime files safely (installed lock: %s)", async (locked) => {
+  const root = await mkdtemp(path.join(tmpdir(), "publish-test-"));
+  try {
+    const cwd = path.join(root, "site");
+    const packages = { "node_modules/@tools/compiler": { dev: true }, "node_modules/db": {} };
+    for (const name of Object.keys(packages)) {
+      await mkdir(path.join(cwd, name), { recursive: true });
+      await writeFile(path.join(cwd, name, "main.js"), "ok");
+    }
+    if (locked) await writeFile(path.join(cwd, "node_modules/.package-lock.json"), JSON.stringify({ packages }));
+    for (const name of [".env.local", ".env", ".npmrc"]) await writeFile(path.join(cwd, name), "");
+    execFileSync("sh", ["-c", runtimeArchiveCommand("../out.tgz")], { cwd });
+    const files = execFileSync("tar", ["-tzf", "../out.tgz"], { cwd, encoding: "utf8" });
+    expect(files.includes("@tools/compiler/main.js")).toBe(!locked);
+    expect(files).toContain("db/main.js");
+    expect(files).not.toMatch(/\.env|\.npmrc/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

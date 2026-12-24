@@ -3,9 +3,15 @@ const OPTIONAL_WORKSPACE_SPEC =
   "Only read /home/user/app/SKILL.md if a workspace listing confirms it exists. Never create or repair a missing root SKILL.md just to satisfy a read. " +
   "References to the SKILL.md spec below mean the supplied brief, not a requirement to read a file.";
 
+const COPY_EDIT_SCOPE =
+  "For a targeted wording change, replace only the named text with the exact requested wording. " +
+  "A title-only request targets the visible main heading. Preserve the subtitle, description, labels and metadata unless explicitly requested. " +
+  "Do not rewrite nearby copy for consistency or use a global replacement. Check the diff for unrelated edits before finishing.";
+
 const BROWSER_CONTRACT = [
   "Wrap the visible app content in <main>. Hydrate with identical initial markup on server and client. Read browser storage after mount and wait for that read before saving.",
   'For interactive apps, write .atoms-delivery.json in the workspace root during implementation, before your summary. Use numeric version 1. Example shape only: {"version":1,"interactions":[{"name":"add","steps":[{"action":"click","selector":"[data-testid=add]"}],"expect":{"selector":"[data-testid=count]","textIncludes":"1"}}]}.',
+  "Page reloads do not clear database rows from earlier probes. For deletion, create a unique row with {{probeToken}}, target only that row, and assert both expect.selector (a visible persistent UI anchor) and expect.hiddenSelector (the exact removed row containing {{probeToken}}). Never assume the entire list becomes empty.",
   "Use the app’s actual selectors and expected changed state. Preserve required persistence and download probes. Do not substitute test plans, scripts or a different JSON schema.",
 ].join("\n");
 
@@ -57,6 +63,7 @@ export function buildStudioMissingMutationContinuePrompt(args: { userRequest: st
     "Your next action must be Edit or Write on a file under /home/user/app that implements the request.",
     "Keep unrelated behavior. Use the smallest safe source edit.",
     "",
+    COPY_EDIT_SCOPE,
     "### User request",
     compactStudioPromptText(args.userRequest, 1_600),
   ]
@@ -71,6 +78,7 @@ export function buildStudioApplyUserChangePrompt(args: { userRequest: string }):
     "Do not stop after reading files. Do not ask for confirmation. Do not treat this as a verification-only repair.",
     "Keep unrelated behavior. Use the smallest safe source edit that fulfills the request.",
     "",
+    COPY_EDIT_SCOPE,
     "### User request",
     compactStudioPromptText(args.userRequest, 1_600),
   ]
@@ -93,6 +101,7 @@ export function buildStudioRepairPrompt(args: { issues: readonly string[]; userR
     "### Blocking verification failures",
     ...args.issues.slice(0, 12).map((issue) => `- ${compactStudioPromptText(issue, 240)}`),
     "",
+    COPY_EDIT_SCOPE,
     "### User target",
     compactStudioPromptText(args.userRequest, 1_600),
   ]
@@ -107,6 +116,7 @@ export function nextStudioImplementationPrompt(args: { issues: readonly string[]
 }
 
 export function buildStudioImplementationPrompt(args: {
+  legacyNext?: boolean;
   lastImplSummary: string;
   persistenceRequired: boolean;
   directPatchMode: boolean;
@@ -116,6 +126,35 @@ export function buildStudioImplementationPrompt(args: {
   implementationContext: string;
 }): string {
   const { lastImplSummary, persistenceRequired, directPatchMode, isBugFixIteration, messageForClaude, implementationContext } = args;
+  // A narrow edit brief changes the model's scope only. All delivery gates still run.
+  const request = args.userMessage.trim().replace(/^(?:@[\w-]+\s*)+/, "");
+  const heading = request.match(/^(?:请)?(?:只)?(?:把|将)?主?标题(?:改成|改为|换成|修改为)\s*[“「"]?([\p{L}\p{N} _-]{1,40})[”」"]?(?:[，,]\s*副标题和其他内容保持不变)?[。！!]?$/u)
+    ?? request.match(/^(?:please )?(?:change|rename|set) (?:the )?(?:main )?(?:heading|title) to ["“]?([\p{L}\p{N} _-]{1,40})["”]?[.!]?$/iu);
+  if (directPatchMode && !isBugFixIteration && heading && !/(?:并|同时|再|然后|顺便|另外|\band\b|\bthen\b)/i.test(heading[1])) {
+    return [
+      "Patch only the visible main heading in /home/user/app. Exact literal replacement text: " + JSON.stringify(heading[1].trim()),
+      "Read " + (args.legacyNext ? "app/page.tsx" : "frontend/src/App.tsx") + " and use Edit on the actual heading. Follow its import only if necessary.",
+      COPY_EDIT_SCOPE,
+      "Leave styles, behavior, data, configuration and tests unchanged. Do not restart the app or run shell commands.",
+      "The platform validates the edit. After Edit succeeds, briefly report the change in the user's language. Request: " + request,
+    ].join("\n");
+  }
+  if (args.legacyNext) {
+    return [
+      "Patch the existing Next.js App Router project in /home/user/app in place. Inspect the affected files, then apply the requested change with Edit. Do not scaffold or migrate the project.",
+      "Preserve app/page.tsx, app/layout.tsx, components, app/api route handlers, and the canonical lib/db.ts process singleton. Only append required idempotent migrations inside the existing MIGRATIONS markers.",
+      "Preserve unrelated functionality and data. Do not restart the preview, edit root configuration, run probes against live data, or bypass delivery checks.",
+      COPY_EDIT_SCOPE,
+      "Update only stale selectors or expectations affected by the requested edit, preserving real interactions.",
+      "Run npx --no-install tsc --noEmit. Keep write, refresh, read and exact-token cleanup evidence for all persisted data.",
+      persistenceRequired ? "Use real PGlite-backed app/api handlers for required persistence." : "",
+      OPTIONAL_WORKSPACE_SPEC,
+      BROWSER_CONTRACT,
+      lastImplSummary && "Previous attempt:\n" + lastImplSummary,
+      "Existing brief:\n" + implementationContext,
+      "Current request:\n" + (isBugFixIteration ? messageForClaude : args.userMessage),
+    ].filter(Boolean).join("\n\n");
+  }
   const isIterationImpl = directPatchMode;
   const implModeHeader = isIterationImpl
     ? "ITERATION — the app ALREADY EXISTS at /home/user/app. The user reported an issue or asked for a change. " +
@@ -174,7 +213,7 @@ export function buildStudioImplementationPrompt(args: {
         "[END REQUIRED BACKEND-DATA CONTRACT]\n\n"
       : "") +
     (directPatchMode
-      ? (isBugFixIteration
+      ? COPY_EDIT_SCOPE + "\n\n" + (isBugFixIteration
           ? "Patch the EXISTING app inside /home/user/app. Fix the user's reported issue with the smallest safe code change.\n\n" +
             "### Current bug/fix request and diagnostics\n\n"
           : "Patch the EXISTING app inside /home/user/app. Apply the user's requested change with the smallest safe source edit. Use Write for brand-new files that did not exist before; do not rewrite the whole page. Do not stop after reading files.\n\n" +
@@ -232,9 +271,10 @@ export function buildStudioImplementationPrompt(args: {
     '   f. Compare the rendered behavior against SKILL.md acceptance criteria. If you used a substitute (for example jsPDF instead of a requested dark Puppeteer PDF, static questions instead of requested generated questions, card chrome when the spec forbids cards), explicitly fix it or report it as incomplete. Do not say "All checks pass" for partial spec compliance.\n' +
     "   g. PERSISTENCE ROUNDTRIP — for every backend route under `/api/<resource>` " +
     "that owns user-authored data, prove it actually persists by " +
-    "POSTing a sample then GETting it back: " +
-    "`curl -sS -X POST -H 'Content-Type: application/json' -d '{...}' http://localhost:3000/api/<resource>` " +
-    "→ `curl -sS http://localhost:3000/api/<resource>`. The GET response MUST contain the row you just POSTed. " +
+    "declaring a write, read-after-refresh, and exact cleanup in the isolated persistence probe. " +
+    "Use the same {{probeToken}} in the write payload, read expectation, and cleanup URL or body. " +
+    "Test mutations only in the isolated probe database, never by inserting sample rows into the live preview. " +
+    "Use read-only checks for the running preview and never delete existing user data. " +
     "If the handler returns a hardcoded array, or the GET doesn't echo the POSTed payload, the persistence layer is broken — fix `backend/src/db.ts` MIGRATIONS or the route handler before declaring done.\n" +
     "   h. CLIENT LOADING SETTLEMENT — every client-side fetch must have explicit loading, error, and empty outcomes. " +
     "Set loading before the request and always clear it in `finally`, including non-2xx responses and thrown network errors. " +
@@ -343,6 +383,7 @@ export function buildStudioImplementationPrompt(args: {
     "19. DELIVERY EVIDENCE — when the app has interactive, persistence, or download behavior, " +
     "read the delivery-evidence contract in the workspace `CLAUDE.md` and create its required " +
     "real `.atoms-delivery.json` probes. Do not invent or duplicate the manifest schema. " +
+    "Page reloads do not clear database rows from earlier probes. For deletion, create a unique row with {{probeToken}}, target only that row, and assert both expect.selector (a visible persistent UI anchor) and expect.hiddenSelector (the exact removed row containing {{probeToken}}). Never assume the entire list becomes empty.\n" +
     "Every interaction probe starts from a fresh page load; each probe must be self-contained, include its own setup steps, and never depend on transient UI state created by another probe.\n" +
     "The delivery schema supports an ordered non-empty `steps` list with click, fill, select, check, and press actions. " +
     "If a control requires prior state, establish that state inside the same probe before using it. " +

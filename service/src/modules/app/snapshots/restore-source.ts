@@ -1,3 +1,4 @@
+import { loadPreviewData } from "../preview/load-data";
 import { randomUUID } from "node:crypto";
 import { runCaptured } from "@/lib/app-runtime";
 import { setPrebuildPassedIfCurrent, type SessionRecord } from "@/lib/e2b-sessions";
@@ -6,13 +7,12 @@ import { hydrateStudioCheckpointRecovery, prepareStudioCheckpointRecovery, type 
 import { waitForStudioPreviewReadiness } from "../studio-preview-readiness";
 import { withStudioRestoreMutex } from "../studio-restore-lock";
 import { STUDIO_SANDBOX_LEASE_MS as E2B_MAX_TIMEOUT_MS } from "../studio-sandbox-lifetime";
-import { PREVIEW_DEV_COMMAND } from "../studio-turn-support";
+import { previewLaunch, snapshotInstall } from "../preview/launch";
 import { type StudioSnapshotResources } from "./resources";
 
 /**
  * Restore a sandbox's /home/user/app from the most recent AppSnapshot for a
  * given reference. `agentRef` accepts:
- *   - AppSnapshot.id (cuid)                           — specific version
  *   - BuildSession.id (12-hex studio sid)             — canonical, post-Phase-3
  *   - BuildSession.runtimeSessionId (`s_<16hex>`)     — runtime-linked session
  *   - Agent.id  (cuid)                                — legacy
@@ -29,7 +29,8 @@ export async function restoreSandboxFromSid(
   agentRef: string,
   session?: SessionRecord,
   ownerUserId?: string | null,
-  onPhase?: (phase: string) => void
+  onPhase?: (phase: string) => void,
+  previewData?: Buffer
 ): Promise<{
   restored: boolean;
   reason?: string;
@@ -45,42 +46,6 @@ export async function restoreSandboxFromSid(
     let snap: { archive: unknown; archiveSize: number } | undefined;
     let checkpointRecovery: StudioCheckpointRecovery | undefined;
     let agentMeta: { id: string; name: string; description: string } | undefined;
-
-    // Path 0: ref is a specific AppSnapshot.id from the version dropdown.
-    const snapshotVersion = await resources.prisma.appSnapshot.findFirst({
-      where: {
-        id: ref,
-        ...(ownerUserId
-          ? {
-              OR: [{ buildSession: { userId: ownerUserId } }, { agent: { creatorId: ownerUserId } }],
-            }
-          : {}),
-      },
-      select: {
-        archive: true,
-        archiveSize: true,
-        agent: { select: { id: true, name: true, description: true } },
-        buildSession: {
-          select: {
-            publishedAgent: { select: { id: true, name: true, description: true } },
-          },
-        },
-      },
-    });
-    if (snapshotVersion) {
-      snap = {
-        archive: snapshotVersion.archive,
-        archiveSize: snapshotVersion.archiveSize,
-      };
-      const meta = snapshotVersion.buildSession?.publishedAgent ?? snapshotVersion.agent;
-      if (meta) {
-        agentMeta = {
-          id: meta.id,
-          name: meta.name,
-          description: meta.description ?? "",
-        };
-      }
-    }
 
     // Path 1 (canonical, post-Phase-3): ref is a BuildSession.id (12-hex).
     // Hop session → appSnapshots(latest) → publishedAgent for name/desc.
@@ -99,6 +64,7 @@ export async function restoreSandboxFromSid(
           select: { archive: true, archiveSize: true, createdAt: true },
         },
         studioBuildExecutions: {
+          where: { revision: { gt: 0 } },
           orderBy: { updatedAt: "desc" },
           take: 5,
           select: { executionId: true, buildSessionId: true, checkpoint: true, updatedAt: true },
@@ -151,8 +117,7 @@ export async function restoreSandboxFromSid(
 
     // Path 2b: the latest owner-bound BuildGraph checkpoint represents the
     // current turn and therefore takes precedence over an older draft
-    // AppSnapshot. An explicit AppSnapshot ref has no matching BuildSession
-    // here, so version-specific restore semantics remain pinned to that row.
+    // AppSnapshot.
     if (buildSession && ownerUserId && buildSession.userId === ownerUserId) {
       const savedAt = buildSession.appSnapshots[0]?.createdAt?.getTime() ?? 0;
       for (const execution of buildSession.studioBuildExecutions) {
@@ -224,11 +189,8 @@ export async function restoreSandboxFromSid(
       await run(`pkill -f '${processes}' 2>/dev/null || true\nfor delay in 1 2 3 4 5; do sleep 1; pgrep -f '${processes}' >/dev/null || exit 0; done; exit 1`);
     };
     const start = async () => {
-      // Re-evaluate the workspace on rollback, which can cross scaffold generations.
-      const hasFile = (name: string) => sandbox.files.read(live + "/" + name, { format: "text" }).then(() => true, () => false);
-      const legacy = !(await hasFile("frontend/vite.config.ts")) && (await hasFile("node_modules/next/package.json"));
+      const { legacy, command } = await previewLaunch(sandbox, live);
       if (!legacy) await resources.runtime.installPreviewProxyRuntime(sandbox);
-      const command = legacy ? "node node_modules/next/dist/bin/next dev -H 0.0.0.0 -p 3000 > /tmp/preview-dev.log 2>&1" : PREVIEW_DEV_COMMAND;
       await sandbox.commands.run(command, {
         cwd: live,
         background: true,
@@ -236,8 +198,10 @@ export async function restoreSandboxFromSid(
         requestTimeoutMs: 30_000,
         envs: { DATABASE_URL: `pglite://${live}/pgdata`, NEXT_TELEMETRY_DISABLED: "1" },
       });
+      const deadline = Date.now() + 60_000;
       const result = await waitForStudioPreviewReadiness(sandbox, {
         attempts: 60,
+        isCancellationRequested: () => Date.now() > deadline,
         portAttempts: 1,
         retryDelayMs: 1_000,
         rejectDefaultScaffold: true,
@@ -268,7 +232,7 @@ with tarfile.open("source.tar.gz", "r|gz") as archive:
         total += member.size
         if total > 64 * 1024 * 1024 or index >= 4000:
             raise ValueError("Source archive too large")
-        if member.isdir() or path.parts[1:2] in {("pgdata",), ("dist",), (".next",), ("node_modules",)}:
+        if member.isdir() or path.parts[1:2] in {("pgdata",), ("dist",), (".next",), ("node_modules",), (".npmrc",), ("npm-shrinkwrap.json",)}:
             continue
         if path.parts[1:3] in {("frontend", "dist"), ("backend", "dist")}:
             continue
@@ -280,7 +244,7 @@ with tarfile.open("source.tar.gz", "r|gz") as archive:
 PY`);
       }
       onPhase?.("installing-deps");
-      await run(`cd ${stage}/app && test -f package.json && npm install --include=dev --ignore-scripts --no-audit --no-fund --legacy-peer-deps`);
+      await run(`cd ${stage}/app && test -f package.json && timeout 90s ${snapshotInstall}`);
       await run(`test ! -L ${live} && test ! -L ${live}/pgdata && mkdir -p ${live}`);
 
       stopping = true;
@@ -307,6 +271,11 @@ for item in Path("app").iterdir():
         raise ValueError("Snapshot must not supply database files")
     item.rename(live / item.name)
 PY`);
+      if (previewData) {
+        // A pristine template can include a starter DB. Preserve it for rollback.
+        await run("mkdir -p /home/user/.atoms && if [ -d " + live + "/pgdata ]; then mv " + live + "/pgdata " + stage + "/starter-data; fi");
+        await loadPreviewData(sandbox, previewData);
+      }
       onPhase?.("starting-preview");
       await start();
       if (session) {

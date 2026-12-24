@@ -5,7 +5,7 @@ import type { useWorkspaceState } from "./use-workspace-state";
 import type { usePreviewState } from "./use-preview-state";
 import type { useTurnState } from "./use-turn-state";
 import type { useDeployFrames } from "./use-deploy-frames";
-import { isBusyPublishState, toPublishFailureState, type AppDeployFrame } from "./publish-state";
+import { isBusyPublishState, isPublishUnconfigured, toPublishFailureState, type AppDeployFrame } from "./publish-state";
 import { phaseToDisplayText } from "./studio-runtime";
 import { toErrorString } from "./studio-errors";
 
@@ -73,7 +73,7 @@ export function usePublishActions(
     dispatchLifecycle({ type: "publish-state", publish: "publishing" });
     setPhase(phaseToDisplayText("publish-checking"));
     deployCancelRequestedRef.current = false;
-    publishInFlightRef.current = true;
+    publishInFlightRef.current = "building";
     preserveLoadedPreviewDuringRestart("publishing");
     const deployAbort = new AbortController();
     deployAbortRef.current = deployAbort;
@@ -88,7 +88,7 @@ export function usePublishActions(
       if (!res.ok) {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
         const errText = toErrorString(d.error, "Publish failed");
-        raiseLocalProblem({
+        if (!isPublishUnconfigured(errText)) raiseLocalProblem({
           code: "PUBLISH_FAILED",
           owner: "publish",
           surface: "publish",

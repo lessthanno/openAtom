@@ -76,3 +76,10 @@ describe("buildStudioFailureSummary", () => {
     });
   });
 });
+
+it("distinguishes missing recovery source from a failed app interaction", () => {
+  const cause = "Source snapshot restore failed: no snapshot or valid owner-bound checkpoint for ref. Refusing to continue from a blank template.";
+  expect(classifyStudioFailure(cause).stage).toBe("source-restore");
+  expect(isStudioVerificationIssue(cause)).toBe(false);
+  expect(buildStudioFailureSummary(cause)).toContain("editing never started");
+});

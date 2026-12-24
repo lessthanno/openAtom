@@ -107,9 +107,3 @@ export function selectNewestValidStudioSource(candidates: StudioSourceCandidate[
   }
   return { kind: "none", reason: candidates.length === 0 ? "missing" : "invalid" };
 }
-
-export function pinExplicitStudioVersion(candidate: StudioSourceCandidate): StudioSourceIdentity {
-  const identity = inspectStudioSourceAuthority(candidate);
-  if (candidate.kind !== "version") return { kind: "none", reason: "invalid" };
-  return identity;
-}

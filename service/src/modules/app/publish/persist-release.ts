@@ -1,3 +1,4 @@
+import { destroyFlyApp } from "./teardown";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { type SseSend } from "@/lib/app-runtime";
 import { setDeployInfo } from "@/lib/e2b-sessions";
@@ -14,6 +15,7 @@ export async function persistRelease({
   deployLog,
   flyAppName,
   isFirstDeploy,
+  createdHere,
   id,
   user,
   deployedUrl,
@@ -27,13 +29,13 @@ export async function persistRelease({
   deployLog: (message: string, extra?: Record<string, unknown>) => void;
   flyAppName: string;
   isFirstDeploy: boolean;
+  createdHere: boolean;
   id: string;
   user: AuthUser;
   deployedUrl: string;
   durableBuildSessionId: string | null;
   existingAgentId: string | null;
 }) {
-  await setDeployInfo(session.sessionId, { flyAppName, deployedUrl });
 
   // Platform publish is not merely a source snapshot. As soon as Fly
   // returns success, create/update the canonical Agent row and link it
@@ -57,28 +59,26 @@ export async function persistRelease({
       deployedUrl,
     });
   } catch (e) {
-    resources.log.error({ err: e, sid: session.sessionId, flyAppName, deployedUrl }, "platform publish metadata persist failed");
-    // Do not lose source recovery just because the public Agent metadata
-    // write failed. AppSnapshot can be linked by BuildSession alone, so
-    // save the tarball before returning the publish-state error.
-    await resources.snapshots
-      .archiveAndPersistApp(sandbox, session, {
-        flyAppName,
-        deployedUrl,
-        userId: user?.id,
-        buildSessionId: durableBuildSessionId,
-      })
-      .catch((archiveErr: unknown) => {
-        resources.log.error(
-          { err: archiveErr, sid: session.sessionId, flyAppName, deployedUrl },
-          "snapshot persist after publish metadata failure also failed"
-        );
-      });
-    send({
-      error: `The app was deployed to ${deployedUrl}, but publish state was not saved. Publish again.`,
-    });
+    resources.log.error({ sid: session.sessionId, flyAppName, kind: e instanceof Error ? e.name : "unknown" }, "publish metadata transaction failed");
+    // A disconnect at commit may hide a successful write. Never remove a live
+    // release or an existing site's volume when ownership is uncertain.
+    let warning = "";
+    if (createdHere && isFirstDeploy) {
+      const linked = await resources.prisma.agent.count({ where: { flyAppName } }).catch(() => null);
+      const cleaned = linked === 0 && await destroyFlyApp(resources, flyAppName).catch(() => null);
+      if (!cleaned || !cleaned.ok) {
+        warning = " Check Fly before retrying. Cleanup could not be confirmed.";
+        resources.log.warn({ flyAppName }, "first publish cleanup not confirmed");
+      }
+    }
+    send({ error: "Could not confirm the saved publish status." + warning });
     return;
   }
+
+  // Redis is a view of the committed release, never the authority.
+  await setDeployInfo(session.sessionId, { flyAppName, deployedUrl }).catch(() => {
+    resources.log.warn({ sid: session.sessionId }, "publish cache update failed");
+  });
 
   // CRITICAL: tell the client deploy is done after Fly and the public
   // edge both confirmed readiness. The snapshot persistence below
@@ -117,24 +117,6 @@ export async function persistRelease({
       description: publishedAgent.description,
       existingAgentId: publishedAgent.agentId,
     });
-    // Write builtAgentId + builtAgentUrl to the BuildSession row so that
-    // a page refresh immediately shows the "already published" state.
-    // `id` is the studio SID === BuildSession.id (frontend-generated).
-    if (durableBuildSessionId) {
-      await resources.prisma.buildSession
-        .update({
-          where: { id: durableBuildSessionId },
-          data: {
-            builtAgentId: result.agentId,
-            builtAgentUrl: deployedUrl,
-            ...(result.name ? { builtAgentName: result.name } : {}),
-            ...(result.description ? { builtAgentDesc: result.description } : {}),
-          },
-        })
-        .catch((e: unknown) => {
-          resources.log.warn(`Failed to update BuildSession after deploy: ${String(e)}`);
-        });
-    }
     send({
       type: "agent_persisted",
       agentId: result.agentId,

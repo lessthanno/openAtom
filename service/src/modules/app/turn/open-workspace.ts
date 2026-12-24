@@ -1,3 +1,4 @@
+import { localStage } from "../local-stage";
 import { isConfirmedSandboxLoss } from "../studio-sandbox-recovery";
 import { STUDIO_PAUSE_ON_TIMEOUT } from "../studio-sandbox-lifetime";
 import { runClaudeAgentLoop } from "@/lib/claude-sdk-runner";
@@ -11,7 +12,7 @@ import { Sandbox } from "e2b";
 import { StudioBuildCancelledError } from "../studio-build-runtime.service";
 import { verifyStudioPreviewReadiness, type StudioPreviewReadiness } from "../studio-preview-readiness";
 import { STUDIO_SANDBOX_LEASE_MS as E2B_MAX_TIMEOUT_MS } from "../studio-sandbox-lifetime";
-import { buildImplCompletionSummary, PREVIEW_DEV_COMMAND, resolveTurnReconnectRestoreRef } from "../studio-turn-support";
+import { buildImplCompletionSummary, PREVIEW_DEV_COMMAND } from "../studio-turn-support";
 import { STUDIO_ENGINEER_AGENT } from "../studio-plan-gate";
 import { type TurnContext } from "./turn-context";
 
@@ -125,6 +126,12 @@ export async function openTurnWorkspace(ctx: TurnContext) {
     return created;
   };
 
+  if (!session && restoreFromSid && params.message) {
+    result.errorCode = "STUDIO_RUNTIME_INTERRUPTED";
+    result.error = "The previous environment is unavailable. Reopen Preview to restore saved code without local records.";
+    return;
+  }
+
   if (!session) {
     emit.phase("creating-sandbox", "Starting sandbox (Harness + Claude Code preinstalled)...");
     const createdSandbox = await createSandboxForTurn();
@@ -234,11 +241,22 @@ export async function openTurnWorkspace(ctx: TurnContext) {
       await markSessionStateIfCurrent(session.sessionId, "active", session.sandboxId).catch(() => false);
     }
   } else {
+    const connectStart = performance.now();
     let reconnected = false;
     try {
-      sandbox = await Sandbox.connect(session.sandboxId, {
-        apiKey: env.E2B_API_KEY,
+      const connect = () => Sandbox.connect(session!.sandboxId, {
+        apiKey: env.E2B_API_KEY, timeoutMs: E2B_MAX_TIMEOUT_MS,
       });
+      try {
+        sandbox = await connect();
+      } catch (error) {
+        if (!isConfirmedSandboxLoss(error)) throw error;
+        // A failed connect is not proof of deletion. Check the same VM independently.
+        await Sandbox.getInfo(session.sandboxId, { apiKey: env.E2B_API_KEY, requestTimeoutMs: 10_000 });
+        if (await stopIfCancelled()) return;
+        sandbox = await connect();
+      }
+      void localStage(buildSessionId ?? runtimeSessionId, "workspace-connect", Math.round(performance.now() - connectStart));
       reconnected = true;
       bindStudioSandboxLifetime(sandbox);
       await markSessionStateIfCurrent(session.sessionId, restoreFromSid ? "restoring" : "active", session.sandboxId).catch(() => false);
@@ -277,49 +295,12 @@ export async function openTurnWorkspace(ctx: TurnContext) {
       }
     } catch (error) {
       if (error instanceof StudioBuildCancelledError || reconnected || !isConfirmedSandboxLoss(error)) throw error;
-      await markSessionStateIfCurrent(session.sessionId, "restoring", session.sandboxId).catch(() => false);
-      emit.phase("restoring", "Sandbox was reaped. Rebuilding from snapshot...");
-      const reconnectRestoreRef = resolveTurnReconnectRestoreRef({
-        restoreFromSid,
-        originSid: session.originSid,
-        buildSessionId,
-      });
-      if (!reconnectRestoreRef) {
-        result.error = "Sandbox was reaped and no durable source snapshot is available. Refusing to continue from a blank template.";
-        await markSessionStateIfCurrent(session.sessionId, "expired", session.sandboxId).catch(() => false);
-        return;
-      }
-      const rebuilt = await services.snapshots.rebuildTurnSandboxFromDurableSource({
-        createSandbox: createSandboxForTurn,
-        session,
-        restoreRef: reconnectRestoreRef,
-        userId,
-        isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),
-      });
-      if ("cancelled" in rebuilt) return;
-      if ("failed" in rebuilt) {
-        result.error = `Source snapshot restore failed: ${rebuilt.failed}. Refusing to continue from a blank template.`;
-        await markSessionStateIfCurrent(session.sessionId, "expired", session.sandboxId).catch(() => false);
-        return;
-      }
-      sandbox = rebuilt.sandbox;
-      allocation.pending = false;
-      bindStudioSandboxLifetime(sandbox);
-      await markSessionStateIfCurrent(session.sessionId, "active", session.sandboxId).catch(() => false);
-      if (rebuilt.agentId) {
-        send({ type: "agent_persisted", agentId: rebuilt.agentId });
-      }
-      emit.phase("session-ready", "Continuing the conversation...", {
-        sessionId: session.sessionId,
-        previewUrl: session.previewUrl,
-        turn: session.turnCount,
-      });
-      emit.phase("restored", "Source restored. Continuing with your message...", {
-        sessionId: session.sessionId,
-        previewUrl: session.previewUrl,
-        appName: rebuilt.appName,
-        appDescription: rebuilt.appDescription,
-      });
+      // A source archive excludes pgdata. Never turn a small edit into a
+      // silent switch to an empty database. Preview owns explicit recovery.
+      void localStage(buildSessionId ?? runtimeSessionId, "workspace-missing", Math.round(performance.now() - connectStart));
+      result.errorCode = "STUDIO_RUNTIME_INTERRUPTED";
+      result.error = "The previous sandbox is unavailable. Reopening Preview can restore source only, not local records.";
+      return;
     }
   }
 

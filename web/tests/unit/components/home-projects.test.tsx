@@ -1,0 +1,144 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HomePage } from "@/components/home/HomePage";
+import { apiFetch } from "@/lib/apiUrl";
+import { deletionKey } from "@/lib/studioProjectDeletion";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/lib/apiUrl", () => ({ apiFetch: vi.fn() }));
+
+const request = vi.mocked(apiFetch);
+const cover = "data:image/jpeg;base64,/9j/2Q==";
+const first = { id: "0123456789ab", title: "Build an app", builtAgentName: "Field Log", updatedAt: "2026-12-24T12:00:00Z", status: "built" };
+const second = { ...first, id: "abcdefghijkl", builtAgentName: "Reading list", coverUrl: cover, published: true };
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  request.mockReset();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function mount(hash = "#projects") {
+  history.replaceState(null, "", "/" + hash);
+  request.mockResolvedValueOnce(Response.json({ sessions: [first, second] }));
+  await act(async () => root.render(<HomePage />));
+}
+const button = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
+const click = async (selector: string) => act(async () => button(selector).click());
+const more = '[aria-label="More options for Field Log"]';
+const confirm = ".fh-project-confirm button:last-child";
+
+it("opens projects as editor links and shows only real publication and cover data", async () => {
+  await mount();
+  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/session?covers=1"]);
+  expect(host.querySelector("main")?.textContent).not.toContain("New project");
+  const cards = host.querySelectorAll(".fh-project-grid li");
+  expect(cards).toHaveLength(2);
+  expect(cards[0].querySelector("a")?.getAttribute("href")).toBe("/studio/app/0123456789ab/editor");
+  expect(cards[0].querySelector("time")?.dateTime).toBe(first.updatedAt);
+  expect(cards[0].querySelector("img")).toBeNull();
+  expect(cards[0].textContent).not.toContain("Published");
+  expect(cards[1].textContent).toContain("Published");
+  const img = cards[1].querySelector("img")!;
+  expect(img.getAttribute("src")).toBe(cover);
+  act(() => { img.dispatchEvent(new Event("error")); });
+  expect(cards[1].querySelector("img")).toBeNull();
+  expect(cards[1].textContent).toContain("Published");
+});
+
+it("shows every project on home immediately and keeps the sidebar navigation", async () => {
+  history.replaceState(null, "", "/");
+  const sessions = Array.from({ length: 26 }, (_, index) => ({
+    ...first, id: String(index).padStart(12, "0"), builtAgentName: "Project " + index,
+    coverUrl: index === 25 ? cover : "https://example.test/not-a-cover",
+  }));
+  request.mockResolvedValueOnce(Response.json({ sessions }));
+  await act(async () => root.render(<HomePage />));
+  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/session?covers=1"]);
+  expect(host.querySelector("main .fh-switch,main .fh-heading,main .fh-gallery")).toBeNull();
+  expect(host.querySelector("main")?.textContent).not.toContain("View all");
+  expect(Array.from(host.querySelectorAll(".fh-chips button"), button => button.textContent)).toEqual([
+    "Event signup", "Pomodoro timer", "Flower shop",
+  ]);
+  expect(host.querySelectorAll(".fh-project")).toHaveLength(26);
+  expect(host.querySelectorAll(".fh-project-cover img")).toHaveLength(1);
+  expect(host.querySelector(".fh-project:last-child strong")?.textContent).toBe("Project 25");
+  expect(host.querySelector(".fh-rail nav")?.textContent).toContain("Explore ideas");
+  await click(".fh-rail nav button:nth-child(2)");
+  expect(host.querySelector(".fh-library h1")?.textContent).toBe("My projects");
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("retries one temporary error, then allows a manual retry", async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, "", "/");
+  request.mockResolvedValueOnce(new Response(null, { status: 503 })).mockRejectedValueOnce(new TypeError());
+  await act(async () => root.render(<HomePage />));
+  expect(host.querySelector(".home-error")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(601); });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(".home-error")?.textContent).toContain("temporarily unavailable");
+  request.mockResolvedValueOnce(Response.json({ sessions: [first] }));
+  await click(".home-error button");
+  expect(host.querySelector(".home-error")).toBeNull();
+  expect(host.querySelectorAll(".fh-project")).toHaveLength(1);
+});
+
+it("closes the options with Escape and requires explicit confirmation to delete", async () => {
+  await mount();
+  await click(more);
+  act(() => { button(".fh-project-delete").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(button(more).getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(button(more));
+  await click(more);
+  await click(".fh-project-delete");
+  const modal = host.querySelector<HTMLDialogElement>(".fh-project-confirm")!;
+  expect(modal.open).toBe(true);
+  expect(modal.textContent).toContain("Field Log");
+  await click(".fh-project-confirm button:first-child");
+  expect(modal.open).toBe(false);
+  expect(request).toHaveBeenCalledTimes(1);
+  await click(more);
+  await click(".fh-project-delete");
+  const notify = vi.fn();
+  vi.stubGlobal("localStorage", { setItem: notify, removeItem: vi.fn() });
+  request.mockResolvedValueOnce(new Response(null, { status: 500 }));
+  await click(confirm);
+  expect(modal.querySelector('[role="alert"]')).not.toBeNull();
+  expect(notify).not.toHaveBeenCalledWith(deletionKey, first.id);
+  expect(host.querySelectorAll(".fh-project")).toHaveLength(2);
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await click(confirm);
+  expect(request).toHaveBeenLastCalledWith("/api/app/0123456789ab", { method: "DELETE" });
+  expect(notify).toHaveBeenCalledWith(deletionKey, first.id);
+  expect(modal.open).toBe(false);
+  expect(host.querySelectorAll(".fh-project")).toHaveLength(1);
+  expect(host.querySelector(".fh-project strong")?.textContent).toBe("Reading list");
+  expect(host.querySelector(".fh-recent")?.textContent).not.toContain("Field Log");
+});
+
+it("ignores a late sidebar response after loading the project grid", async () => {
+  history.replaceState(null, "", "/#ideas");
+  let finish!: (data: Response) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await act(async () => root.render(<HomePage />));
+  request.mockResolvedValueOnce(Response.json({ sessions: [second] }));
+  await click(".fh-rail nav button:first-child");
+  expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  await act(async () => { finish(Response.json({ sessions: [first] })); });
+  expect(host.querySelector(".fh-project strong")?.textContent).toBe("Reading list");
+  expect(host.querySelector(".fh-project-cover img")).not.toBeNull();
+});

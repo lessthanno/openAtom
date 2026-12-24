@@ -1,0 +1,8 @@
+CREATE TABLE `project_covers` (
+  `snapshotId` VARCHAR(191) NOT NULL,
+  `jpeg` BLOB NOT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`snapshotId`),
+  CONSTRAINT `project_covers_snapshotId_fkey` FOREIGN KEY (`snapshotId`)
+    REFERENCES `app_snapshots`(`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

@@ -114,7 +114,7 @@ describe("buildIsolatedDeployCopyCommand", () => {
   it("uses a symlink-preserving copy and removes live-preview artifacts", () => {
     const cmd = buildIsolatedDeployCopyCommand("/home/user/app", "/tmp/atoms-deploy-s123");
 
-    expect(cmd).toContain("rsync -a --delete --exclude='frontend/dist' --exclude='backend/dist' --exclude='dist' --exclude='.next' --exclude='pgdata' '/home/user/app'/ '/tmp/atoms-deploy-s123'/");
+    expect(cmd).toContain("rsync -a --delete --exclude='frontend/dist' --exclude='backend/dist' --exclude='/dist' --exclude='.next' --exclude='pgdata' '/home/user/app'/ '/tmp/atoms-deploy-s123'/");
     expect(cmd).toContain("tar -C '/home/user/app' --exclude='./pgdata' --exclude='./.next' --exclude='./frontend/dist' --exclude='./backend/dist' --exclude='./dist' -cf - .");
     expect(cmd).not.toContain("cp -aL");
     expect(cmd).not.toContain(" -l ");
@@ -184,4 +184,35 @@ describe("buildIsolatedDeployCopyCommand", () => {
       rmSync(root, { force: true, recursive: true });
     }
   });
+});
+
+it("keeps the full stability period for a late cold start, without leaking endpoint parameters", async () => {
+  let now = 0;
+  const misses: string[] = [];
+  const result = await waitForPublicDeploymentReady("https://example.test", {
+    paths: ["/", "/api/items?private=yes"], intervalMs: 10, timeoutMs: 30, stabilityWindowMs: 30,
+    now: () => now, sleep: async ms => { now += ms; },
+    fetchImpl: async url => {
+      if (String(url).includes("items") && now < 20) throw new DOMException("secret", "TimeoutError");
+      return new Response(null);
+    },
+    onFailure: reason => misses.push(reason),
+  });
+  expect(misses).toEqual(["read endpoint #1 timeout"]);
+  expect(now).toBe(50);
+  expect(result.attempts).toBe(6);
+});
+
+it("checks the read API even when the homepage fails and handles cancellation", async () => {
+  const controller = new AbortController();
+  const paths: string[] = [];
+  await expect(waitForPublicDeploymentReady("https://example.test", {
+    paths: ["/", "/api"], signal: controller.signal,
+    fetchImpl: async url => {
+      paths.push(String(url));
+      if (paths.length === 2) controller.abort();
+      return new Response(null, { status: 503 });
+    },
+  })).rejects.toMatchObject({ name: "AbortError" });
+  expect(paths).toHaveLength(2);
 });

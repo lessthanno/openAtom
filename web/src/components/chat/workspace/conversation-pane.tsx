@@ -10,9 +10,7 @@ import { nextStudioConversationFollowState } from "@/lib/studioConversationScrol
 import { type StudioController } from "./use-studio-controller";
 import { isMobileStudioViewport } from "./studio-runtime";
 
-import type { AppVersion } from "@/lib/version-timeline";
-import type { VersionControls } from "../studio/version-controls";
-export function ConversationPane({ studio, versions }: { studio: StudioController; versions: VersionControls }) {
+export function ConversationPane({ studio }: { studio: StudioController }) {
   const {
     input,
     setInput,
@@ -28,8 +26,6 @@ export function ConversationPane({ studio, versions }: { studio: StudioControlle
     isRestoring,
     pendingDecisions,
     turnCancellationPending,
-    setCodeSelected,
-    setFileSheetOpen,
     postInFlight,
     composerBusy,
     conversationScrollRef,
@@ -59,11 +55,10 @@ export function ConversationPane({ studio, versions }: { studio: StudioControlle
     if (menu) menu.open = query !== null;
   };
   const [awayFromTail, setAwayFromTail] = useState(false);
-  function openResultTab(tab: "preview" | "versions", version?: AppVersion) {
+  function openResultTab() {
     setH5Sheet(null);
-    setFileSheetOpen(false);
-    if (tab === "versions") versions.setHistory(true);
-    else versions.select(version);
+    if (isMobileStudioViewport()) setChatOpen(false);
+    setActiveTab("preview");
   }
 
   function jumpToLatest() {
@@ -78,19 +73,34 @@ export function ConversationPane({ studio, versions }: { studio: StudioControlle
     <aside
       aria-hidden={!chatOpen}
       {...(!chatOpen ? { inert: true } : {})}
-      className={`studio-chat-aside flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-[#f8f8f7] max-[640px]:h-full max-[640px]:w-full max-[640px]:max-w-full max-[640px]:flex-1 ${chatOpen ? "is-open w-[var(--studio-chat-width,500px)] translate-x-0 opacity-100 blur-0 max-[1024px]:min-[641px]:w-[clamp(300px,38vw,360px)]" : "w-0 -translate-x-3 opacity-0 blur-[3px] max-[640px]:hidden"} max-[640px]:translate-x-0 max-[640px]:opacity-100 max-[640px]:blur-none`}
+      className={`studio-chat-aside ${studio.activeTab !== "preview" ? "max-[641px]:hidden" : ""} flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-[#f8f8f7] max-[641px]:h-full max-[641px]:w-full max-[641px]:max-w-full max-[641px]:flex-1 ${chatOpen ? "is-open w-[var(--oa-side)] translate-x-0 opacity-100 blur-0" : "w-0 -translate-x-3 opacity-0 blur-[3px] max-[641px]:hidden"} max-[641px]:translate-x-0 max-[641px]:opacity-100 max-[641px]:blur-none`}
     >
       <div
-        className="studio-chat-aside-inner relative flex min-h-0 min-w-0 flex-1 flex-col [container-type:inline-size] w-[var(--studio-chat-width,500px)] max-[1024px]:min-[641px]:w-[clamp(300px,38vw,360px)] max-[640px]:w-full"
+        className="studio-chat-aside-inner relative flex min-h-0 min-w-0 flex-1 flex-col [container-type:inline-size] w-[var(--oa-side)] max-[641px]:w-full"
       >
         <div
           ref={conversationScrollRef}
-          className="x-msgs-scroll relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-2.5 pt-4 pr-[19px] pb-[29px] pl-2.5 max-[390px]:px-3"
+          className="x-msgs-scroll relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-3 pb-5 max-[390px]:px-3"
+          onClickCapture={(event) => {
+            // Pause before the card grows so the resize observer cannot undo its anchor.
+            if (!(event.target instanceof Element) || !event.target.closest('[data-history-question][aria-expanded="false"]')) return;
+            followConversationTailRef.current = false;
+            const pane = event.currentTarget;
+            requestAnimationFrame(() => {
+              if (!pane.isConnected || !pane.clientHeight) return;
+              const gap = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+              followConversationTailRef.current = gap <= 2;
+              setAwayFromTail(gap > 80);
+            });
+          }}
           onScroll={(event) => {
             const scroller = event.currentTarget;
+            if (!scroller.clientHeight) return;
             const nextScrollTop = scroller.scrollTop;
             setAwayFromTail(scroller.scrollHeight - scroller.clientHeight - nextScrollTop > 80);
-            if (programmaticConversationScrollRef.current) {
+            // A reader can scroll between a layout write and the next animation frame.
+            // Ignore only the position we actually wrote, never a subsequent upward move.
+            if (programmaticConversationScrollRef.current && Math.abs(nextScrollTop - previousConversationScrollTopRef.current) <= 1) {
               previousConversationScrollTopRef.current = nextScrollTop;
               return;
             }
@@ -114,8 +124,7 @@ export function ConversationPane({ studio, versions }: { studio: StudioControlle
             <MentionAgentContext.Provider value={composerBusy ? null : (agent) => editor.current?.mention(agent)}>
               <ChatResult
                 history={displayHistory}
-                versions={showConversationSkeleton ? undefined : versions}
-                onOpenResult={builtAgent || versions.versions.length ? openResultTab : undefined}
+                onOpenResult={builtAgent ? openResultTab : undefined}
                 planLoading={planLoading}
                 loading={loading}
                 error={error}
@@ -128,25 +137,8 @@ export function ConversationPane({ studio, versions }: { studio: StudioControlle
                       : undefined
                 }
                 onEditUserMessage={editUserMessage}
-                onSubmitAnswers={(agentKey, answers) => void onSubmitAnswers(agentKey, answers)}
-                onOpenFile={(path) => {
-                  if (versions.viewing) {
-                    versions.setArchivePath(path);
-                    setFileSheetOpen(false);
-                    setH5Sheet(null);
-                    setActiveTab("code");
-                    return;
-                  }
-                  setCodeSelected(path);
-                  if (isMobileStudioViewport()) {
-                    setFileSheetOpen(false);
-                    setChatOpen(false);
-                    setActiveTab("preview");
-                    setH5Sheet("code");
-                  } else {
-                    setFileSheetOpen(true);
-                  }
-                }}
+                onSubmitAnswers={onSubmitAnswers}
+                onOpenCode={studio.openCode}
                 showStreamingCursor
                 activeTurnStartedAt={activeTurnStartedAt ?? undefined}
                 pendingUserContent={postInFlight ? input : undefined}
@@ -165,29 +157,29 @@ export function ConversationPane({ studio, versions }: { studio: StudioControlle
 
         <div
           ref={composerNode}
-          className="h5-composer relative w-full px-[9px] pt-1.5 pb-[max(9px,env(safe-area-inset-bottom),var(--keyboard-offset,0px))]"
+          className="h5-composer relative w-full px-3 pt-1.5 pb-[max(9px,env(safe-area-inset-bottom),var(--keyboard-offset,0px))]"
         >
-          {awayFromTail && (
-            <button
-              className="oa-jump absolute bottom-[calc(100%+10px)] left-1/2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-[#e1e1de] bg-white shadow-[0_1px_3px_#0001]"
-              type="button"
-              aria-label="Jump to latest"
-              onClick={jumpToLatest}
-            >
-              <StudioIcon name="latest"/>
-            </button>
-          )}
           {builtAgent && !composerBusy && !input && !showConversationSkeleton && (
             <StudioSuggestions project={builtAgent.name || appName} onInsert={insertDraft} />
-          )}
-          {versions.viewing && (
-            <p className="oa-v-hint">Viewing {versions.viewing.label.toUpperCase()}. Edits apply to the latest version. Restore first to edit this one.</p>
           )}
           <Composer
             editorRef={editor}
             onTrigger={togglePicker}
             bottomLeftSlot={
-              <StudioAttachments query={mentionFilter} onMention={(agent) => editor.current?.mention(agent)} onInsert={insertDraft} disabled={composerBusy} />
+              <>
+                <StudioAttachments query={mentionFilter} onMention={(agent) => editor.current?.mention(agent)} onInsert={insertDraft} disabled={composerBusy} />
+                {awayFromTail && (
+                  <button
+                    className="oa-jump ml-1 inline-flex size-[30px] items-center justify-center rounded-lg text-[#60605d] hover:bg-[#efefed]"
+                    type="button"
+                    title="Jump to latest"
+                    aria-label="Jump to latest"
+                    onClick={jumpToLatest}
+                  >
+                    <StudioIcon name="latest" />
+                  </button>
+                )}
+              </>
             }
             value={input}
             onChange={setInput}

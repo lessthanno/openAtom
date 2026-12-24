@@ -1,9 +1,14 @@
 import "./studio-restore.setup";
 import { describe, expect, it, vi } from "vitest";
 
+import Redis from "ioredis-mock";
+import { studioRuntimeLeaseKey } from "@/modules/app/studio-runtime-lease";
 import { getTurnStatusEnvelope } from "@/lib/session-events";
 import { Sandbox } from "e2b";
 import { createStudioServices } from "../../../helpers/studio-services";
+
+const redis = new Redis();
+vi.mock("@/lib/runtime-redis", () => ({ getRuntimeRedis: () => redis }));
 
 describe("AppBuildService runtime status errors", () => {
   it("keeps a preallocated first build in starting state before its E2B session is attached", async () => {
@@ -51,7 +56,7 @@ describe("AppBuildService runtime status errors", () => {
           state: "expired",
           recoverable: false,
           nextAction: "REBUILD_FROM_CONVERSATION",
-          guidance: "No saved source snapshot exists. Rebuild from the saved conversation to create a recoverable version.",
+          guidance: "No saved source snapshot exists. Rebuild the app from the saved conversation.",
         },
       },
     });
@@ -151,13 +156,13 @@ describe("AppBuildService runtime status errors", () => {
     expect(restoreRuntime).not.toHaveBeenCalled();
   });
 
-  it("restarts Preview in place when an authenticated owner's sandbox is alive but the port is closed", async () => {
+  it.each(["active", "restoring"])("restarts a closed port only outside snapshot restore (%s)", async (state) => {
     const oldSession = {
       sessionId: "runtime_1",
       sandboxId: "sbx_old",
       previewUrl: "https://old-preview.e2b.app",
       workDir: "/home/user/app",
-      state: "active",
+      state,
       turnCount: 2,
       createdAt: 10,
       lastActiveAt: 20,
@@ -183,7 +188,11 @@ describe("AppBuildService runtime status errors", () => {
       buildSessionId: "build_1",
     });
     vi.spyOn(service as never, "restorePreviewIfDeployIdle").mockResolvedValue(false);
-    vi.spyOn(service as never, "restartPreviewServerAfterPublishBuild").mockResolvedValue(undefined);
+    const key = studioRuntimeLeaseKey("user_1", "build_1");
+    if (state === "restoring") await redis.set(key, "preview:active");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const restart = vi.spyOn(service as never, "restartPreviewServerAfterPublishBuild").mockReturnValue(pending);
     vi.mocked(Sandbox.connect).mockResolvedValue({
       commands: {
         run: vi.fn().mockResolvedValue({ exitCode: 0, stdout: "CLOSED", stderr: "" }),
@@ -193,7 +202,21 @@ describe("AppBuildService runtime status errors", () => {
 
     const status = await service.status("build_1", { user: { id: "user_1" } as never });
 
-    expect(status).toMatchObject({ sandboxId: "sbx_old", previewUrl: "https://old-preview.e2b.app", state: "starting-preview" });
+    expect(status).toMatchObject({ sandboxId: "sbx_old", previewUrl: state === "active" ? oldSession.previewUrl : null, state: "starting-preview" });
+    if (state === "restoring") {
+      await redis.del(key);
+      vi.spyOn(service as never, "findRestorableSnapshotId").mockResolvedValue("saved");
+      await expect(service.status("build_1", { user: { id: "user_1" } as never })).resolves.toMatchObject({
+        state: "stale",
+        nextAction: "RESTORE_SNAPSHOT",
+      });
+      expect(restart).not.toHaveBeenCalled();
+    } else {
+      await service.status("build_1", { user: { id: "user_1" } as never });
+      await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    }
+    finish();
+    await vi.waitFor(async () => expect(await redis.exists("atoms:preview-restart:sbx_old")).toBe(0));
     expect(restoreRuntime).not.toHaveBeenCalled();
   });
 });

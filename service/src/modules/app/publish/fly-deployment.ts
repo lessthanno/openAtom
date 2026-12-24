@@ -42,7 +42,23 @@ export function deploySse(
     stream: sseStream(async (rawSend: SseSend) => {
       let deployRuntimeSessionId = id;
       let deployFrameWriteChain: Promise<void> = Promise.resolve();
+      // Keep a compact breakdown in the existing build log, even if flyctl
+      // output pushes early messages past the replay limit.
+      const durations = new Map<string, number>();
+      let phase = "prepare";
+      let since = Date.now();
       const send: SseSend = (frame) => {
+        const terminal = frame.deployed || frame.error || frame.cancelled;
+        if (terminal || (typeof frame.phase === "string" && frame.phase !== phase)) {
+          const now = Date.now();
+          durations.set(phase, (durations.get(phase) ?? 0) + now - since);
+          since = now;
+          if (typeof frame.phase === "string") phase = frame.phase;
+          if (terminal) {
+            const summary = [...durations].map(([key, ms]) => key + "=" + ms + "ms").join(" ");
+            frame = { ...frame, log: (frame.log || "") + "\n[deploy] " + summary + "\n" };
+          }
+        }
         rawSend(frame);
         const runtimeSessionIdAtSend = deployRuntimeSessionId;
         deployFrameWriteChain = deployFrameWriteChain
@@ -214,8 +230,8 @@ export function deploySse(
           send({
             phase: "restoring",
             message: recoveredFromDb
-              ? "The runtime was lost. Restoring from the latest saved version…"
-              : "The sandbox expired. Restoring from the latest saved version…",
+              ? "The runtime was lost. Restoring from the latest saved source…"
+              : "The sandbox expired. Restoring from the latest saved source…",
           });
           deployLog("rebuilding sandbox from snapshot", { recoveredFromDb });
           const created = await createAppSandbox(deployEnv, send, {
@@ -291,7 +307,7 @@ export function deploySse(
         // disposable, so resolve the durable publish identity from BuildSession
         // / Agent before falling back to the in-memory session.
         const deployIdentity = await resolveDeployIdentity(resources, id, session, opts.user);
-        const resolvedFlyAppName = deployIdentity.flyAppName ?? session.flyAppName;
+        const resolvedFlyAppName = deployIdentity.flyAppName ?? (deployIdentity.buildSessionId ? null : session.flyAppName);
         const resolvedDeployedUrl = deployIdentity.deployedUrl && !/\.e2b\.app\b/i.test(deployIdentity.deployedUrl) ? deployIdentity.deployedUrl : null;
         if (resolvedFlyAppName) session.flyAppName = resolvedFlyAppName;
         if (resolvedDeployedUrl) session.deployedUrl = resolvedDeployedUrl;
@@ -355,8 +371,8 @@ export function deploySse(
           return;
         }
         deployLog("publish build ready", { publishDir });
-        const deployedUrl = await releaseToFly({ resources, sandbox, session, send, deployLog, flyAppName, isFirstDeploy, deployEnv, publishDir, signal });
-        if (!deployedUrl) return;
+        const release = await releaseToFly({ resources, sandbox, session, send, deployLog, flyAppName, isFirstDeploy, deployEnv, publishDir, signal });
+        if (!release) return;
         await persistRelease({
           resources,
           sandbox,
@@ -367,7 +383,8 @@ export function deploySse(
           isFirstDeploy,
           id,
           user: opts.user,
-          deployedUrl,
+          deployedUrl: release.deployedUrl,
+          createdHere: release.createdHere,
           durableBuildSessionId,
           existingAgentId: deployIdentity.agentId,
         });

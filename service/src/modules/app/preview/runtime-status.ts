@@ -1,5 +1,8 @@
+import { fillPreviewCover } from "./fill-project-cover";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { loadAppRuntimeEnv, rewriteFlyDevUrl } from "@/lib/app-runtime";
+import { getRuntimeRedis } from "@/lib/runtime-redis";
+import { acquireStudioRuntimeLease, studioRuntimeLeaseKey } from "../studio-runtime-lease";
 import { getTurnStatusEnvelope } from "@/lib/session-events";
 import { NotFoundException } from "@nestjs/common";
 import { Sandbox } from "e2b";
@@ -9,7 +12,7 @@ import { STUDIO_SANDBOX_LEASE_MS as E2B_MAX_TIMEOUT_MS } from "../studio-sandbox
 import { isStudioSandboxLifecycleError } from "../studio-sandbox-recovery";
 import { type PreviewResources } from "./resources";
 
-export async function status(resources: PreviewResources, id: string, opts: { user?: AuthUser } = {}) {
+export async function status(resources: PreviewResources, id: string, opts: { user?: AuthUser; editorPreview?: boolean } = {}) {
   const runtime = await resources.refs.resolveRuntimeSessionRef(id, opts.user);
   const session = runtime.session;
   if (!session) {
@@ -93,6 +96,27 @@ export async function status(resources: PreviewResources, id: string, opts: { us
             .catch(() => null)
         );
   const turnEnvelope = await getTurnStatusEnvelope(session.sessionId);
+  // Do not restart a sandbox while restore owns its port and database.
+  if (session.state === "restoring") {
+    const ownerId = opts.user?.id ?? session.userId;
+    if (ownerId && !turnEnvelope.activeTurn) {
+      const key = studioRuntimeLeaseKey(ownerId, runtime.buildSessionId ?? id.trim());
+      if ((await getRuntimeRedis().exists(key)) === 0) return staleRuntimeStatus("Preview restore lease expired");
+    }
+    return {
+      sessionId: session.sessionId,
+      sandboxId: session.sandboxId,
+      previewUrl: null,
+      workDir: session.workDir,
+      turnCount: session.turnCount,
+      createdAt: session.createdAt,
+      lastActiveAt: session.lastActiveAt,
+      flyAppName: session.flyAppName ?? null,
+      deployedUrl,
+      ...turnEnvelope,
+      state: "starting-preview",
+    };
+  }
   const shouldRejectDefaultScaffold = shouldRejectStudioDefaultScaffold({
     activeTurn: turnEnvelope.activeTurn === true,
     turnCount: session.turnCount,
@@ -140,7 +164,18 @@ export async function status(resources: PreviewResources, id: string, opts: { us
     throw error;
   }
   const restartPreview = async (reason: string) => {
-    await resources.runtime.restartPreviewServerAfterPublishBuild(sandbox, session.sessionId, session.workDir ?? "/home/user/app").catch((error) => {
+    // Status polling may hit multiple workers while the first cold start compiles.
+    try {
+      const lease = await acquireStudioRuntimeLease(getRuntimeRedis(), `atoms:preview-restart:${session.sandboxId}`, {
+        ttlMs: 120_000,
+      });
+      if (!lease) return;
+      try {
+        await resources.runtime.restartPreviewServerAfterPublishBuild(sandbox, session.sessionId, session.workDir ?? "/home/user/app");
+      } finally {
+        await lease.release();
+      }
+    } catch (error) {
       resources.log.warn(
         {
           sid: session.sessionId,
@@ -149,7 +184,7 @@ export async function status(resources: PreviewResources, id: string, opts: { us
         },
         "failed to restart preview server"
       );
-    });
+    }
   };
 
   if (previewReadiness.status === "port-closed") {
@@ -245,6 +280,25 @@ export async function status(resources: PreviewResources, id: string, opts: { us
     return staleRuntimeStatus("Sandbox serves default scaffold; snapshot restore required");
   }
 
+  const latest = await getTurnStatusEnvelope(session.sessionId);
+  if (opts.editorPreview && opts.user && runtime.buildSessionId && !latest.activeTurn && previewReadiness.status === "ready") {
+    // Upgrade the running Vite proxy once on a normal editor visit. No new VM.
+    const needsBridge = await sandbox.commands.run(
+      "test -f /home/user/app/frontend/vite.config.ts && test ! -f /home/user/.atoms/data-runtime.mjs && echo upgrade || true",
+      { timeoutMs: 3000 }
+    ).then(r => r.stdout.trim() === "upgrade").catch(() => false);
+    if (needsBridge) {
+      const lease = await acquireStudioRuntimeLease(getRuntimeRedis(), studioRuntimeLeaseKey(opts.user.id, runtime.buildSessionId), { ttlMs: 120000 });
+      if (lease) {
+        try {
+          await resources.runtime.restartPreviewServerAfterPublishBuild(sandbox, session.sessionId, session.workDir);
+        } finally {
+          await lease.release();
+        }
+      }
+    }
+    void fillPreviewCover(resources, sandbox, opts.user.id, runtime.buildSessionId, session.sessionId, session.previewUrl);
+  }
   return {
     sessionId: session.sessionId,
     sandboxId: session.sandboxId,
@@ -255,7 +309,7 @@ export async function status(resources: PreviewResources, id: string, opts: { us
     lastActiveAt: session.lastActiveAt,
     flyAppName: session.flyAppName ?? null,
     deployedUrl,
-    ...(await getTurnStatusEnvelope(session.sessionId)),
+    ...latest,
     state: "active",
   };
 }

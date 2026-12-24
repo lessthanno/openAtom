@@ -3,6 +3,39 @@ import { reconcileStudioTerminalHistory, projectStudioTurnCompletion } from "@/l
 import type { ChatMessage } from "@/lib/types";
 
 describe("StudioTurnProjection", () => {
+  it("does not manufacture a failed planner when the engineer settled the same turn", () => {
+    const agent = { name: "Mike", initial: "M", role: "Lead", key: "lead", color: "gray" };
+    const lead: ChatMessage = { role: "assistant", content: "Approved", turnId: "t", agent,
+      planDraft: { status: "approved", summary: "Plan" }, activityEvents: [{ id: "p", kind: "text", content: "Plan" }] };
+    const engineer: ChatMessage = { ...lead, agent: { ...agent, key: "impl" }, turnStatus: "completed" };
+    const later: ChatMessage = { role: "user", content: "Add a subtitle" };
+    const stale = projectStudioTurnCompletion(lead, { error: "This run ended before the task finished." });
+    for (const planner of [lead, stale]) {
+      const [fixed, done] = reconcileStudioTerminalHistory([planner, engineer, later]);
+      expect(fixed.problem).toBeUndefined();
+      expect(fixed.turnStatus).toBeUndefined();
+      expect(done.turnStatus).toBe("completed");
+    }
+    expect(reconcileStudioTerminalHistory([lead, { ...engineer, turnId: "other" }, later])[0].turnStatus).toBe("failed");
+  });
+
+  it("keeps handoffs without old plan metadata and retries with distinct ids separate", () => {
+    const lead: ChatMessage = { role: "assistant", content: "Plan", turnId: "t",
+      agent: { name: "Mike", initial: "M", role: "Lead", key: "lead", color: "gray" },
+      activityEvents: [{ id: "p", kind: "text", content: "Plan" }] };
+    const engineer: ChatMessage = { ...lead, agent: { ...lead.agent!, key: "impl" }, turnStatus: "completed" };
+    const failure: ChatMessage = { role: "assistant", turnId: "retry", content: "database gate failed" };
+    const history = reconcileStudioTerminalHistory([lead, engineer, failure, { role: "user", content: "Next" }]);
+    expect(history[0].turnStatus).toBeUndefined();
+    expect(history[2]).toEqual(failure);
+    expect(reconcileStudioTerminalHistory([lead, failure])).toHaveLength(2);
+  });
+
+  it("does not treat an earlier, resolved verification failure as terminal", () => {
+    const content = "Render verification failed at first, but passed after the fix.";
+    expect(reconcileStudioTerminalHistory([{ role: "assistant", turnStatus: "completed", content }])[0].turnStatus).toBe("completed");
+  });
+
   it("preserves a verified snapshot summary on initial delivery and replay", () => {
     const summary = "The requested changes are complete and the page passed render verification.";
     const turn = projectStudioTurnCompletion({ role: "assistant", content: "" }, { status: "completed", summary });

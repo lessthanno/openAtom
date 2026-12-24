@@ -15,13 +15,14 @@ export function UserMessageBubble({ content }: { content: string }) {
   return (
     <>
       <div
+        className="[&_.oa-mention]:mr-1"
         style={{
           background: "#f1f1ef",
           borderRadius: 12,
-          padding: "13px 16px",
-          fontSize: 16,
+          padding: "12px 15px",
+          fontSize: 14,
           color: "#444442",
-          lineHeight: 1.55,
+          lineHeight: "23px",
           letterSpacing: "-0.01em",
           textWrap: "pretty",
           userSelect: "text",

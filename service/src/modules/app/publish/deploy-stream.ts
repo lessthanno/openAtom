@@ -7,13 +7,15 @@ import { readFirstDeployState, deployLookupIds, deployChannelKey, deployStreamKe
 
 export async function deployStatus(resources: StudioPublishResources, id: string, opts: { user?: AuthUser } = {}) {
   const resolved = await resources.refs.resolveOwnedAppRef(id, opts.user);
-  const { status } = await readFirstDeployState(resources, deployLookupIds(resources, id, resolved));
+  const { status: cached } = await readFirstDeployState(resources, deployLookupIds(resources, id, resolved));
+  const offline = resolved.agent?.status === "DRAFT" && !resolved.agent.deployedUrl;
+  const status = offline && cached?.state === "done" ? null : cached;
   const buildSessionDeployUrl =
     resolved.buildSession?.builtAgentUrl && !/\.e2b\.app\b/i.test(resolved.buildSession.builtAgentUrl) ? resolved.buildSession.builtAgentUrl : null;
-  const persistedDeployUrl = resolved.agent?.deployedUrl ?? buildSessionDeployUrl;
-  const durableUrl = status?.url ?? persistedDeployUrl ?? null;
+  const persistedDeployUrl = offline ? null : resolved.agent?.deployedUrl ?? buildSessionDeployUrl;
+  const durableUrl = offline ? null : persistedDeployUrl ?? status?.url ?? null;
   const derivedFlyAppName = persistedDeployUrl?.match(/^https:\/\/([^.]+)\./)?.[1] ?? null;
-  const durableFlyAppName = status?.flyAppName ?? resolved.agent?.flyAppName ?? derivedFlyAppName;
+  const durableFlyAppName = offline ? null : resolved.agent?.flyAppName ?? status?.flyAppName ?? derivedFlyAppName;
   return {
     ok: true,
     state: status?.state ?? (persistedDeployUrl ? "done" : "idle"),
@@ -70,6 +72,10 @@ export function deployStream(
     const streamId = lookup.id || id;
     const redis = getRuntimeRedis();
     const initialStatus = lookup.status;
+    if (resolved.agent?.status === "DRAFT" && !resolved.agent.deployedUrl && (!initialStatus || initialStatus.state === "done")) {
+      finish();
+      return;
+    }
     if (initialStatus?.state === "running") {
       sub = redis.duplicate();
       sub.on("message", (_channel, raw) => {

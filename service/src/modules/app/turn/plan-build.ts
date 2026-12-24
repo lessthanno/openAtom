@@ -3,12 +3,12 @@ import {
   orchestrate,
   planMode,
   runClaudeSdk,
-  type AgentQuestion,
   type OrchestratorEvent,
   type StudioBuildCheckpoint,
   type StudioBuildGraph,
 } from "@atoms-demo/harness";
-import { randomBytes } from "node:crypto";
+import { isStudioImplMutationToolName } from "../studio-implementation-prompts";
+import { requestTurnPlan } from "./turn-plan";
 import { publicStudioBuildCheckpoint } from "../studio-build-checkpoint-projection";
 import {
   buildExistingSourceIterationSkillMd,
@@ -18,8 +18,15 @@ import {
   StudioTurnCancelledError,
   waitForPlannerListAnswer,
 } from "../studio-turn-support";
-import { runStudioPlanGate, STUDIO_ENGINEER_AGENT } from "../studio-plan-gate";
+import { STUDIO_ENGINEER_AGENT, type StudioPlanGateResult } from "../studio-plan-gate";
 import { type PrepareBuildCheckpointResult } from "./prepare-checkpoint";
+
+// Preserve exact labels even if the model paraphrases a clarification.
+// Later approved revisions take precedence over the original answers.
+function approvedScope(plan: StudioPlanGateResult) {
+  const answers = plan.clarifications ? "\n\nUser answers:\n" + plan.clarifications : "";
+  return answers + "\n\nThe user has approved the following plan. Apply this scope, including any revisions:\n" + plan.summary;
+}
 
 export async function planBuild(ctx: PrepareBuildCheckpointResult) {
   const {
@@ -27,10 +34,8 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
     services,
     runtimeSessionId,
     turnId,
-    env,
     buildSessionId,
     normalizedHistory,
-    responseLanguage,
     result,
     recordTurnIncrement,
     send,
@@ -41,13 +46,12 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
     existingSkillMd,
     persistedStudioResume,
     workDirForSkill,
-    sessionIdForQuestions,
     studioExecutionId,
     directPatchMode,
     persistStudioFailureCheckpoint,
     finishCancelledStudioBuild,
   } = ctx;
-  let { messageForClaude } = ctx;
+  let { messageForClaude, approvedPlan } = ctx;
   let engineerSkillMd = "";
   let skillMdWrittenEarly = false;
   let derivedAppName: string | undefined;
@@ -63,8 +67,13 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
       content: item.content,
     }));
   const resumeHistory: BuildTurnHistoryMessage[] = normalizedHistory.length > 0 ? normalizedHistory : persistedResumeHistory;
+  // A stopped conversation can have planner text without ever reaching
+  // implementation. Do not turn that text into an implicitly approved spec.
+  const implementationStarted = persistedStudioResume.runtimeState?.toolArtifacts?.some(
+    artifact => artifact.agentKey === "impl" && artifact.state === "done" && isStudioImplMutationToolName(artifact.toolName)
+  );
   const resumeSkillMd =
-    !existingSkillMd && !directPatchMode
+    implementationStarted && !persistedStudioResume.runtimeState?.pendingQuestion && !ctx.approvedPlan && !params.planningRetry && !existingSkillMd && !directPatchMode
       ? buildPartialBuildResumeSkillMd({
           message: params.message,
           history: resumeHistory,
@@ -94,30 +103,14 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
   const userAsksRemoval = /(删除|移除|去掉|砍掉|精简|remove\b|delete\b|drop\b|trim\b|simplify)/i.test(params.message);
   let specShrinkageBlocked = false;
 
-  let askUser = async (_questions: AgentQuestion[], requestId?: string) => {
-    const resolvedRequestId = requestId ?? `q_${randomBytes(6).toString("hex")}`;
-    const key = services.builderAnswerKey(sessionIdForQuestions, resolvedRequestId);
-    const answer = await waitForPlannerListAnswer({
-      key,
-      direction: "left",
-      timeoutSeconds: 30 * 60,
-      isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),
-    });
-    if (!answer) {
-      throw new Error(`Timed out waiting for builder question response (${resolvedRequestId})`);
-    }
-    const raw = answer[1] ?? "{}";
-    const parsed = JSON.parse(raw) as { answers?: Record<string, string> };
-    return parsed.answers ?? {};
-  };
-
-  if (directPatchMode) {
+  if (directPatchMode && !params.planningRetry) {
     engineerSkillMd = existingSkillMd ?? existingSourceSkillMd ?? "";
     skillMdWrittenEarly = true;
     // A source-derived iteration brief is implementation context, not a
     // generated-app artifact. Preserve an existing root SKILL.md, but do
     // not synthesize one when the app only has a delivery manifest.
-    emit.log("Existing generated source detected. Skipping re-planning and entering direct patch mode.\n");
+    if (approvedPlan) messageForClaude += approvedScope(approvedPlan);
+    else emit.log("Existing generated source detected. Skipping re-planning and entering direct patch mode.\n");
   } else if (resumeSkillMd) {
     engineerSkillMd = resumeSkillMd;
     skillMdWrittenEarly = true;
@@ -130,28 +123,15 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
     try {
       let planGateCompleted = false;
       if (!resumeSkillMd) {
-        const planGate = await runStudioPlanGate({
-          message: params.message,
-          language: responseLanguage,
-          env,
-          emit: {
-            agentEnter: (agent, mission) => emit.agentEnter(agent, mission),
-            agentSpeak: (agentKey, content) => emit.agentSpeak(agentKey, content),
-            agentQuestion: (agentKey, questions, requestId) => emit.agentQuestion(agentKey, questions, requestId),
-            agentDone: (agentKey, summary) => emit.agentDone(agentKey, summary),
-            raw: (event) => send(event),
-          },
-          waitForAnswers: (requestId) => askUser([], requestId),
-        });
-        messageForClaude = `${messageForClaude}\n\n---\n\nApproved plan summary:\n${planGate.summary}\n\nApproved implementation brief:\n${planGate.brief}`;
+        approvedPlan ??= await requestTurnPlan(ctx);
+        messageForClaude += approvedScope(approvedPlan) + "\n\nApproved implementation brief:\n" + approvedPlan.brief;
         planGateCompleted = true;
-        askUser = async () => ({});
-        emit.agentEnter(STUDIO_ENGINEER_AGENT, "Implement the approved plan in the sandbox");
+        emit.agentEnter(STUDIO_ENGINEER_AGENT);
       }
       const orchestrateInput = [GENERATED_APP_LANGUAGE_RULE, messageForClaude].filter((part) => part && part.length > 0).join("\n\n---\n\n");
       const mode: "plan" | "orchestrate" = (persistedStudioResume.runtimeState as { mode?: unknown })?.mode === "plan" ? "plan" : "orchestrate";
       const sharedOptions = {
-        askUser,
+        askUser: async () => ({}),
         runner: runClaudeSdk,
         isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),
         buildExecutionId: studioExecutionId,
@@ -361,6 +341,8 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
 
   return {
     ...ctx,
+    approvedPlan,
+    implementationRequest: params.message + (approvedPlan ? approvedScope(approvedPlan) : ""),
     engineerSkillMd,
     derivedAppName,
     derivedAppDescription,

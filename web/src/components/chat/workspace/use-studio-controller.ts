@@ -1,3 +1,4 @@
+import { useCodeTabs } from "./use-code-tabs";
 import { isUntitledStudioAppName } from "@/lib/studioAppTitle";
 import { useSessionPersistence } from "./use-session-persistence";
 import { type WebStudioProps } from "./session-data";
@@ -41,6 +42,7 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
   useDeployStream({ ...workspace, ...deployFrames });
   const conversationScroll = useConversationScroll(workspace);
   usePublishedAgent({ ...options, ...sessionState, ...workspaceState });
+  const tabs = useCodeTabs(workspace);
   useCodeFiles(runtime);
   const sendPrompt = useSendPrompt({ ...workspace, ...conversationScroll });
   const previewRetry = usePreviewRetry(runtime);
@@ -48,6 +50,7 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
   const publishActions = usePublishActions({ ...workspace, ...deployFrames });
   const cancelTurn = useCancelTurn(workspace);
   return {
+    ...tabs,
     handleStudioBack: sessionState.handleStudioBack,
     studioRootRef: sessionState.studioRootRef,
     studioBodyRef: sessionState.studioBodyRef,
@@ -69,7 +72,6 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
       sessionState.builtAgent && isUntitledStudioAppName(sessionState.builtAgent.name)
         ? { ...sessionState.builtAgent, name: workspaceState.appName }
         : sessionState.builtAgent,
-    onVersionAvailable: previewState.markWorkspaceEstablished,
     phase: sessionState.phase,
     previewRuntimePhase: sessionState.previewRuntimePhase,
     chatOpen: sessionState.chatOpen,
@@ -79,8 +81,6 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
     handleChatResizePointerDown: paneResize.handleChatResizePointerDown,
     handleChatResizePointerMove: paneResize.handleChatResizePointerMove,
     handleChatResizeKeyDown: paneResize.handleChatResizeKeyDown,
-    viewedVersionId: workspaceState.viewedVersionId,
-    setViewedVersionId: workspaceState.setViewedVersionId,
     activeTab: workspaceState.activeTab,
     setActiveTab: workspaceState.setActiveTab,
     h5Sheet: workspaceState.h5Sheet,
@@ -98,6 +98,8 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
     appName: workspaceState.appName,
     publishState: workspaceState.publishState,
     unpublishing: workspaceState.unpublishing,
+    sourceOnlyPreview: previewState.sourceOnlyPreview,
+    setSourceOnlyPreview: previewState.setSourceOnlyPreview,
     iframeUrl: previewState.iframeUrl,
     setPreviewReady: previewState.setPreviewReady,
     previewReadyRef: previewState.previewReadyRef,
@@ -116,6 +118,8 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
     hasPreviewUrl: previewState.hasPreviewUrl,
     hasDisplayedPreview: previewState.hasDisplayedPreview,
     previewView: previewState.previewView,
+    awaitingInput: previewState.awaitingInput,
+    pendingQuestion: previewState.pendingQuestion,
     previewProblem: previewState.previewProblem,
     previewInteractionBlocked: previewState.previewInteractionBlocked,
     showPreviewContinuityOverlay: previewState.showPreviewContinuityOverlay,
@@ -142,6 +146,8 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
     showConversationSkeleton: turnState.showConversationSkeleton,
     reopenSandbox: reopenSandbox.reopenSandbox,
     checkPreviewRuntime: previewHealth.checkPreviewRuntime,
+    slowRestore: previewHealth.slowRestore,
+    stopPreviewWait: previewHealth.stopPreviewWait,
     send: sendPrompt.send,
     editUserMessage: sendPrompt.editUserMessage,
     retry: sendPrompt.retry,

@@ -13,6 +13,9 @@ const config: NextConfig = {
   transpilePackages: ["@atoms-demo/harness", "@atoms-demo/decision-ui"],
   // Compression buffers small SSE frames, which would delay build progress.
   compress: false,
+  // History previews can spend 210s preparing a sandbox before the first byte.
+  // Keep rewrites alive through the service deadline and the client's 230s abort.
+  experimental: { proxyTimeout: 240_000 },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },

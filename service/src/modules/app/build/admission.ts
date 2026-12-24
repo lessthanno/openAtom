@@ -1,5 +1,5 @@
 import { endTurn, getLog } from "@/lib/session-events";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { isMissingStudioLifecycleTable } from "../studio-build-event.repository";
 import { redisLogTerminalStatus, shouldReapOverlappingStudioTurn } from "../studio-turn-support";
 import { type AppBuildResources } from "./resources";
@@ -35,15 +35,19 @@ export async function persistBuildSessionBeforeTurn(
     plan: { buildSessionId: string; exists: boolean; create: boolean } | null;
     userId: string;
     runtimeSessionId: string;
+    expectedRuntimeSessionId: string | null;
     message: string;
   }
 ): Promise<void> {
   if (!args.plan) return;
   if (args.plan.exists) {
-    await resources.prisma.buildSession.update({
-      where: { id: args.plan.buildSessionId },
+    const updated = await resources.prisma.buildSession.updateMany({
+      where: { id: args.plan.buildSessionId, userId: args.userId, runtimeSessionId: args.expectedRuntimeSessionId },
       data: { runtimeSessionId: args.runtimeSessionId },
     });
+    if (updated.count !== 1) {
+      throw new ConflictException({ code: "RUNTIME_CHANGED", message: "The app runtime changed. Please retry." });
+    }
     return;
   }
   if (!args.plan.create) return;

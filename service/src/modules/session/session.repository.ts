@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from "@nestjs/common";
+import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@/db";
 import { PrismaService } from "@/infra/prisma/prisma.service";
 import { prepareStudioCheckpointRecovery } from "@/modules/app/studio-checkpoint-recovery";
@@ -31,11 +31,11 @@ export class SessionRepository {
     return rows.map(({ payload }) => payload);
   }
 
-  listForUser(userId: string, take = 20) {
+  listForUser(userId: string, take: number | null = 20, covers = false) {
     return this.prisma.buildSession.findMany({
       where: { userId },
       orderBy: { updatedAt: "desc" },
-      take,
+      ...(take === null ? {} : { take }),
       select: {
         id: true,
         buildType: true,
@@ -44,7 +44,13 @@ export class SessionRepository {
         builtAgentSlug: true,
         builtAgentName: true,
         builtAgentUrl: true,
-        runtimeState: true,
+        publishedAgent: { select: { creatorId: true, status: true, deployedUrl: true } },
+        appSnapshots: covers ? {
+          where: { note: { startsWith: "draft @" } },
+          orderBy: { sourceRevision: "desc" },
+          take: 1,
+          select: { id: true, cover: { select: { jpeg: true } } },
+        } : false,
         updatedAt: true,
       },
     });
@@ -68,18 +74,24 @@ export class SessionRepository {
     });
   }
 
-  findAgentsByIds(ids: string[]) {
+  findAgentsByIds(ids: string[], userId: string) {
     if (!ids.length) return Promise.resolve([] as any[]);
     return this.prisma.agent.findMany({
-      where: { id: { in: ids } },
+      where: { id: { in: ids }, creatorId: userId },
       select: {
         id: true,
+        buildSessionId: true,
+        deployedUrl: true,
         name: true,
         productType: true,
         status: true,
         icon: true,
       },
     });
+  }
+
+  findIdentity(id: string) {
+    return this.prisma.buildSession.findUnique({ where: { id }, select: { id: true, userId: true } });
   }
 
   findById(id: string) {
@@ -175,15 +187,16 @@ export class SessionRepository {
       buildType: string;
       history: unknown;
       title: string;
-      runtimeSessionId: string | null;
+      runtimeSessionId?: string | null;
       runtimeState: unknown;
       builtAgentId: string | null;
       builtAgentSlug: string | null;
       builtAgentName: string | null;
       builtAgentDesc: string | null;
-      builtAgentUrl: string | null;
+      builtAgentUrl?: string | null;
     },
-    expectedHistoryRevision = 0
+    expectedHistoryRevision = 0,
+    allowCreate = true
   ) {
     const updateResult = await this.prisma.buildSession.updateMany({
       where: { id, userId, historyRevision: expectedHistoryRevision },
@@ -200,6 +213,8 @@ export class SessionRepository {
       }
       throw new SessionHistoryConflictError(expectedHistoryRevision, existing.historyRevision);
     }
+    // A concurrent deletion may have won even after the service read the row.
+    if (!allowCreate) throw new NotFoundException("Project no longer available");
     if (expectedHistoryRevision !== 0) {
       throw new SessionHistoryConflictError(expectedHistoryRevision, null);
     }

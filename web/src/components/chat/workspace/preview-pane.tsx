@@ -1,3 +1,4 @@
+import { usePreviewBackup } from "./use-preview-backup";
 import { StudioPreviewLoadingState } from "../studio/StudioPreviewLoadingState";
 import { StudioPreviewInterruption } from "../studio/StudioPreviewInterruption";
 import { localizeLegacyStudioChromeCopy, localizeLegacyStudioProblemCopy } from "@/lib/studioLegacyChromeCopy";
@@ -7,7 +8,7 @@ import { UI_LANGUAGE, isHttpUrl } from "./studio-runtime";
 
 function RefreshIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
+    <svg width="15" height="15" viewBox="0 0 14 14" fill="none">
       <path d="M2 7a5 5 0 1 0 1-3M2 4V7h3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -41,12 +42,15 @@ export function PreviewTools({ studio }: { studio: StudioController }) {
     checkPreviewRuntime,
     hasPreviewUrl,
   } = studio;
+  const nextDevice = previewDevice === "desktop" ? "mobile" : "desktop";
+  const label = `Switch to ${nextDevice} preview`;
+  const tool = "x-studio-preview-refresh inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-[#595956] hover:bg-[#e9e9e6] disabled:opacity-45";
   return (
-    <div className="oa-preview-actions flex items-center gap-1">
+    <div className="oa-preview-actions flex items-center gap-0.5 min-[741px]:grow">
       {/* Refresh */}
       <button
         type="button"
-        className={`x-studio-preview-refresh inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-[rgba(28,25,23,0.12)] bg-[var(--bg-page)] text-[#44403c] hover:border-[rgba(28,25,23,0.2)] hover:bg-[rgba(28,25,23,0.06)] hover:text-[var(--text-primary)] ${previewRefreshing ? "is-busy cursor-progress border-[rgba(28,25,23,0.22)] bg-[rgba(28,25,23,0.04)] text-[var(--text-primary)] [&_svg]:animate-[x-studio-run-spin_700ms_linear_infinite]" : ""}`}
+        className={`${tool} ${previewRefreshing ? "is-busy cursor-progress [&_svg]:animate-[x-studio-run-spin_700ms_linear_infinite]" : ""}`}
         disabled={previewInteractionBlocked}
         aria-label={previewRefreshing ? "Refreshing preview" : "Refresh preview"}
         aria-busy={previewRefreshing}
@@ -75,37 +79,30 @@ export function PreviewTools({ studio }: { studio: StudioController }) {
       >
         <RefreshIcon />
       </button>
-      <div className="x-studio-preview-devices inline-flex shrink-0 items-center gap-1 max-[640px]:hidden" role="group" aria-label="Preview size">
-        <button
-          type="button"
-          className={`x-studio-preview-refresh inline-flex size-9 shrink-0 items-center justify-center rounded-full border ${previewDevice === "desktop" ? "is-active border-[color-mix(in_srgb,var(--brand)_32%,transparent)] bg-[color-mix(in_srgb,var(--brand)_8%,transparent)] text-[var(--brand)]" : "border-[rgba(28,25,23,0.12)] bg-[var(--bg-page)] text-[#44403c]"}`}
-          aria-pressed={previewDevice === "desktop"}
-          aria-label="Desktop preview"
-          title="Desktop preview"
-          onClick={() => setPreviewDevice("desktop")}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-            <rect x="3" y="4" width="18" height="13" rx="2" />
-            <path d="M8 20h8M12 17v3" strokeLinecap="round" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className={`x-studio-preview-refresh inline-flex size-9 shrink-0 items-center justify-center rounded-full border ${previewDevice === "mobile" ? "is-active border-[color-mix(in_srgb,var(--brand)_32%,transparent)] bg-[color-mix(in_srgb,var(--brand)_8%,transparent)] text-[var(--brand)]" : "border-[rgba(28,25,23,0.12)] bg-[var(--bg-page)] text-[#44403c]"}`}
-          aria-pressed={previewDevice === "mobile"}
-          aria-label="Mobile preview"
-          title="Mobile preview"
-          onClick={() => setPreviewDevice("mobile")}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-            <rect x="7" y="3" width="10" height="18" rx="2" />
-            <path d="M11 18h2" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
       <button
         type="button"
-        className="x-studio-preview-refresh h5-phone-only hidden size-9 shrink-0 items-center justify-center rounded-full border border-[rgba(28,25,23,0.12)] bg-[var(--bg-page)] text-[#44403c] max-[640px]:inline-flex"
+        className={`${tool} max-[641px]:hidden`}
+        aria-label={label}
+        title={label}
+        onClick={() => setPreviewDevice(nextDevice)}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+          {nextDevice === "mobile" ? (
+            <>
+              <rect x="7" y="3" width="10" height="18" rx="2" />
+              <path d="M11 18h2" />
+            </>
+          ) : (
+            <>
+              <rect x="3" y="4" width="18" height="13" rx="2" />
+              <path d="M8 20h8M12 17v3" />
+            </>
+          )}
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="x-studio-preview-refresh h5-phone-only hidden size-9 shrink-0 items-center justify-center rounded-full border border-[rgba(28,25,23,0.12)] bg-[var(--bg-page)] text-[#44403c] max-[641px]:inline-flex"
         aria-label="Code"
         title="Code"
         disabled={!workspaceTabsReady}
@@ -125,9 +122,9 @@ export function PreviewTools({ studio }: { studio: StudioController }) {
               rel="noopener noreferrer"
               aria-label="Open preview in a new tab"
               title="Open preview in a new tab"
-              className="x-studio-preview-open inline-flex size-8 items-center justify-center rounded-lg text-[#a8a29e] hover:text-[var(--text-primary)]"
+              className="x-studio-preview-open inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-[#595956] hover:bg-[#e9e9e6] min-[741px]:ml-auto"
             >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden>
+              <svg width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden>
                 <path d="M4 2h6v6M2 10L10 2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
               </svg>
             </a>
@@ -174,6 +171,7 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
     reopenSandbox,
     retryPreviewRecovery,
   } = studio;
+  const backupFailed = usePreviewBackup(studio);
   const previewHasError = previewView === "reconnect-failed" || previewView === "unavailable";
   const previewProcessActive = showPreviewContinuityOverlay || ["building", "loading", "restoring", "reconnecting"].includes(previewView);
   const processPhase = previewHasError ? (lastPreviewBootPhase.current ?? "") : phase;
@@ -201,6 +199,13 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
     error: previewHasError ? { code: previewProblem?.code, diagnosticId: previewProblem?.diagnosticId, stage: lastPreviewBootPhase.current } : undefined,
     onRetry: previewHasError && (previewProblem?.action === "retry-preview" || !previewProblem) ? () => retryPreviewRecovery() : undefined,
   };
+  // A verified URL must mount before its first onLoad, including after a
+  // refresh during approval. Only sessions without a URL need this prompt.
+  if (activeTab === "preview" && studio.awaitingInput && !studio.hasPreviewUrl) {
+    const plan = studio.pendingQuestion?.questions?.some((q) => q.id === "__plan__");
+    const title = plan ? "Review the plan to start building" : "Answer the questions to continue";
+    return <StudioPreviewLoadingState active={false} title={title} detail={title} />;
+  }
   return (
     <>
       {/* Content — only mount iframe when we have a specific /route.
@@ -208,10 +213,29 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
               noise; keep the loading halo visible until harness emits route-generated. */}
       {activeTab === "preview" && (
         <>
-          {hasDisplayedPreview && previewProblem ? (
+          {backupFailed && (
+            <div role="alert" className="shrink-0 bg-amber-50 px-4 py-2 text-sm text-amber-950">
+              Changes saved in this preview. Backup failed, so they may not transfer to a new preview.
+            </div>
+          )}
+          {studio.sourceOnlyPreview && (
+            <div role="alert" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-sm text-amber-950">
+              Source restored in a new preview. Records from the previous preview aren’t included.
+              <button type="button" aria-label="Dismiss preview notice" onClick={() => studio.setSourceOnlyPreview(false)}>×</button>
+            </div>
+          )}
+          {studio.slowRestore && isRestoring && !studio.loading && !postInFlight && previewPauseReason !== "publishing" && (
+            <div role="status" className="absolute inset-x-3 bottom-4 z-[3] mx-auto flex max-w-fit flex-wrap items-center justify-center gap-2 rounded-xl border border-black/10 bg-white px-3 py-2 text-sm text-stone-700 shadow-sm">
+              Preview is taking longer than usual.
+              <button type="button" className="rounded-lg bg-stone-900 px-3 py-2 text-white" onClick={() => studio.stopPreviewWait()}>
+                Stop waiting
+              </button>
+            </div>
+          )}
+          {hasDisplayedPreview && (previewProblem || previewInteractionBlocked) ? (
             <StudioPreviewInterruption
               publishing={previewPauseReason === "publishing"}
-              problem={localizeLegacyStudioProblemCopy(previewProblem)}
+              problem={previewProblem ? localizeLegacyStudioProblemCopy(previewProblem) : undefined}
               lastStep={lastPreviewBootPhase.current}
               onRetry={retryPreviewRecovery}
             />

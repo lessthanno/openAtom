@@ -63,20 +63,37 @@ export function createFlyCli(token: string, binary = process.env.FLYCTL_PATH?.tr
   };
 }
 
+// npm records the installed dependency graph here, including optional/platform
+// packages. Omit only dev-only paths. A missing lock keeps the full install.
+export function runtimeArchiveCommand(archive: string): string {
+  const exclusions = String.raw`
+    let packages;
+    try { packages = require("./node_modules/.package-lock.json").packages; } catch {}
+    for (const [path, entry] of Object.entries(packages || {})) {
+      if (entry?.dev === true && /^node_modules\/(?:@[\w.-]+\/)?[\w.-]+$/.test(path))
+        console.log("./" + path);
+    }
+  `;
+  return `node -e '${exclusions}' | tar -czf '${archive.replace(/'/g, "'\\''")}' ` +
+    "--exclude-from=/dev/stdin --exclude='pgdata' --exclude='frontend/src' --exclude='backend/src' " +
+    "--exclude='.env' --exclude='.env.*' --exclude='.npmrc' --exclude='.git' --exclude='node_modules/.vite' .";
+}
+
 /**
  * Builds the Docker context on the service. The sandbox archive stays packed:
  * Docker unpacks it in the remote builder, so untrusted paths never touch this host.
  */
-export async function createFlyBuildContext(sandbox: Sandbox, publishDir: string, appName: string, region: string): Promise<string> {
+export async function createFlyBuildContext(sandbox: Sandbox, publishDir: string, appName: string, region: string, onPacked?: () => void): Promise<string> {
   const remoteArchive = `${publishDir}.tar.gz`;
   const packed = await runCaptured(
     sandbox,
     `cd '${publishDir}' && test -f backend/dist/index.js && test -f frontend/dist/index.html && ` +
-      `tar -czf '${remoteArchive}' --exclude='pgdata' --exclude='frontend/src' --exclude='backend/src' --exclude='.git' .`,
+      runtimeArchiveCommand(remoteArchive),
     { timeoutMs: COMMAND_TIMEOUT_MS, requestTimeoutMs: COMMAND_TIMEOUT_MS }
   );
   if (packed.exitCode !== 0) throw new Error(`Failed to pack the application: ${(packed.stderr || packed.stdout).slice(-400)}`);
 
+  onPacked?.();
   const context = await mkdtemp(path.join(tmpdir(), "atoms-publish-"));
   try {
     const source = (await sandbox.files.read(remoteArchive, { format: "stream" })) as unknown as ReadableStream<Uint8Array>;
@@ -115,12 +132,13 @@ async function runOrThrow(fly: FlyCli, args: string[], what: string, signal?: Ab
   return result;
 }
 
-export async function ensureFlyApp(fly: FlyCli, appName: string, org: string, signal?: AbortSignal): Promise<void> {
+export async function ensureFlyApp(fly: FlyCli, appName: string, org: string, signal?: AbortSignal): Promise<"created" | "existing"> {
   const created = await fly.run(["apps", "create", appName, "--org", org], { signal });
-  if (created.exitCode === 0) return;
+  if (created.exitCode === 0) return "created";
   // A cancelled first publish leaves the app behind; it can be reused only if this org owns it.
   const owned = await fly.run(["status", "--app", appName, "--json"], { signal });
   if (owned.exitCode !== 0) throw new Error(`Failed to create the Fly app: ${created.output.trim().slice(-400)}`);
+  return "existing";
 }
 
 /** Without a public address the app would only be reachable inside the Fly network. */

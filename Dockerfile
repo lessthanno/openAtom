@@ -37,6 +37,7 @@ ENV NODE_ENV=production PORT=3600 HOSTNAME=0.0.0.0
 WORKDIR /app
 COPY --from=web-build --chown=node:node /repo/web/.next/standalone ./
 COPY --from=web-build --chown=node:node /repo/web/.next/static ./web/.next/static
+COPY --from=web-build --chown=node:node /repo/web/public ./web/public
 USER node
 EXPOSE 3600
 CMD ["node", "web/server.js"]

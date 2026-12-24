@@ -18,11 +18,17 @@ export async function migrateStudioScaffoldLayout(sandbox: Pick<Sandbox, "files"
   }
   const path = workDir + "/app/layout.tsx";
   const source = await sandbox.files.read(path, { format: "text" }).catch(() => "");
-  if (typeof source !== "string" || !source.includes(STUDIO_TRANSIENT_SCAFFOLD_ATTR)) return false;
-  if (!source.includes("export default function RootLayout(") || !source.includes('title: "AI App"')) return false;
-  const stockRoot = /<html lang="en" suppressHydrationWarning data-atoms-transient-scaffold="v1">\s*<body>\s*\{children\}\s*<\/body>\s*<\/html>/;
-  if (!stockRoot.test(source)) return false;
-  const migrated = source.replace(stockRoot, (root) => root.replace(" " + STUDIO_TRANSIENT_SCAFFOLD_ATTR, ""));
+  if (typeof source !== "string") return false;
+  const migrated = migrateLegacyLayout(source);
+  if (migrated === source) return false;
   await sandbox.files.write(path, migrated);
   return true;
+}
+
+export function migrateLegacyLayout(source: string): string {
+  if (!source.includes(STUDIO_TRANSIENT_SCAFFOLD_ATTR)) return source;
+  if (!source.includes("export default function RootLayout(") || !source.includes('title: "AI App"')) return source;
+  const stockRoot = /<html lang="[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*" suppressHydrationWarning data-atoms-transient-scaffold="v1">\s*<body>\s*\{children\}\s*<\/body>\s*<\/html>/;
+  if (!stockRoot.test(source)) return source;
+  return source.replace(stockRoot, (root) => root.replace(" " + STUDIO_TRANSIENT_SCAFFOLD_ATTR, ""));
 }

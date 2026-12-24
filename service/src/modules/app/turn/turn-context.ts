@@ -1,3 +1,4 @@
+import type { BuildAppDto } from "../dto";
 import type { PrismaService } from "@/infra/prisma/prisma.service";
 import { type AppRuntimeEnv, type SseSend } from "@/lib/app-runtime";
 import { resolveStudioResponseLanguage } from "@/lib/claude-sdk-runner";
@@ -37,6 +38,7 @@ export type TurnRequest = {
   env: AppRuntimeEnv;
   userId?: string;
   buildSessionId: string | null;
+  planningRetry?: BuildAppDto["planningRetry"];
   history?: Array<{
     role: "user" | "assistant";
     content: string;

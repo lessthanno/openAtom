@@ -5,9 +5,10 @@ import { isStudioRuntimeBootPhase, localizeStudioPhase, resolvePhaseAfterVerifie
 import { type WebStudioProps, type StudioSessionLoadFailure, stringValue } from "./session-data";
 import type { useSessionState } from "./use-session-state";
 import type { useWorkspaceState } from "./use-workspace-state";
+import { currentInteraction } from "./interaction-recovery";
 import { buildPersistedRuntimeState } from "./session-persistence";
 import { isHttpUrl, UI_LANGUAGE, isE2bPreviewUrl, isRuntimeSessionId } from "./studio-runtime";
-import { resolveStudioPreviewProjection, shouldShowStudioPreviewContinuityOverlay, studioPreviewEmptyCopy } from "./preview-view";
+import { resolveStudioPreviewProjection, shouldBlockStudioPreviewInteraction, shouldShowStudioPreviewContinuityOverlay, studioPreviewEmptyCopy } from "./preview-view";
 import { stablePublishedUrl } from "./publish-state";
 
 export function usePreviewState(
@@ -37,6 +38,7 @@ export function usePreviewState(
   const sandboxRecoverAttemptsRef = useRef<number>(0);
   const previewStatusSeqRef = useRef(0);
   const [iframeUrl, setIframeUrl] = useState<string>("/");
+  const [sourceOnlyPreview, setSourceOnlyPreview] = useState(false);
   const [previewReady, setPreviewReady] = useState<boolean>(false);
   const previewReadyRef = useRef(false);
   const [displayedPreviewUrl, setDisplayedPreviewUrl] = useState<string | null>(null);
@@ -68,7 +70,9 @@ export function usePreviewState(
   const engSkillBufRef = useRef<string>("");
   const [runtimeSid, setRuntimeSid] = useState<string | null>(() => serverSnapshot?.runtimeSessionId ?? null);
   const runtimeSidRef = useRef<string | null>(serverSnapshot?.runtimeSessionId ?? null);
-  const [runtimeState, setRuntimeState] = useState<StudioRuntimeState>(() => normalizeRuntimeState(serverSnapshot?.runtimeState));
+  const [runtimeState, setRuntimeState] = useState<StudioRuntimeState>(() =>
+    currentInteraction(history, normalizeRuntimeState(serverSnapshot?.runtimeState), serverSnapshot?.activeTurn ? serverSnapshot.activeTurnId : null)
+  );
   const [hasHydratedSession, setHasHydratedSession] = useState(Boolean(serverSnapshot));
   const persistedRuntimeState = useMemo(() => buildPersistedRuntimeState(runtimeState, history, builtAgent), [runtimeState, history, builtAgent]);
   const hasPersistableSession = Boolean(hasHydratedSession || runtimeSid || builtAgent);
@@ -178,10 +182,16 @@ export function usePreviewState(
     runtimeBooting: isStudioRuntimeBootPhase(phase),
     runtimeFailed: lifecycle.preview.runtime === "failed",
   });
-  const previewView = previewProjection.view;
+  const awaitingInput = !!runtimeState.pendingQuestion && !isRestoring && !lifecycleView.previewProblem;
+  const previewView = awaitingInput && hasDisplayedPreview ? "ready" : previewProjection.view;
   const previewProblem = previewProjection.problem;
-  const previewInteractionBlocked =
-    hasDisplayedPreview && (!previewReady || isRestoring || isStudioRuntimeBootPhase(phase) || Boolean(previewPauseReason) || Boolean(previewProblem));
+  const previewInteractionBlocked = shouldBlockStudioPreviewInteraction({
+    hasDisplayedPreview,
+    previewReady,
+    isRestoring,
+    previewPauseReason,
+    problem: previewProblem,
+  });
   const showPreviewContinuityOverlay = shouldShowStudioPreviewContinuityOverlay({
     hasDisplayedPreview,
     previewInteractionBlocked,
@@ -241,6 +251,8 @@ export function usePreviewState(
   // Last SSE event id seen — used to resume the /stream on page refresh.
   return {
     streamRecoverUntilRef,
+    sourceOnlyPreview,
+    setSourceOnlyPreview,
     sandboxRecoverAttemptsRef,
     previewStatusSeqRef,
     iframeUrl,
@@ -269,6 +281,7 @@ export function usePreviewState(
     runtimeSid,
     setRuntimeSid,
     runtimeSidRef,
+    awaitingInput,
     pendingQuestion: runtimeState.pendingQuestion,
     setRuntimeState,
     setHasHydratedSession,

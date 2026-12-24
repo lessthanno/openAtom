@@ -40,7 +40,6 @@ export function useWorkspaceState(state: WebStudioProps & { initialTab: StudioEd
     [appendProblemMessage]
   );
   const toast = useToast();
-  const [viewedVersionId, setViewedVersionId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<StudioEditorTab>(initialTab);
   const [h5Sheet, setH5Sheet] = useState<"code" | null>(null);
   const [workspaceTabsReady, setWorkspaceTabsReady] = useState<boolean>(() => Boolean(serverSnapshot?.hasRestorableSnapshot || serverSnapshot?.builtAgent));
@@ -74,7 +73,7 @@ export function useWorkspaceState(state: WebStudioProps & { initialTab: StudioEd
     publishStateRef.current = publishState;
   }, [publishState]);
   const [unpublishing, setUnpublishing] = useState(false);
-  const publishInFlightRef = useRef(false);
+  const publishInFlightRef = useRef<false | "building" | "releasing">(false);
   const deployAbortRef = useRef<AbortController | null>(null);
   const deployCancelRequestedRef = useRef(false);
   const deployCancelInFlightRef = useRef(false);
@@ -107,8 +106,6 @@ export function useWorkspaceState(state: WebStudioProps & { initialTab: StudioEd
     appendProblemMessage,
     showProblemMessage,
     toast,
-    viewedVersionId,
-    setViewedVersionId,
     activeTab,
     setActiveTab,
     h5Sheet,

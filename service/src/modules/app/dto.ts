@@ -15,6 +15,11 @@ export const BuildAppBody = z.object({
   restoreFromSid: z.string().min(1).max(191).optional(),
   /** Start the turn and return immediately; client follows via /stream. */
   asyncStart: z.boolean().optional(),
+  // Clarification data only. Retrying a discussion always requires new approval.
+  planningRetry: z.object({
+    skipped: z.boolean(),
+    pairs: z.array(z.object({ question: z.string().trim().min(1).max(2000), answer: z.string().trim().min(1).max(8000) })).max(3),
+  }).optional(),
   /** Recent conversation context (last ~15 messages) so the coder/planner
    *  remembers the multi-turn discussion. Without this, replies like "yes",
    *  "sounds good", "go ahead" arrive as orphan instructions and the model

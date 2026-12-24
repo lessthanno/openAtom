@@ -33,35 +33,46 @@ export async function releaseToFly({
 }) {
   let publicReadinessPaths = ["/"];
   let buildContext: string | null = null;
-  let flyAppTouched = false;
+  let createdHere = false;
+  const cleanup = async () => {
+    if (!isFirstDeploy || !createdHere) return "";
+    const removed = await destroyFlyApp(resources, flyAppName).catch(() => ({ ok: false }));
+    if (removed.ok) return "";
+    resources.log.error({ flyAppName }, "unverified first release cleanup failed");
+    return " Cleanup could not be confirmed. Check Fly before retrying.";
+  };
 
   try {
     send({ phase: "packaging", message: "Packaging the app…" });
     const deliveryManifest = await sandbox.files.read(`${publishDir}/.atoms-delivery.json`, { format: "text" }).catch(() => null);
     publicReadinessPaths = extractPublicReadinessPathsFromDeliveryManifest(deliveryManifest);
-    buildContext = await createFlyBuildContext(sandbox, publishDir, flyAppName, deployEnv.FLY_REGION);
+    buildContext = await createFlyBuildContext(sandbox, publishDir, flyAppName, deployEnv.FLY_REGION, () => send({ phase: "bundle-transfer", message: "Transferring the build…" }));
 
     const fly = createFlyCli(deployEnv.FLY_API_TOKEN);
     send({ phase: "fly-launching", message: "Preparing the production environment…" });
     deployLog("preparing fly app", { flyAppName, org: deployEnv.FLY_ORG_SLUG });
-    flyAppTouched = true;
-    await ensureFlyApp(fly, flyAppName, deployEnv.FLY_ORG_SLUG, signal);
-    await ensurePublicAddresses(fly, flyAppName, signal);
-    await ensureDataVolume(fly, flyAppName, deployEnv.FLY_REGION, signal);
+    createdHere = await ensureFlyApp(fly, flyAppName, deployEnv.FLY_ORG_SLUG, signal) === "created";
+    // Both require the app, but neither depends on the other. Drain both
+    // before cleanup so a failed allocation cannot race app destruction.
+    const allocations = await Promise.allSettled([
+      ensurePublicAddresses(fly, flyAppName, signal),
+      ensureDataVolume(fly, flyAppName, deployEnv.FLY_REGION, signal),
+    ]);
+    for (const result of allocations) if (result.status === "rejected") throw result.reason;
 
     send({ phase: "fly-deploying", message: "Publishing the app…" });
     deployLog("starting fly deploy", { flyAppName });
     await deployToFly(fly, flyAppName, buildContext, send, signal);
   } catch (error) {
     // A first publish that never went live must not leave a billable app behind.
-    if (isFirstDeploy && flyAppTouched) await destroyFlyApp(resources, flyAppName);
+    const warning = await cleanup();
     if (signal.aborted) {
-      send({ phase: "cancelled", message: "Publish cancelled", cancelled: true });
+      send({ phase: "cancelled", message: "Publish cancelled" + warning, cancelled: true });
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
     deployLog("fly deploy failed", { error: message });
-    send({ error: message });
+    send({ error: message + warning });
     return;
   } finally {
     if (buildContext) await rm(buildContext, { recursive: true, force: true }).catch(() => {});
@@ -74,20 +85,31 @@ export async function releaseToFly({
     message: "Checking that the public URL is reachable…",
   });
   try {
-    const probe = await waitForPublicDeploymentReady(deployedUrl, { paths: publicReadinessPaths });
+    const probe = await waitForPublicDeploymentReady(deployedUrl, {
+      paths: publicReadinessPaths,
+      signal,
+      onFailure: reason => {
+        deployLog("public check retry", { reason });
+        send({ log: "[deploy] Public check: " + reason + ". Retrying…\n" });
+      },
+    });
+    send({ phase: "saving-release", message: "Saving the live URL…" });
     deployLog("public deployment ready", {
       flyAppName,
       deployedUrl,
       attempts: probe.attempts,
       status: probe.status,
-      paths: publicReadinessPaths,
+      checkedPaths: publicReadinessPaths.length,
     });
   } catch (e) {
-    resources.log.error({ err: e, sid: session.sessionId, flyAppName, deployedUrl }, "public deployment readiness check failed");
-    send({
-      error: "Deploy finished, but the public URL is not reachable yet, so the app was not marked published. Publish again.",
-    });
+    const warning = await cleanup();
+    if (signal.aborted) {
+      send({ phase: "cancelled", message: "Publish cancelled" + warning, cancelled: true });
+      return;
+    }
+    resources.log.error({ err: e, sid: session.sessionId, flyAppName }, "public deployment readiness check failed");
+    send({ error: "Public checks did not pass. This release was not confirmed." + warning });
     return;
   }
-  return deployedUrl;
+  return { deployedUrl, createdHere };
 }

@@ -1,19 +1,17 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
-import { StudioNavigation } from "./StudioNavigation";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Icon } from "@/components/home/home-icons";
 import { PRODUCT_NAME } from "@/lib/agentIdentity";
 import type { StudioEditorTab } from "@/lib/studioUrl";
 
 const icons = {
-  history: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
   collapse: "m11 5-7 7 7 7m9-14-7 7 7 7",
   expand: "m4 5 7 7-7 7m9-14 7 7-7 7",
   preview: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   report:
     "M3 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M13 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M17 2l1.7 3.3L22 7l-3.3 1.7L17 12l-1.7-3.3L12 7l3.3-1.7Z",
   code: "m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18",
-  versions: "M3 7V5a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1M2 9h20l-2 10a2 2 0 0 1-2 1H6a2 2 0 0 1-2-1Z",
   more: "M4 12h.1m7.9 0h.1m7.9 0h.1",
   down: "m6 9 6 6 6-6",
   plus: "M5 12h14M12 5v14",
@@ -39,7 +37,7 @@ export function StudioIcon({ name }: { name: keyof typeof icons }) {
   );
 }
 
-export function StudioPopover({ label, trigger, children }: { label: string; trigger: ReactNode; children: ReactNode }) {
+export function StudioPopover({ label, trigger, children, iconTools }: { label: string; trigger: ReactNode; children: ReactNode; iconTools?: boolean }) {
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const hide = (event: Event) => {
@@ -69,7 +67,7 @@ export function StudioPopover({ label, trigger, children }: { label: string; tri
         {trigger}
       </summary>
       <div
-        className="oa-panel absolute top-[calc(100%+8px)] z-[12] min-w-[162px] rounded-[13px] border border-[#e7e7e4] bg-white p-[5px] shadow-[0_8px_28px_#0001,0_2px_6px_#0001] [&_a]:flex [&_a]:w-full [&_a]:items-center [&_a]:gap-[9px] [&_a]:rounded-lg [&_a]:px-3 [&_a]:py-[9px] [&_a]:text-left [&_a]:text-[13px] [&_a]:font-medium [&_a]:text-[#383836] [&_a]:no-underline [&_a:hover]:bg-[#f4f4f2] [&_button]:flex [&_button]:w-full [&_button]:items-center [&_button]:gap-[9px] [&_button]:rounded-lg [&_button]:px-3 [&_button]:py-[9px] [&_button]:text-left [&_button]:text-[13px] [&_button]:font-medium [&_button]:text-[#383836] [&_button:hover]:bg-[#f4f4f2]"
+        className={`oa-panel absolute top-[calc(100%+8px)] z-[12] rounded-[13px] border border-[#e7e7e4] bg-white p-[5px] shadow-[0_8px_28px_#0001,0_2px_6px_#0001] ${iconTools ? "right-0 w-max" : "min-w-[162px] [&_a]:flex [&_a]:w-full [&_a]:items-center [&_a]:gap-[9px] [&_a]:rounded-lg [&_a]:px-3 [&_a]:py-[9px] [&_a]:text-left [&_a]:text-[13px] [&_a]:font-medium [&_a]:text-[#383836] [&_a]:no-underline [&_a:hover]:bg-[#f4f4f2] [&_button]:flex [&_button]:w-full [&_button]:items-center [&_button]:gap-[9px] [&_button]:rounded-lg [&_button]:px-3 [&_button]:py-[9px] [&_button]:text-left [&_button]:text-[13px] [&_button]:font-medium [&_button]:text-[#383836] [&_button:hover]:bg-[#f4f4f2]"}`}
         onClick={(e) => {
           if ((e.target as Element).closest("button,a") && ref.current) ref.current.open = false;
         }}
@@ -80,7 +78,16 @@ export function StudioPopover({ label, trigger, children }: { label: string; tri
   );
 }
 
+const compactQuery = "(max-width: 740px)";
+function subscribeCompact(update: () => void) {
+  const media = window.matchMedia(compactQuery);
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
+
 type HeaderProps = {
+  navigationOpen: boolean;
+  onOpenNavigation: () => void;
   name: string;
   tab: StudioEditorTab;
   onSelect: (next: StudioEditorTab) => void;
@@ -92,17 +99,27 @@ type HeaderProps = {
   publish: ReactNode;
 };
 
-export function StudioHeader({ name, tab, onSelect, codeReady, chatOpen, toggleChat, onBack, tools, publish }: HeaderProps) {
+export function StudioHeader({ navigationOpen, onOpenNavigation, name, tab, onSelect, codeReady, chatOpen, toggleChat, onBack, tools, publish }: HeaderProps) {
+  const compact = useSyncExternalStore(subscribeCompact, () => window.matchMedia(compactQuery).matches, () => false);
   const toggleLabel = chatOpen ? "Collapse conversation" : "Show conversation";
   return (
     <header
-      className="oa-header relative z-20 flex h-[46px] min-w-0 shrink-0 items-center pr-3 text-sm max-[640px]:pr-[9px] [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-[#616ac6] [&_a:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#616ac6] [&_button:focus-visible]:outline-offset-2 [&_summary:focus-visible]:outline-2 [&_summary:focus-visible]:outline-[#616ac6] [&_summary:focus-visible]:outline-offset-2"
-      data-split={chatOpen && tab === "preview"}
+      className="oa-header relative z-20 flex h-[52px] min-w-0 shrink-0 items-center pr-[9px] text-sm max-[641px]:pr-[9px] [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-[#616ac6] [&_a:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#616ac6] [&_button:focus-visible]:outline-offset-2 [&_summary:focus-visible]:outline-2 [&_summary:focus-visible]:outline-[#616ac6] [&_summary:focus-visible]:outline-offset-2"
+      data-split={chatOpen}
     >
       <div
-        className={`oa-project flex shrink-0 items-center gap-1.5 py-0 pr-[15px] pl-2 max-[1024px]:min-[641px]:gap-0.5 max-[1024px]:min-[641px]:pr-1.5 max-[640px]:min-w-0 max-[640px]:flex-1 max-[640px]:px-[5px] ${chatOpen && tab === "preview" ? "w-[var(--oa-side)] max-[640px]:w-auto" : "w-[min(29vw,310px)] max-[640px]:w-auto"}`}
+        className={`oa-project flex shrink-0 items-center gap-1.5 py-0 pr-[15px] pl-2 max-[1024px]:min-[641px]:gap-1 max-[1024px]:min-[641px]:pr-3 max-[641px]:min-w-0 max-[641px]:flex-1 max-[641px]:px-[5px] ${chatOpen ? "w-[var(--oa-side)] max-[641px]:w-auto" : "w-[min(29vw,310px)] max-[641px]:w-auto"}`}
       >
-        <StudioNavigation />
+        <button
+          type="button"
+          className="oa-project-symbol grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-[#eaeae8] text-[#20201f] hover:bg-[#dededb] [&_svg]:size-[15px]"
+          aria-label="Open navigation"
+          title="Open navigation"
+          aria-expanded={navigationOpen}
+          onClick={onOpenNavigation}
+        >
+          <Icon name="PanelLeft" />
+        </button>
         <div className="mr-auto min-w-0 [&_summary>svg]:shrink-0">
           <StudioPopover
             label={name + " · Project menu"}
@@ -115,54 +132,46 @@ export function StudioHeader({ name, tab, onSelect, codeReady, chatOpen, toggleC
           >
             <button onClick={onBack}>Back</button>
             <a href="/#projects">My projects</a>
-            <a href="/">New project</a>
           </StudioPopover>
         </div>
         <button
-          className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-[#525250] hover:bg-[#eaeae8]"
-          aria-label="Version history"
-          title="Version history"
-          onClick={() => onSelect("versions")}
+          className="oa-fold inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-[#525250] hover:bg-[#eaeae8] max-[641px]:hidden"
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          onClick={toggleChat}
         >
-          <StudioIcon name="history" />
+          <StudioIcon name={chatOpen ? "collapse" : "expand"} />
         </button>
-        {tab === "preview" && (
-          <button
-            className="oa-fold inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-[#525250] hover:bg-[#eaeae8] max-[640px]:hidden"
-            aria-label={toggleLabel}
-            title={toggleLabel}
-            onClick={toggleChat}
-          >
-            <StudioIcon name={chatOpen ? "collapse" : "expand"} />
-          </button>
-        )}
       </div>
-      <nav aria-label={PRODUCT_NAME + " workspace"} className="oa-switch flex items-center gap-px rounded-[11px] bg-[#efefed] p-0.5 leading-none max-[640px]:mr-[5px] [&_.oa-panel]:right-0 [&_.oa-panel]:min-w-0">
-        {(["preview", "report", "code", "versions"] as const).map((id) => {
-          const label = id[0].toUpperCase() + id.slice(1);
-          return (
-            <button
-              key={id}
-              type="button"
-              className={`inline-flex h-[27px] min-w-[34px] items-center justify-center gap-[5px] rounded-lg px-2 text-[#80807e] hover:bg-[#eaeae8] disabled:cursor-default disabled:opacity-45 max-[640px]:hidden ${tab === id ? "bg-white font-[550] text-[#20201f] shadow-[0_1px_4px_#0001,0_0_0_1px_#00000008]" : ""}`}
-              aria-label={label}
-              title={label}
-              disabled={id === "code" && !codeReady}
-              aria-pressed={tab === id}
-              onClick={() => onSelect(id)}
-            >
-              <StudioIcon name={id} />
-              {tab === id && <span className="max-[1024px]:hidden">{label}</span>}
-            </button>
-          );
-        })}
-        {tab === "preview" && (
-          <StudioPopover label="Preview tools" trigger={<StudioIcon name="more" />}>
-            {tools}
-          </StudioPopover>
-        )}
-      </nav>
-      <div className="oa-publish ml-auto shrink-0">{publish}</div>
+      <div className="@container flex min-w-0 flex-1 items-center gap-2 pr-2 max-[641px]:flex-none max-[641px]:w-[44px] max-[641px]:justify-end">
+        <nav aria-label={PRODUCT_NAME + " workspace"} className={`oa-switch ${tab === "preview" ? "" : "max-[641px]:hidden"} flex items-center gap-px rounded-[11px] bg-[#efefed] p-0.5 leading-none max-[641px]:mr-[5px]`}>
+          {(["preview", "report", "code"] as const).map((id) => {
+            const label = id[0].toUpperCase() + id.slice(1);
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`inline-flex h-7 min-w-[32px] items-center justify-center gap-[5px] rounded-lg px-[7px] text-[13px] text-[#636361] hover:bg-[#eaeae8] disabled:cursor-default disabled:opacity-45 max-[641px]:hidden ${tab === id ? "bg-white font-[550] text-[#20201f]! shadow-[0_1px_4px_#0001,0_0_0_1px_#00000008]" : ""}`}
+                aria-label={label}
+                title={label}
+                disabled={id === "code" && !codeReady}
+                aria-pressed={tab === id}
+                onClick={() => onSelect(id)}
+              >
+                <StudioIcon name={id} />
+                <span className={tab === id ? "hidden @min-[290px]:inline" : "hidden @min-[366px]:inline"}>{label}</span>
+              </button>
+            );
+          })}
+          {tab === "preview" && compact && (
+            <StudioPopover iconTools label="Preview tools" trigger={<StudioIcon name="more" />}>
+              {tools}
+            </StudioPopover>
+          )}
+        </nav>
+        {tab === "preview" && !compact && tools}
+      </div>
+      <div className="oa-publish ml-auto flex shrink-0 items-center gap-1.5">{publish}</div>
     </header>
   );
 }

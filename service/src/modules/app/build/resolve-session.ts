@@ -41,19 +41,21 @@ export async function resolveBuildSession(resources: AppBuildResources, body: Bu
   const requestedSessionId = body.sessionId?.trim() || null;
   await resources.refs.assertBuildSessionOwner({ id: userId }, buildSessionId);
   const buildSessionLink = buildSessionId
-    ? await resources.prisma.buildSession
-        .findUnique({
-          where: { id: buildSessionId },
-          select: { runtimeSessionId: true, builtAgentId: true },
-        })
-        .then((row) => row ?? null)
-        .catch(() => null)
+    ? await resources.prisma.buildSession.findUnique({
+        where: { id: buildSessionId },
+        select: { runtimeSessionId: true, builtAgentId: true },
+      })
     : null;
   const buildSessionRuntimeId = buildSessionLink?.runtimeSessionId?.trim() || null;
   const buildSessionBuiltAgentId = buildSessionLink?.builtAgentId?.trim() || null;
-  const existingSession = requestedSessionId ? await getSession(requestedSessionId) : buildSessionRuntimeId ? await getSession(buildSessionRuntimeId) : null;
+  // A tab may still hold the runtime from before another tab restored the project.
+  const runtimeId = buildSessionRuntimeId ?? requestedSessionId;
+  const existingSession = runtimeId ? await getSession(runtimeId) : null;
   if (existingSession) {
-    await resources.refs.assertRuntimeOwner({ id: userId }, requestedSessionId ?? buildSessionRuntimeId ?? existingSession.sessionId, existingSession);
+    await resources.refs.assertRuntimeOwner({ id: userId }, existingSession.sessionId, existingSession);
+    if (buildSessionId && existingSession.buildSessionId !== buildSessionId && (existingSession.buildSessionId || !buildSessionRuntimeId)) {
+      resources.refs.runtimeForbidden();
+    }
   }
   return { message, restoreFromSid, buildSessionId, env, requestedSessionId, buildSessionRuntimeId, buildSessionBuiltAgentId, existingSession };
 }

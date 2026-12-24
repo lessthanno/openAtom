@@ -1,6 +1,12 @@
+import { installationId } from "../gates/dependency-state";
+import { localStage } from "../local-stage";
+import { onlyStaticHeadingChanged, priorPersistence } from "./display-proof";
+import { onlyInstallationLockChanged, timed, type VerifiedCode, type VerifiedDatabase } from "./verification-proof";
+import type { ProbePair } from "../studio-gate.service";
 import { runClaudeAgentLoop } from "@/lib/claude-sdk-runner";
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import { diffWorkspaceSnapshots, type ArtifactGate, type StudioBuildCheckpoint } from "@atoms-demo/harness";
+import { isLegacyNextWorkspace } from "../legacy-next";
 import { publicStudioBuildCheckpoint } from "../studio-build-checkpoint-projection";
 import { verifyRepairableStudioBuildGates, verifyStudioWorkspaceBeforeRepair } from "../studio-build-gate-repair";
 import { StudioBuildCancelledError } from "../studio-build-runtime.service";
@@ -24,7 +30,7 @@ export type StudioImplResult = Awaited<ReturnType<typeof runClaudeAgentLoop>>;
 
 export function createRepairLoop(
   ctx: AuthorizeImplementationResult & {
-    repair: { checkpoint: StudioBuildCheckpoint; latestResult: StudioImplResult | null };
+    repair: { code?: VerifiedCode; verified?: VerifiedDatabase; checkpoint: StudioBuildCheckpoint; latestResult: StudioImplResult | null };
     implementationPriorHistory: ReturnType<typeof selectStudioImplementationHistory>;
   }
 ) {
@@ -51,21 +57,42 @@ export function createRepairLoop(
   const repairBuildGraph = studioBuildGraph;
   const repairBeforeSnapshot = beforeWorkspaceSnapshot;
   const repairCheckpoint = repair.checkpoint;
+  const measure = <T>(stage: string, fn: () => Promise<T>) => timed(services.log, durableStudioBuildSessionId, turnId, stage, fn);
   const verifyCurrentImplementationWorkspace = async (): Promise<{ ok: boolean; issues: string[] }> => {
-    await services.runtime.syncDependenciesForManifestChange(workspace.sandbox, activeSession, send).catch((err) => {
+    repair.verified = undefined;
+    repair.code = undefined;
+    let synced = true;
+    await measure("dependencies", () => services.runtime.syncDependenciesForManifestChange(workspace.sandbox, activeSession, send)).catch((err) => {
+      synced = false;
       services.log.warn(`dependency sync during verified impl failed: ${String(err)}`);
     });
-    await services.runtime.autoInstallMissingDepsFromNextLog(workspace.sandbox, activeSession, send);
+    // An unchanged import graph cannot introduce a new package. Historical Vite
+    // diagnostics are optional hints, never the authority on current imports.
+    const written = repair.checkpoint.afterSnapshot;
+    if (synced && written && activeSession.syncedDependencyFingerprint?.startsWith("install:") &&
+        await onlyStaticHeadingChanged(repairBeforeSnapshot, written)) {
+      void localStage(durableStudioBuildSessionId, "dependencies-log-skipped", 0);
+    } else {
+      await measure("dependencies-log", () => services.runtime.autoInstallMissingDepsFromNextLog(workspace.sandbox, activeSession, send));
+    }
     if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioBuildCancelledError();
 
-    const verification = await services.gates.verifyGeneratedAppRender(workspace.sandbox, activeSession);
+    const verification = await measure("render", () => services.gates.verifyGeneratedAppRender(workspace.sandbox, activeSession, isLegacyNextWorkspace(repairBeforeSnapshot.files)));
     if (verification.ok) {
-      const afterSnapshot = await captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir);
+      const afterSnapshot = await measure("verify-snapshot", () => captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir));
       const fileDiff = diffWorkspaceSnapshots(repairBeforeSnapshot, afterSnapshot);
+      let candidate: VerifiedDatabase | undefined;
+      const probes: ProbePair | undefined = repairCheckpoint.gates.some(g => g.required && g.gate === "browser") ? { collectCover: true } : undefined;
+      if (synced && probes && activeSession.buildSessionId === durableStudioBuildSessionId) {
+        const prior = await priorPersistence(activeSession, studioExecutionId, repairBeforeSnapshot, afterSnapshot);
+        if (prior && await installationId(workspace.sandbox, activeSession.workDir) === activeSession.syncedDependencyFingerprint) {
+          probes.previousPersistence = prior;
+        }
+      }
       const gateVerification = await verifyRepairableStudioBuildGates({
         requiredGates: repairCheckpoint.gates.filter((gate) => gate.required).map((gate) => gate.gate as ArtifactGate),
-        evaluate: (gate) =>
-          services.gates.evaluateStudioBuildGate(
+        evaluate: async (gate) => {
+          const check = await measure("verify-" + gate, () => services.gates.evaluateStudioBuildGate(
             {
               executionId: studioExecutionId,
               graph: repairBuildGraph,
@@ -78,10 +105,37 @@ export function createRepairLoop(
             workspace.sandbox,
             activeSession,
             params.message,
-            () => isTurnCancellationRequested(runtimeSessionId, turnId)
-          ),
+            () => isTurnCancellationRequested(runtimeSessionId, turnId),
+            undefined, probes
+          ));
+          if (synced && gate === "code" && check.status === "passed" && activeSession.syncedDependencyFingerprint) {
+            repair.code = {
+              executionId: studioExecutionId, source: afterSnapshot.id, sandbox: workspace.sandbox,
+              sandboxId: activeSession.sandboxId, generation: activeSession.generation, workDir: activeSession.workDir,
+              fingerprint: activeSession.syncedDependencyFingerprint, reasons: check.evidence,
+            };
+          }
+          if (synced && gate === "database" && check.status === "passed" && probes?.proof && activeSession.syncedDependencyFingerprint) {
+            if (probes.proof.evidence.reusedPersistence) void localStage(durableStudioBuildSessionId, "prior-database-reused", 0);
+            candidate = {
+              probe: probes.proof, reasons: check.evidence, sandboxId: activeSession.sandboxId,
+              generation: activeSession.generation, fingerprint: activeSession.syncedDependencyFingerprint,
+            };
+          }
+          return check;
+        },
       });
+      if (gateVerification.ok) {
+        const original = repair.checkpoint.afterSnapshot;
+        if (synced && original && onlyInstallationLockChanged(original, afterSnapshot)) {
+          repair.checkpoint = await measure("verified-lock-checkpoint", () =>
+            services.studioBuildRuntime.checkpointImplementation(studioExecutionId, durableStudioBuildSessionId, afterSnapshot));
+        }
+        repair.verified = candidate;
+      }
       if (!gateVerification.ok) {
+        repair.code = undefined;
+        repair.verified = undefined;
         verification.ok = false;
         verification.issues = [...verification.issues, ...gateVerification.issues];
       }
@@ -126,6 +180,8 @@ export function createRepairLoop(
         toolWritePaths: collectStudioToolWritePaths(result?.messages ?? []),
       });
       if (restoredMutationIssue) {
+        repair.code = undefined;
+        repair.verified = undefined;
         verification.ok = false;
         verification.issues = [...verification.issues, restoredMutationIssue];
       }
@@ -158,7 +214,7 @@ export function createRepairLoop(
         occurredAt: Date.now(),
       });
       lastIssues = verification.issues;
-      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: params.message });
+      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: ctx.implementationRequest });
       emit.log(
         "⚠ Restored source still has deterministic verification issues. Starting a focused repair.\n" +
           verification.issues.map((issue) => `- ${issue}`).join("\n") +
@@ -195,7 +251,8 @@ export function createRepairLoop(
       });
       let thrownTransportInterruption: unknown = null;
       try {
-        result = await runClaudeAgentLoop(workspace.sandbox, activeSession, currentPrompt, env, send, {
+        repair.verified = undefined;
+        result = await measure("model-tools", () => runClaudeAgentLoop(workspace.sandbox, activeSession, currentPrompt, env, send, {
           agentKey: "impl",
           transcriptScopeId: turnId,
           resetTranscriptBeforeRun: repairing,
@@ -208,7 +265,7 @@ export function createRepairLoop(
           ...(runPolicy.includeConversationContext && implementationPriorHistory.length > 0 ? { priorHistory: implementationPriorHistory } : {}),
           responseLanguage,
           isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),
-        });
+        }));
       } catch (error) {
         if (!isStudioImplementationTransportInterruption(error)) throw error;
         thrownTransportInterruption = error;
@@ -256,8 +313,8 @@ export function createRepairLoop(
         emit.log("⚠ The coding runtime stopped. Verifying the saved workspace before deciding whether a repair is needed.\n");
       }
 
-      const implementationSnapshot = await captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir);
-      repair.checkpoint = await services.studioBuildRuntime.checkpointImplementation(studioExecutionId, durableStudioBuildSessionId, implementationSnapshot);
+      const implementationSnapshot = await measure("implementation-snapshot", () => captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir));
+      repair.checkpoint = await measure("implementation-checkpoint", () => services.studioBuildRuntime.checkpointImplementation(studioExecutionId, durableStudioBuildSessionId, implementationSnapshot));
       const mutationResolution = resolveStudioImplementationMutationDiff({
         beforeSnapshot: repairBeforeSnapshot,
         afterSnapshot: implementationSnapshot,
@@ -285,6 +342,7 @@ export function createRepairLoop(
         toolWritePaths,
       });
       if (mutationIssue) {
+        repair.code = undefined;
         services.log.warn(
           {
             event: "studio_implementation_no_source_change",
@@ -297,6 +355,7 @@ export function createRepairLoop(
           },
           "Studio implementation produced no current-turn source mutation"
         );
+        repair.verified = undefined;
         verification.ok = false;
         verification.issues = [...verification.issues, mutationIssue];
       }
@@ -342,7 +401,7 @@ export function createRepairLoop(
           "\n"
       );
 
-      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: params.message });
+      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: ctx.implementationRequest });
     }
 
     const reason = attempt >= STUDIO_IMPL_MAX_ATTEMPTS ? `after ${attempt} implementation attempts` : "before the build deadline";

@@ -1,6 +1,8 @@
+import type { CodeTarget } from "@/components/chat/workspace/code-target";
+import { isAppChange, visibleCompletionSummary } from "@/lib/activity/narration";
 import { AgentMentionButton } from "@/components/shared/MentionInput";
-import { useRef, useEffect, useMemo, useState } from "react";
-import { MessageActions, QuestionCard, StreamingCursor } from "@/components/ui";
+import { useRef, useEffect, useMemo } from "react";
+import { QuestionCard, StreamingCursor } from "@/components/ui";
 import { MarkdownRenderer } from "@/components/shared/MarkdownRenderer";
 import {
   buildStudioCompletionFallback,
@@ -16,17 +18,16 @@ import { PlanCard } from "../PlanCard";
 import { PlanDraftCard } from "../PlanDraftCard";
 import { PlannerPlanCard, parsePlannerPlanFile } from "../PlannerPlanCard";
 import type { ChatMessage, OptionCard, PlanData } from "@/lib/types";
-import { extractFileOutputs, hasMeaningfulStudioActivity } from "./message-content";
+import { extractFileOutputs, hasMeaningfulStudioActivity, messageFilePath } from "./message-content";
 import { extractStructuredFilePreview, extractPlannerPlanFromContent } from "./plan-content";
 import { safeFailedTerminalContent, TerminalProblemSummary, InlineErrorAlert } from "./message-problem";
 import { StudioRunActivity } from "./run-activity";
-import { StudioIcon, StudioPopover } from "../studio/StudioHeader";
 import { EditedFilesSummary } from "./edited-files-summary";
 
 // Only link a direct reference to the Preview tab in completed prose.
 // Code spans and fenced blocks are handled separately by MarkdownRenderer.
 function linkPreview(text: string, open: () => void) {
-  const tokens = text.split(/((?<=可在|点击|打开|前往|切换到|查看)预览(?=中|里|页|面板|标签|查看|[，。！])|(?<=\bopen |\bin |\bclick )Preview\b)/gu);
+  const tokens = text.split(/((?<=可在|点击|打开|前往|切换到|查看)预览(?=中|里|页|面板|标签|查看|[，。！])|(?<=\b[Oo]pen |\b[Ii]n |\b[Cc]lick )Preview\b)/gu);
   if (tokens.length === 1) return text;
   return tokens.map((token, index) => index % 2 === 0 ? token : (
     <button type="button" className="oa-inline-preview mx-[5px] my-px inline-flex h-6 min-w-[58px] items-center justify-center gap-[5px] rounded-[14px] bg-[#ebeef7] px-2 align-middle text-xs font-semibold text-[#425bff] hover:bg-[#dce2fa]" key={index} onClick={open}>
@@ -41,10 +42,11 @@ function linkPreview(text: string, open: () => void) {
 
 export function AssistantMsg({
   content,
-  versionCard,
   onOpenResult,
   contentFinalized,
   turnStatus,
+  turnId,
+  liveTurn,
   options,
   plan,
   planDraft,
@@ -70,7 +72,7 @@ export function AssistantMsg({
   onRevisePlan,
   planLoading,
   onSubmitAnswers,
-  onOpenFile,
+  onOpenCode,
   plannerPlanJson,
   minimal,
   showStreamingCursor,
@@ -78,10 +80,11 @@ export function AssistantMsg({
   turnStartedAt,
 }: {
   content: string;
-  versionCard?: React.ReactNode;
-  onOpenResult?: (tab: "preview" | "versions") => void;
+  onOpenResult?: () => void;
   contentFinalized?: boolean;
   turnStatus?: ChatMessage["turnStatus"];
+  turnId?: string;
+  liveTurn?: boolean;
   options?: OptionCard[];
   plan?: PlanData;
   planDraft?: ChatMessage["planDraft"];
@@ -107,8 +110,8 @@ export function AssistantMsg({
   onApprovePlan?: () => void;
   onRevisePlan?: (feedback: string) => void;
   planLoading?: boolean;
-  onSubmitAnswers?: (agentKey: string, answers: Record<string, string>) => void;
-  onOpenFile?: (path: string) => void;
+  onSubmitAnswers?: (agentKey: string, answers: Record<string, string>, requestId?: string) => void;
+  onOpenCode?: (target: CodeTarget) => void;
   plannerPlanJson?: string | null;
   minimal?: boolean;
   showStreamingCursor?: boolean;
@@ -116,14 +119,17 @@ export function AssistantMsg({
   turnStartedAt?: number;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
-  const [liked, setLiked] = useState<boolean | null>(null);
   const publicContent = useMemo(() => {
-    const displayed = studioAssistantContentForDisplay(content, activityEvents, contentFinalized);
+    const displayed = visibleCompletionSummary(studioAssistantContentForDisplay(content, activityEvents, contentFinalized));
     return isStudioCancelledStopCopy(displayed) ? studioCancelledStopCopyForDisplay(displayed) : displayed;
   }, [activityEvents, content, contentFinalized]);
   const extractedFileOutputs = useMemo(() => extractFileOutputs(publicContent), [publicContent]);
   const fileOutputs = useMemo(() => (files !== undefined ? files : extractedFileOutputs), [files, extractedFileOutputs]);
   const structuredFilePreview = useMemo(() => extractStructuredFilePreview(publicContent, fileOutputs), [fileOutputs, publicContent]);
+  const appFiles = useMemo(
+    () => fileOutputs.filter(({ path }) => isAppChange(path)),
+    [fileOutputs]
+  );
   const inlinePlannerPlan = useMemo(() => extractPlannerPlanFromContent(publicContent), [publicContent]);
   const activeProblem = showProblem === false ? undefined : problem;
   // Planner plans get a dedicated roster card — hide the raw JSON from the
@@ -141,26 +147,45 @@ export function AssistantMsg({
       : null;
 
   const activeRun = isLast && loading && !turnStatus;
+  const openCode = onOpenCode && ((target: CodeTarget) => {
+    const change = target.mode === "diff" ? files?.find(file => messageFilePath(file.path) === target.path) : undefined;
+    onOpenCode({
+      ...target,
+      turnId,
+      live: liveTurn ?? activeRun,
+      ...(change && {
+        additions: target.additions ?? change.additions,
+        deletions: target.deletions ?? change.deletions,
+      }),
+    });
+  });
   const language = responseLanguage ?? "en";
-  const resultLanguage = /[㐀-鿿]/u.test(visibleContent) ? "zh" : language;
+  const publicQuestions = questions?.filter((question) => question.id !== "__plan__");
+  const waitingForReview = Boolean(isLast && !turnStatus && (
+    (planDraft?.status === "awaiting_approval" && !planLoading) ||
+    (publicQuestions?.length && !answers && !planDraft && !skippedQuestions)
+  ));
   const fallbackSummary =
     !visibleContent && !activeRun && !activeProblem && !inlinePlannerPlan && turnStatus !== "failed"
       ? turnStatus === "cancelled"
         ? STUDIO_CANCELLED_STOP_COPY_EN
-        : fileOutputs.length > 0
+        : appFiles.length > 0
           ? turnStatus === "completed"
-            ? buildStudioCompletionFallback(fileOutputs, language)
+            ? buildStudioCompletionFallback(appFiles, language)
             : "Files changed, but completion has not been confirmed. Check Preview before continuing."
           : turnStatus === "completed"
             ? "This run finished, but no final reply arrived. Ask again."
             : ""
       : "";
-  const editedFiles = !minimal && !activeRun && fileOutputs.length > 0 && (!filePlannerPlan || turnStatus === "failed") ? (
-    <EditedFilesSummary files={fileOutputs} onOpenFile={onOpenFile} />
+  const editedFiles = !minimal && !activeRun && appFiles.length > 0 && (!filePlannerPlan || turnStatus === "failed") ? (
+    <EditedFilesSummary files={appFiles} onOpenCode={openCode} />
   ) : null;
   const resultContent = visibleContent || fallbackSummary;
   const showMarkdownSummary = Boolean(resultContent && !activeProblem && !inlinePlannerPlan && (!activeRun || !activityEvents?.length));
-  const showAssistantIdentity = Boolean(displayAgent) || (!activeRun && !hasRunActivity && fileOutputs.length === 0 && !turnStatus);
+  const hasMessage = Boolean(resultContent || publicQuestions?.length || planDraft || plan || options?.length || inlinePlannerPlan || activeProblem);
+  const showAssistantIdentity = displayAgent
+    ? !isProductIdentity(displayAgent) || hasMessage || hasRunActivity
+    : hasMessage && !activeRun && !hasRunActivity && appFiles.length === 0 && !turnStatus;
   const questionAgent =
     displayAgent ??
     (questions && questions.length > 0
@@ -172,7 +197,7 @@ export function AssistantMsg({
           color: "#1C1917",
         }
       : null);
-  const showSpecialistRole = Boolean(displayAgent && !isProductIdentity(displayAgent));
+  const role = displayAgent && !isProductIdentity(displayAgent) ? displayAgent.role.trim() : "";
   // Follow the stream — auto-scroll the bubble's inner container to the
   // bottom ONLY if the user is already parked at the bottom. If they've
   // scrolled up to re-read an earlier line, we don't yank them back down.
@@ -186,17 +211,20 @@ export function AssistantMsg({
   return (
     <div className="group x-assistant-row pl-[clamp(4px,44cqw-167px,44px)] break-words text-[#474745] @max-[390px]:pl-1" data-turn-status={turnStatus}>
       <div className="min-w-0">
-        {/* Build activity belongs to one product identity. Specialist persona
-            labels remain available only for non-build conversational turns. */}
         {showAssistantIdentity && (
           <div
-            className="oa-identity mb-[15px] ml-[calc(-1*clamp(4px,44cqw-167px,44px))] flex min-h-8 flex-wrap items-center gap-2 text-sm font-[450] text-[#80807e] @max-[390px]:ml-0 @max-[390px]:gap-[5px] [&_.agent-portrait]:mr-1 [&_.agent-portrait]:size-8 [&_.agent-portrait]:rounded-full [&_.agent-portrait]:bg-[#edece8] [&_.agent-portrait]:object-contain [&_.agent-portrait]:p-[3px] [&_time]:text-[13px] [&_time]:whitespace-nowrap @max-[390px]:[&_time]:text-xs"
+            className="oa-identity mb-2 ml-[calc(-1*clamp(4px,44cqw-167px,44px))] flex min-h-8 flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)] @max-[390px]:ml-0 @max-[390px]:gap-[5px] [&_.agent-portrait]:size-8 [&_.agent-portrait]:rounded-full [&_.agent-portrait]:bg-[#edece8] [&_.agent-portrait]:object-contain [&_.agent-portrait]:p-[3px] [&_time]:text-[13px] [&_time]:whitespace-nowrap @max-[390px]:[&_time]:text-xs"
           >
             {displayAgent ? (
               <>
                 <AgentMentionButton agentKey={displayAgent.key} name={displayAgent.name} />
-                <span>{displayAgent.name}</span>
-                {showSpecialistRole && <em className="studio-agent-role border-l border-[#e0e0dd] pl-2 not-italic">{displayAgent.role}</em>}
+                <span className="font-semibold text-[var(--text-primary)]">{displayAgent.name}</span>
+                {role && (
+                  <span className="studio-agent-role inline-flex items-center gap-2 text-[13px]">
+                    <span className="text-[var(--border-strong,#dadad8)]" aria-hidden="true">|</span>
+                    {role}
+                  </span>
+                )}
               </>
             ) : (
               <>
@@ -205,37 +233,22 @@ export function AssistantMsg({
               </>
             )}
             {turnStartedAt && Number.isFinite(turnStartedAt) ? (
-              <time title="Turn started">
+              <time title="Turn started" className="ml-auto text-[var(--text-tertiary)]">
                 {new Date(turnStartedAt).toLocaleString("en-US", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
               </time>
             ) : null}
           </div>
         )}
-        {/* Mission caption — "Musk is doing X" / "Engineer is producing SKILL.md".
-            Grounds the bubble before any tokens arrive so the user knows the
-            agent's job, not just their name. */}
-        {showAssistantIdentity && displayAgent?.mission && (
-          <div
-            style={{
-              fontSize: 12,
-              color: "var(--text-secondary)",
-              marginBottom: 8,
-              lineHeight: 1.5,
-            }}
-          >
-            {displayAgent.mission}
-          </div>
-        )}
         <StudioRunActivity
-          loading={loading}
+          loading={loading && !waitingForReview}
           phase={phase}
           thinking={thinking}
           thinkingDurationMs={thinkingDurationMs}
           toolCalls={toolCalls}
           activityEvents={activityEvents}
           isLast={isLast}
-          onOpenFile={onOpenFile}
-          responseLanguage={resultLanguage}
+          onOpenCode={openCode}
+          responseLanguage="en"
           turnStartedAt={turnStartedAt}
           turnStatus={turnStatus}
           editedFiles={turnStatus === "completed" ? editedFiles : null}
@@ -248,7 +261,7 @@ export function AssistantMsg({
               <MarkdownRenderer
                 content={formatStudioProseForDisplay(resultContent)}
                 suppressHorizontalRules
-                renderText={onOpenResult ? (text) => linkPreview(text, () => onOpenResult("preview")) : undefined}
+                renderText={onOpenResult ? (text) => linkPreview(text, onOpenResult) : undefined}
               />
               {activeRun && showStreamingCursor && <StreamingCursor />}
             </div>
@@ -280,7 +293,7 @@ export function AssistantMsg({
 
         {/* Planner clarify — shown inline with the Planner bubble. Resumes
             the paused orchestrator via /api/agent/build/answer on submit. */}
-        {questions && questions.length > 0 && questionAgent && (!planDraft || Boolean(answers) || skippedQuestions) && (
+        {publicQuestions && publicQuestions.length > 0 && questionAgent && (
           <QuestionCard
             agent={{
               key: questionAgent.key,
@@ -289,12 +302,9 @@ export function AssistantMsg({
               initial: questionAgent.initial,
               color: questionAgent.color,
             }}
-            questions={questions.map((q) => ({
-              id: q.id,
-              q: q.q,
-              type: q.type,
-              ...(q.options ? { options: q.options } : {}),
-            }))}
+            questions={publicQuestions}
+            historyOnly={!isLast || Boolean(planDraft || turnStatus)}
+            loading={planLoading}
             {...(answers || skippedQuestions ? { submittedAnswers: answers ?? {} } : {})}
             skipped={skippedQuestions === true}
             onSubmit={(a) => onSubmitAnswers?.(questionAgent.key, a)}
@@ -307,38 +317,15 @@ export function AssistantMsg({
             key={planDraft.requestId ?? planDraft.summary}
             summary={planDraft.summary}
             status={planDraft.status}
-            loading={planLoading || (planDraft.status === "awaiting_approval" && !isLast)}
-            onApprove={() => onSubmitAnswers?.(displayAgent.key, { __plan_action: "approve" })}
-            onRevise={(feedback) => onSubmitAnswers?.(displayAgent.key, { __plan_action: "revise", __plan_feedback: feedback })}
+            historyOnly={!isLast || !!turnStatus}
+            loading={planLoading}
+            onApprove={() => onSubmitAnswers?.(displayAgent.key, { __plan_action: "approve" }, planDraft.requestId)}
+            onRevise={(feedback) => onSubmitAnswers?.(displayAgent.key, { __plan_action: "revise", __plan_feedback: feedback }, planDraft.requestId)}
           />
         )}
 
         {/* Build plan card */}
         {plan && onApprovePlan && onRevisePlan && <PlanCard plan={plan} onApprove={onApprovePlan} onRevise={onRevisePlan} loading={planLoading} />}
-
-        {versionCard}
-
-        {/* Feedback belongs to a completed answer. During the active SSE turn,
-            visibleContent may already contain partial text even though the
-            response is not yet stable enough to copy or rate. */}
-        {turnStatus !== "failed" && visibleContent && !activeProblem && !activeRun && !isStudioCancelledStopCopy(visibleContent) && (
-          <div className="x-msg-actions mt-4 flex opacity-100 max-[640px]:flex [&_.oa-panel]:top-auto [&_.oa-panel]:bottom-[calc(100%+6px)] [&_.oa-panel]:left-[-48px] [&_.oa-panel]:min-w-[132px] [&>div>button]:size-6 @max-[390px]:mt-3 @max-[390px]:[&>div>button]:size-8 pointer-coarse:[&>div>button]:size-9">
-            <MessageActions
-              onCopy={() => {
-                void navigator.clipboard.writeText(visibleContent);
-              }}
-              onLike={() => setLiked(liked === true ? null : true)}
-              onDislike={() => setLiked(liked === false ? null : false)}
-              extra={onOpenResult && (
-                <StudioPopover label={resultLanguage === "zh" ? "更多" : "More"} trigger={<StudioIcon name="more" />}>
-                  <button type="button" onClick={() => onOpenResult("preview")}><StudioIcon name="preview" />{resultLanguage === "zh" ? "预览" : "Preview"}</button>
-                  <button type="button" onClick={() => onOpenResult("versions")}><StudioIcon name="history" />{resultLanguage === "zh" ? "版本历史" : "Versions"}</button>
-                </StudioPopover>
-              )}
-              liked={liked}
-            />
-          </div>
-        )}
       </div>
     </div>
   );

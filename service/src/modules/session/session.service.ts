@@ -1,6 +1,7 @@
+import { projectCovers } from "@/lib/project-cover";
 import { recoverVerifiedTurns } from "./recover-verified-turns";
 import { meaningfulProjectName } from "@/modules/app/studio-project-title";
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, PayloadTooLargeException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { rewriteFlyDevUrl } from "@/lib/app-runtime";
@@ -92,7 +93,7 @@ export class SessionService {
           buildType,
           history,
           title,
-          runtimeSessionId: null,
+          ...(buildType === "app" || existing?.buildType === "app" ? {} : { runtimeSessionId: null }),
           runtimeState,
           builtAgentId: null,
           builtAgentSlug: null,
@@ -136,18 +137,23 @@ export class SessionService {
     });
   }
 
-  async list(user: AuthUser) {
-    const rows = await this.repo.listForUser(user.id);
+  async list(user: AuthUser, covers = false) {
+    const rows = await this.repo.listForUser(user.id, covers ? null : 20, covers);
 
     const builtIds = rows.map((r) => r.builtAgentId).filter((id): id is string => typeof id === "string" && id.length > 0);
 
-    const agents = await this.repo.findAgentsByIds(builtIds);
+    const [agents, images] = await Promise.all([
+      this.repo.findAgentsByIds(builtIds, user.id),
+      covers ? projectCovers(user.id, rows) : new Map<string, string>(),
+    ]);
     const agentMap = new Map<
       string,
       {
         name?: string;
         productType: string;
         status: string;
+        deployedUrl?: string | null;
+        buildSessionId?: string | null;
         icon: string;
       }
     >();
@@ -156,12 +162,18 @@ export class SessionService {
         name: a.name,
         productType: a.productType,
         status: a.status,
+        deployedUrl: a.deployedUrl,
+        buildSessionId: a.buildSessionId,
         icon: a.icon ?? "",
       });
     }
 
     const sessions = rows.map((r) => {
-      const asset = r.builtAgentId ? agentMap.get(r.builtAgentId) : undefined;
+      const linked = r.builtAgentId ? agentMap.get(r.builtAgentId) : undefined;
+      const asset = linked?.buildSessionId && linked.buildSessionId !== r.id ? undefined : linked;
+      // The deployment record is authoritative; never infer publication
+      // from an editor-supplied preview URL or an old cached session URL.
+      const release = r.publishedAgent ? (r.publishedAgent.creatorId === user.id ? r.publishedAgent : undefined) : asset;
       const hasBuiltArtifact = Boolean(r.builtAgentId || r.builtAgentName || r.builtAgentUrl);
       const productType = asset ? "web" : r.buildType === "app" ? "web" : "agent";
       return {
@@ -170,6 +182,8 @@ export class SessionService {
         status: hasBuiltArtifact ? "built" : "draft",
         productType,
         hasBuiltAsset: hasBuiltArtifact,
+        published: release?.status === "PUBLISHED" && isStablePublishedUrl(stringField(release.deployedUrl)),
+        coverUrl: images.get(r.id) ?? null,
         builtAgentId: r.builtAgentId ?? null,
         builtAgentSlug: r.builtAgentSlug ?? null,
         builtAgentName: meaningfulProjectName(r.builtAgentName, asset?.name) ?? null,
@@ -180,6 +194,13 @@ export class SessionService {
     });
 
     return { sessions };
+  }
+
+  // Rechecking a tab must not touch recents, load history or resume its runtime.
+  async checkAccess(user: AuthUser, sid: string) {
+    const row = await this.repo.findIdentity(sid);
+    if (row && row.userId !== user.id) throw new ForbiddenException();
+    return { session: row ? { id: row.id } : null };
   }
 
   async get(user: AuthUser, sid: string) {
@@ -223,6 +244,7 @@ export class SessionService {
         ...session,
         history: await recoverVerifiedTurns(session.history, (ids) => this.repo.deliveredTurns(session.id, ids)),
         agent: normalizedAgent,
+        ...(session.buildType === "app" && normalizedAgent ? { builtAgentUrl: normalizedAgent.deployedUrl } : {}),
         hasRestorableSnapshot,
         runtimeSession: {
           id: runtimeSessionId,
@@ -301,6 +323,8 @@ export class SessionService {
     // an existing session (autosave, history append, runtimeState refresh)
     // must not be blocked even if the user is at the cap.
     if (!existing) {
+      // Studio creates projects by POST. An old editor PUT can only update one.
+      if (buildType === "app") throw new NotFoundException("Project no longer available");
       await this.assertCanCreateBuildSession(user);
     }
 
@@ -320,15 +344,19 @@ export class SessionService {
           buildType,
           history: history as unknown,
           title,
-          runtimeSessionId: stickyRuntimeSessionId,
+          // App runtime ownership belongs to build/restore. Even writing back the
+          // previously read value could undo a concurrent restore.
+          ...(buildType === "app" || existing?.buildType === "app" ? {} : { runtimeSessionId: stickyRuntimeSessionId }),
           runtimeState,
           builtAgentId: stickyBuiltAgent?.id ?? null,
           builtAgentSlug: stickyBuiltAgent?.slug ?? null,
           builtAgentName: stickyBuiltAgent?.name ?? null,
           builtAgentDesc: stickyBuiltAgent?.description ?? null,
-          builtAgentUrl: stickyBuiltAgent?.url ?? null,
+          // Stale tabs must not republish a removed URL or erase a newer release.
+          ...(buildType === "app" || existing?.buildType === "app" ? {} : { builtAgentUrl: stickyBuiltAgent?.url ?? null }),
         },
-        expectedHistoryRevision
+        expectedHistoryRevision,
+        buildType !== "app"
       );
     } catch (error) {
       if (error instanceof SessionHistoryConflictError) {

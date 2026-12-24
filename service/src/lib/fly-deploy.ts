@@ -62,6 +62,8 @@ export async function waitForPublicDeploymentReady(
   url: string,
   options: {
     fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+    onFailure?: (reason: string) => void;
     timeoutMs?: number;
     intervalMs?: number;
     stabilityWindowMs?: number;
@@ -77,54 +79,67 @@ export async function waitForPublicDeploymentReady(
   const paths = options.paths?.length ? [...new Set(options.paths)] : ["/"];
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? Date.now;
-  const deadline = now() + timeoutMs;
+  const origin = new URL(url).origin;
+  const targets = paths.map(path => {
+    const target = new URL(path, url);
+    if (target.origin !== origin) throw new Error("Invalid deployment readiness path");
+    return target.toString();
+  });
+  // Allow a cold start to finish its stability window, bounded even on flapping.
+  const startupDeadline = now() + timeoutMs;
+  const deadline = startupDeadline + stabilityWindowMs;
   let attempts = 0;
-  let lastStatus = 0;
   let consecutiveReadySince: number | null = null;
-
-  while (now() <= deadline) {
-    attempts += 1;
+  let lastFailure = "";
+  const probe = async (target: string, index: number) => {
+    const label = paths[index] === "/" ? "homepage" : "read endpoint #" + index;
+    const timeout = AbortSignal.timeout(Math.min(10_000, Math.max(1, deadline - now())));
     try {
-      let allReady = true;
-      for (const path of paths) {
-        const target = new URL(path, url).toString();
-        const response = await fetchImpl(target, {
-          headers: {
-            accept: path === "/" ? "text/html,application/xhtml+xml" : "application/json,*/*",
-            "cache-control": "no-cache",
-          },
-          redirect: "follow",
-          signal: AbortSignal.timeout(Math.min(10_000, Math.max(1_000, timeoutMs))),
-        });
-        lastStatus = response.status;
-        // Drain the response so undici can reuse the connection during retries.
-        await response.body?.cancel().catch(() => undefined);
-        if (!response.ok) {
-          allReady = false;
-          break;
-        }
-      }
-      if (allReady) {
-        const observedAt = now();
-        consecutiveReadySince ??= observedAt;
-        if (observedAt - consecutiveReadySince >= stabilityWindowMs) return { attempts, status: lastStatus };
-      } else {
-        consecutiveReadySince = null;
-      }
-    } catch {
-      lastStatus = 0;
-      consecutiveReadySince = null;
+      const response = await fetchImpl(target, {
+        headers: {
+          accept: paths[index] === "/" ? "text/html,application/xhtml+xml" : "application/json,*/*",
+          "cache-control": "no-cache",
+        },
+        redirect: "manual",
+        signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
+      });
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status, failure: response.ok ? "" : label + " HTTP " + response.status };
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      const code = (error as { cause?: { code?: string } })?.cause?.code;
+      const reason = timeout.aborted || (error as Error)?.name === "TimeoutError" || code === "UND_ERR_CONNECT_TIMEOUT" ? "timeout"
+        : code === "ENOTFOUND" || code === "EAI_AGAIN" ? "DNS failure" : "connection failed";
+      return { status: 0, failure: label + " " + reason };
     }
-
-    if (now() + intervalMs > deadline) break;
-    await sleep(intervalMs);
+  };
+  while (now() <= (consecutiveReadySince === null ? startupDeadline : deadline)) {
+    options.signal?.throwIfAborted();
+    attempts++;
+    const results: Awaited<ReturnType<typeof probe>>[] = [];
+    for (let i = 0; i < targets.length; i += 4) {
+      results.push(...await Promise.all(targets.slice(i, i + 4).map((target, j) => probe(target, i + j))));
+      if (results.some(r => r.failure) || now() > deadline) break;
+    }
+    options.signal?.throwIfAborted();
+    const failed = results.find(r => r.failure);
+    const observedAt = now();
+    if (failed) {
+      if (lastFailure !== failed.failure) options.onFailure?.(failed.failure);
+      lastFailure = failed.failure;
+      consecutiveReadySince = null;
+    } else {
+      consecutiveReadySince ??= observedAt;
+      if (observedAt <= deadline && observedAt - consecutiveReadySince >= stabilityWindowMs) {
+        return { attempts, status: results[results.length - 1].status };
+      }
+    }
+    const remaining = (consecutiveReadySince === null ? startupDeadline : deadline) - observedAt;
+    if (remaining <= 0) break;
+    await sleep(Math.min(intervalMs, remaining));
   }
-
-  const suffix = lastStatus > 0 ? ` (last HTTP status ${lastStatus})` : "";
-  throw new Error(
-    `Public deployment did not become ready: it did not remain continuously healthy for ${Math.ceil(stabilityWindowMs / 1000)} seconds within ` +
-      `${Math.ceil(timeoutMs / 1000)} seconds${suffix}.`
-  );
+  throw new Error("Public deployment did not become ready: stability window not reached" +
+    (lastFailure ? " (last failed check: " + lastFailure + ")" : ""));
 }
 
 export function makeFlyAppName(sessionId: string): string {
@@ -147,7 +162,7 @@ export function buildIsolatedDeployCopyCommand(workDir: string, buildDir: string
     // production build can still resolve Vite and TypeScript from .bin.
     `if command -v rsync >/dev/null 2>&1; then`,
     `  mkdir -p ${quotedBuildDir}`,
-    `  rsync -a --delete --exclude='frontend/dist' --exclude='backend/dist' --exclude='dist' --exclude='.next' --exclude='pgdata' ${quotedWorkDir}/ ${quotedBuildDir}/`,
+    `  rsync -a --delete --exclude='frontend/dist' --exclude='backend/dist' --exclude='/dist' --exclude='.next' --exclude='pgdata' ${quotedWorkDir}/ ${quotedBuildDir}/`,
     "else",
     `  mkdir -p ${quotedBuildDir} && tar -C ${quotedWorkDir} --exclude='./pgdata' --exclude='./.next' --exclude='./frontend/dist' --exclude='./backend/dist' --exclude='./dist' -cf - . | tar -C ${quotedBuildDir} -xf -`,
     "fi",

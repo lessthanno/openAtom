@@ -15,7 +15,7 @@ Light gray page, black titles, blue pill primary buttons. Home uses a left rail,
 ## Surfaces
 
 - Home: left rail (Home / Projects), centered prompt, example chips, project list, team cards
-- Studio: same tokens; chat on the left, preview on the right; preview toolbar with refresh, address, desktop/phone, and open; chat shows role portraits and names; keep Code, Report, Versions, and Publish
+- Studio: same tokens; chat on the left, preview on the right; preview toolbar with refresh, address, desktop/phone, and open; chat shows role portraits and names; keep Code, Report, and Publish
 
 ## Do not
 

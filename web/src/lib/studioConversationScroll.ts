@@ -9,6 +9,25 @@ export function scrollStudioConversationToBottom(scroller: StudioConversationScr
   scroller.scrollTop = scroller.scrollHeight;
 }
 
+// Keep the card heading and Skip visible above a tall question. Limit the
+// adjustment to this scroll pane so neither the page nor the editor moves.
+export function revealStudioQuestion(scroller: HTMLElement, card: HTMLElement): void {
+  const start = scroller.scrollTop + card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  scroller.scrollTop = Math.max(0, Math.min(start - 44, scroller.scrollHeight - scroller.clientHeight));
+}
+
+export function followStudioConversation(scroller: HTMLElement): void {
+  const question = scroller.querySelector<HTMLElement>("[data-pending-question]");
+  if (!question) {
+    scrollStudioConversationToBottom(scroller);
+    return;
+  }
+  // Do not pull an active input out of view when the keyboard or the
+  // suggestion list changes the available height.
+  if (question.contains(scroller.ownerDocument.activeElement)) return;
+  revealStudioQuestion(scroller, question);
+}
+
 /** Decide from the viewport state that existed before the next SSE frame.
  * Keeping this separate prevents newly appended content from making a user
  * who was at the tail look as though they intentionally scrolled away. */

@@ -63,7 +63,8 @@ export function buildImplCompletionSummary(messages: unknown[], language: Studio
   const completionText = lastAssistantCompletionText(messages);
   if (completionText) return completionText.slice(0, 6_000);
 
-  const editedPaths = authoritativeEditedPaths.length > 0 ? [...new Set(authoritativeEditedPaths)] : collectImplEditedPaths(messages);
+  const editedPaths = (authoritativeEditedPaths.length > 0 ? [...new Set(authoritativeEditedPaths)] : collectImplEditedPaths(messages))
+    .filter(path => !/(^|\/)(SKILL\.md|\.atoms-delivery\.json)$/i.test(path.trim()));
   const visiblePaths = editedPaths.slice(0, 4).map((path) => `\`${path}\``);
   const remainingCount = Math.max(0, editedPaths.length - visiblePaths.length);
   void language;

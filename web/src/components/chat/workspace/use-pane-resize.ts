@@ -1,6 +1,8 @@
-import { useEffect, useCallback } from "react";
+import { useLayoutEffect, useCallback, useRef } from "react";
 import {
   STUDIO_CHAT_DEFAULT_WIDTH,
+  STUDIO_CHAT_MAX_WIDTH,
+  STUDIO_PREVIEW_MIN_WIDTH,
   STUDIO_CHAT_WIDTH_STORAGE_KEY,
   clampStudioChatWidth,
   maxStudioChatWidth,
@@ -13,6 +15,8 @@ export function usePaneResize(state: ReturnType<typeof useSessionState>) {
   const { studioRootRef, studioBodyRef, chatWidthRef, resizingChatRef, dragStartXRef, dragStartWidthRef, setChatWidth, setChatMaxWidth } = state;
   const resizableStudioWidth = useCallback(() => Math.max(0, studioBodyRef.current?.clientWidth ?? 0), []);
 
+  // A temporarily narrow browser should not overwrite the preferred desktop width.
+  const preferred = useRef(STUDIO_CHAT_DEFAULT_WIDTH);
   const applyChatWidth = useCallback(
     (nextWidth: number, persist = false) => {
       const containerWidth = resizableStudioWidth();
@@ -23,6 +27,7 @@ export function usePaneResize(state: ReturnType<typeof useSessionState>) {
       setChatWidth(clamped);
       setChatMaxWidth(maxStudioChatWidth(containerWidth));
       if (persist) {
+        preferred.current = clamped;
         try {
           window.localStorage.setItem(STUDIO_CHAT_WIDTH_STORAGE_KEY, String(clamped));
         } catch {
@@ -33,22 +38,22 @@ export function usePaneResize(state: ReturnType<typeof useSessionState>) {
     [resizableStudioWidth]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const body = studioBodyRef.current;
     if (!body) return;
 
-    const containerWidth = resizableStudioWidth();
     let initialWidth = STUDIO_CHAT_DEFAULT_WIDTH;
     try {
-      initialWidth = parseStoredStudioChatWidth(window.localStorage.getItem(STUDIO_CHAT_WIDTH_STORAGE_KEY), containerWidth);
+      initialWidth = parseStoredStudioChatWidth(window.localStorage.getItem(STUDIO_CHAT_WIDTH_STORAGE_KEY), STUDIO_CHAT_MAX_WIDTH + STUDIO_PREVIEW_MIN_WIDTH);
     } catch {
-      initialWidth = clampStudioChatWidth(STUDIO_CHAT_DEFAULT_WIDTH, containerWidth);
+      initialWidth = STUDIO_CHAT_DEFAULT_WIDTH;
     }
+    preferred.current = initialWidth;
     applyChatWidth(initialWidth);
 
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      applyChatWidth(chatWidthRef.current);
+      if (!resizingChatRef.current) applyChatWidth(preferred.current);
     });
     observer.observe(body);
     return () => observer.disconnect();

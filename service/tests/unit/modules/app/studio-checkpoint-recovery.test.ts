@@ -85,3 +85,21 @@ describe("Studio checkpoint source recovery", () => {
     await expect(hydrateStudioCheckpointRecovery({ commands, files } as never, recovery)).rejects.toThrow(/read-back failed/);
   });
 });
+
+it("recovers a legacy Next app with a localized starter wrapper but never promotes a placeholder page", () => {
+  const checkpoint = (page: string) => {
+    const files = Object.entries({
+      "package.json": JSON.stringify({ dependencies: { next: "16.2.6" } }),
+      "lib/db.ts": "export function getDb() {}",
+      "app/layout.tsx": 'export const metadata = { title: "AI App" }; export default function RootLayout({children}) { return <html lang="zh-CN" suppressHydrationWarning data-atoms-transient-scaffold="v1"><body>{children}</body></html> }',
+      "app/page.tsx": page,
+    }).map(([path, text]) => ({ path, text, size: Buffer.byteLength(text), digest: sha256(text) }));
+    return { files, id: "workspace:" + sha256(JSON.stringify(files.map(({ path, digest, size }) => ({ path, digest, size })))) };
+  };
+  const original = checkpoint("export default function Page() { return <main>Ledger</main> }");
+  const restored = prepareStudioCheckpointRecovery(original);
+  expect(restored.files.find(f => f.path === "app/layout.tsx")?.text).toContain('lang="zh-CN" suppressHydrationWarning>');
+  expect(original.files[2].text).toContain("data-atoms-transient-scaffold");
+  expect(restored.files.find(f => f.path === "lib/db.ts")?.text).toBe(original.files[1].text);
+  expect(() => prepareStudioCheckpointRecovery(checkpoint("ATOMS_TRANSIENT_SCAFFOLD_V1"))).toThrow(/transient scaffold/);
+});

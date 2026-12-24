@@ -185,6 +185,33 @@ export function useTurnState(
       action: "retry-preview",
     });
   }, [clearPreviewStatusPoll, raiseLocalProblem]);
+  // A lost connection is neither a failed build nor an instruction to
+  // regenerate. Let the user reload the authoritative session first.
+  const releaseDisconnectedTurn = useCallback(() => {
+    const attempt = lifecycleRef.current.attempt;
+    if (state.lastBuildTerminalRef.current || postInFlightRef.current || turnCancellationPendingRef.current ||
+        (attempt.execution !== "running" && attempt.execution !== "awaiting-user" && !loadingRef.current)) return;
+    clearPreviewStatusPoll();
+    previewStatusSeqRef.current += 1;
+    state.activeTurnIdRef.current = null;
+    state.activeTurnStartedAtRef.current = null;
+    state.setActiveTurnStartedAt(null);
+    setFollowBuildStream(false);
+    setIsResumingLiveRun(false);
+    setLoading(false);
+    setIsRestoring(false);
+    setPhase("");
+    setSystemNotice("");
+    dispatchLifecycle({ type: "attempt-execution", execution: "idle", turnId: attempt.turnId });
+    raiseLocalProblem({
+      code: "BUILD_STREAM_INTERRUPTED",
+      owner: "transport",
+      surface: "composer",
+      title: "Build connection interrupted",
+      message: "The connection was lost. Reload to check the latest conversation before sending again.",
+      action: "reload",
+    });
+  }, [clearPreviewStatusPoll, raiseLocalProblem]);
   const showSnapshotRestoreUnavailable = useCallback(
     (message = SNAPSHOT_RESTORE_UNAVAILABLE_MESSAGE) => {
       // A delayed preview health check from the previous runtime may finish
@@ -198,6 +225,7 @@ export function useTurnState(
       setLoading(false);
       setPhase("");
       setSystemNotice("");
+      if (!state.getSavedSnapshotRestoreRef() && !state.verifiedPreviewRef.current) return;
       dispatchLifecycle({ type: "preview-state", preview: { runtime: "failed", document: "unavailable", verification: "incomplete" } });
       raiseLocalProblem({
         code: "PREVIEW_SNAPSHOT_UNAVAILABLE",
@@ -325,6 +353,7 @@ export function useTurnState(
     finalMetaRef,
     setSystemNotice,
     settleInterruptedPreview,
+    releaseDisconnectedTurn,
     showSnapshotRestoreUnavailable,
     upsertPreviewFile,
     displayHistory,

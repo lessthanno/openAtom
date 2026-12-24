@@ -11,7 +11,7 @@ import type { usePreviewState } from "./use-preview-state";
 import type { useTurnState } from "./use-turn-state";
 import type { useBuildEvents } from "./use-build-events";
 import type { useReopenSandbox } from "./use-reopen-sandbox";
-import { type RuntimeStreamState, type RuntimeTerminalEvent, SANDBOX_RECONNECT_FAILED_MESSAGE, type RuntimeStreamOpenedEvent } from "./studio-runtime";
+import { type RuntimeStreamState, type RuntimeTerminalEvent, type RuntimeStreamOpenedEvent } from "./studio-runtime";
 import { toErrorString } from "./studio-errors";
 import { flushSessionRemote } from "./session-persistence";
 import { createTerminalHandler } from "./recover-stream";
@@ -60,7 +60,6 @@ export function useBuildStream(
     streamReconnectAttemptsRef,
     MAX_STREAM_RECONNECT_ATTEMPTS,
     postInFlight,
-    checkPreviewRuntimeRef,
     clearStreamReconnectTimer,
     schedulePreviewStatusPoll,
     setSystemNotice,
@@ -96,9 +95,11 @@ export function useBuildStream(
     const replayPreviewUrlRef = { current: null as string | null };
     const es = openAuthenticatedEventStream(`/api/app/${encodeURIComponent(appRef)}/stream?from=${storedLast}`);
     let streamEnded = false;
+    let inactiveTimer: number | undefined;
     let replayThroughId: number | null = null;
     const stopStream = (nextState: RuntimeStreamState) => {
       streamEnded = true;
+      window.clearTimeout(inactiveTimer);
       streamStateRef.current = nextState;
       clearStreamReconnectTimer();
       es.close();
@@ -115,7 +116,8 @@ export function useBuildStream(
         setIsResumingLiveRun(false);
         // Closing SSE is not a runtime transition. In particular a failed or
         // cancelled turn must not restart Preview or overwrite its diagnostic.
-        if (shouldVerifyPreviewAfterStreamEnd(lastBuildTerminalRef.current)) schedulePreviewStatusPoll(500);
+        if (!lastBuildTerminalRef.current) state.releaseDisconnectedTurn();
+        else if (shouldVerifyPreviewAfterStreamEnd(lastBuildTerminalRef.current)) schedulePreviewStatusPoll(500);
         // Stream ended — force-flush any pending session save (so the last
         // bubble is persisted immediately, not 10s later) and invalidate
         // the Recent list so the sidebar picks up the new updatedAt.
@@ -140,6 +142,15 @@ export function useBuildStream(
             setLoading(false);
             setIsResumingLiveRun(false);
             return;
+          }
+          // The stream may stay open on heartbeats after a worker restart.
+          // Allow an idle handshake to replay the terminal before detaching.
+          if ((streamOpened as { active?: boolean }).active === false) {
+            inactiveTimer = window.setTimeout(() => {
+              if (streamEnded || lastBuildTerminalRef.current) return;
+              stopStream("stopped");
+              state.releaseDisconnectedTurn();
+            }, 15_000);
           }
           activeTurnIdRef.current = openedTurnId;
           if (activeTurnIdRef.current) {
@@ -176,6 +187,7 @@ export function useBuildStream(
         // Server emits this synthetic frame when client connects mid-turn.
         // Lock the Composer so user can't double-send while build is active.
         if ((j as { type?: string }).type === "turn_active") {
+          window.clearTimeout(inactiveTimer);
           const eventActiveTurnId = typeof j.turnId === "string" && j.turnId.trim() ? j.turnId.trim() : null;
           const cancelledSameTurn =
             Boolean(eventActiveTurnId) &&
@@ -242,6 +254,7 @@ export function useBuildStream(
             });
             return;
           }
+          state.releaseDisconnectedTurn();
           if (j.error === "QUOTA_INSUFFICIENT") {
             const message = typeof j.message === "string" ? j.message : "Model quota is exhausted. Generation is paused.";
             showProblemMessage(message, "QUOTA_INSUFFICIENT");
@@ -270,6 +283,7 @@ export function useBuildStream(
     };
     es.onerror = () => {
       es.close();
+      window.clearTimeout(inactiveTimer);
       dispatchLifecycle({ type: "stream-reconnecting" });
       if (turnCancellationPendingRef.current) {
         stopStream("stopped");
@@ -290,16 +304,8 @@ export function useBuildStream(
         setIsRestoring(false);
         setPhase("");
         setSystemNotice("");
-        raiseLocalProblem({
-          code: "PREVIEW_STREAM_RECONNECT_FAILED",
-          owner: "transport",
-          surface: "preview",
-          title: "Preview connection interrupted",
-          message: SANDBOX_RECONNECT_FAILED_MESSAGE,
-          action: "retry-preview",
-        });
-        dispatchLifecycle({ type: "preview-state", preview: { runtime: "stale", verification: "incomplete" } });
-        void checkPreviewRuntimeRef.current?.("stream");
+        streamReconnectAttemptsRef.current = 0;
+        state.releaseDisconnectedTurn();
         return;
       }
       streamStateRef.current = "connecting";
@@ -320,6 +326,7 @@ export function useBuildStream(
       }, 2000);
     };
     return () => {
+      window.clearTimeout(inactiveTimer);
       clearStreamReconnectTimer();
       es.close();
     };

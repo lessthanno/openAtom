@@ -1,3 +1,10 @@
+import { installationId } from "../gates/dependency-state";
+import { localStage } from "../local-stage";
+import { rememberPersistence } from "./display-proof";
+import { takeCodeProof, takeDatabaseProof, timed } from "./verification-proof";
+import type { ProbePair } from "../studio-gate.service";
+import { saveProjectCover } from "@/lib/project-cover";
+import { shortChange } from "../snapshots/version-metadata";
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import { type StudioBuildCheckpoint } from "@atoms-demo/harness";
 import { boundedStudioCheckpointFailure, publicStudioBuildCheckpoint, sanitizeStudioDiagnostic } from "../studio-build-checkpoint-projection";
@@ -76,13 +83,27 @@ export async function completeBuild(ctx: ImplementBuildResult) {
       // Non-critical — best effort only.
     }
   }
+  let verified = ctx.verifiedDatabase;
+  let verifiedCode = ctx.verifiedCode;
+  let deliveredProof: ProbePair["proof"];
   await services.runtime.syncDependenciesForManifestChange(workspace.sandbox, session, send).catch((err) => {
+    verified = undefined;
+    verifiedCode = undefined;
     services.log.warn(`dependency sync after impl failed: ${String(err)}`);
   });
 
+  const liveSource = async (fingerprint: string) => {
+    const [live, install] = await Promise.all([
+      captureStudioWorkspaceSnapshot(workspace.sandbox, buildGraphSession.workDir),
+      installationId(workspace.sandbox, buildGraphSession.workDir),
+    ]);
+    return install === fingerprint ? live.id : "";
+  };
   let completedFileDiff: Array<{ path: string; action: "Added" | "Edited" | "Deleted"; additions: number; deletions: number }> = [];
   let completedBuildCheckpoint: StudioBuildCheckpoint;
+  let projectCover: string | undefined;
   try {
+    const probes: ProbePair = {};
     completedBuildCheckpoint = await services.studioBuildRuntime.execute({
       executionId: studioExecutionId,
       buildSessionId: durableStudioBuildSessionId,
@@ -90,10 +111,37 @@ export async function completeBuild(ctx: ImplementBuildResult) {
       sandboxId: buildGraphSession.sandboxId,
       workDir: buildGraphSession.workDir,
       captureWorkspace: () => captureStudioWorkspaceSnapshot(workspace.sandbox, buildGraphSession.workDir),
-      evaluateGate: (context) =>
-        services.gates.evaluateStudioBuildGate(context, workspace.sandbox, buildGraphSession, params.message, () =>
-          isTurnCancellationRequested(runtimeSessionId, turnId)
-        ),
+      evaluateGate: (context) => timed(services.log, durableStudioBuildSessionId, turnId, "final-" + context.gate, async () => {
+        if (context.gate === "code" && verifiedCode) {
+          const pass = verifiedCode;
+          verifiedCode = undefined;
+          const proof = await takeCodeProof(pass, context, workspace.sandbox, buildGraphSession, () => liveSource(pass.fingerprint));
+          if (proof) {
+            void localStage(durableStudioBuildSessionId, "final-code-reused", 0);
+            return proof;
+          }
+        }
+        if (context.gate === "database" && verified) {
+          const pass = verified;
+          verified = undefined;
+          if (context.afterSnapshot.id !== pass.probe.snapshot.id) void localStage(durableStudioBuildSessionId, "database-miss-snapshot", 0);
+          const proof = await takeDatabaseProof(pass, context, workspace.sandbox, buildGraphSession, () => liveSource(pass.fingerprint)
+          );
+          if (proof) {
+            void localStage(durableStudioBuildSessionId, "database-reused", 0);
+            services.log.info?.({ event: "studio_database_proof_reused", sid: durableStudioBuildSessionId, turnId }, "Verified database evidence reused");
+            deliveredProof = probes.proof = proof;
+            return { status: "passed" as const, evidence: [...pass.reasons, "Same-turn verified workspace and runtime confirmed"] };
+          }
+        }
+        const checked = await services.gates.evaluateStudioBuildGate(
+          context, workspace.sandbox, buildGraphSession, params.message,
+          () => isTurnCancellationRequested(runtimeSessionId, turnId),
+          (jpeg) => { projectCover = jpeg; }, probes
+        );
+        if (context.gate === "database") deliveredProof = checked.status === "passed" ? probes.proof : undefined;
+        return checked;
+      }),
       isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),
       recoverSandbox: (error) => recoverStudioSandboxWithinTurn(error),
       maxSandboxRecoveries: Math.max(0, STUDIO_SANDBOX_MAX_RECOVERIES - workspace.recoveries),
@@ -180,18 +228,19 @@ export async function completeBuild(ctx: ImplementBuildResult) {
   const completedSession = session;
   emit.phase("archiving", "Saving draft snapshot...");
   try {
+    let saved: { agentId: string; snapshotId: string; name?: string; description?: string } | undefined;
     await completeStudioDraftAfterPersistence({
-      persist: () =>
+      persist: () => timed(services.log, durableStudioBuildSessionId, turnId, "archive", () =>
         services.snapshots.archiveAndPersistApp(workspace.sandbox, completedSession, {
           status: "DRAFT",
           name: derivedAppName,
           description: derivedAppDescription,
           userId,
           buildSessionId: durableStudioBuildSessionId,
-          summary: params.message,
+          summary: shortChange(params.message) || "Updated app",
           turnId,
-        }),
-      onPersisted: (result) => {
+        })),
+      onPersisted: async (result) => {
         if (!result.snapshotId || !result.size || !result.sourceRevision || !result.contentHash) throw new Error("STUDIO_SNAPSHOT_MISSING");
         ctx.result.source = {
           kind: "snapshot",
@@ -203,11 +252,21 @@ export async function completeBuild(ctx: ImplementBuildResult) {
           verifiedAt: new Date().toISOString(),
           evidence: "verified-source-change",
         };
-        emit.persisted(result.agentId, result.snapshotId, result.name, result.description);
+        saved = result;
         if (completedFileDiff.length > 0) send({ fileDiff: completedFileDiff });
       },
       onCompleted: async () => {
+        if (!saved) throw new Error("STUDIO_SNAPSHOT_MISSING");
         await services.studioBuildRuntime.completeFinalization(studioExecutionId);
+        if (session.buildSessionId === durableStudioBuildSessionId && deliveredProof?.sandbox === workspace.sandbox &&
+            deliveredProof.executionId === studioExecutionId && !deliveredProof.evidence.reusedPersistence) {
+          rememberPersistence(session, studioExecutionId, deliveredProof.snapshot.id, deliveredProof.evidence.persistence);
+        }
+        // Keep image data out of the checkpoint, event stream and source archive.
+        if (projectCover && userId) {
+          await saveProjectCover(services.prisma, userId, durableStudioBuildSessionId, saved.snapshotId, projectCover).catch(() => {});
+        }
+        emit.persisted(saved.agentId, saved.snapshotId, saved.name, saved.description);
         result.delivered = true;
         send({
           type: "task_progress",

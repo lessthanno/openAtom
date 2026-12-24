@@ -1,3 +1,4 @@
+import { deletedProjects } from "@/lib/studioProjectDeletion";
 import { apiFetch } from "@/lib/apiUrl";
 import { normalizeRuntimeState, type RuntimeMessageSnap, type RuntimeToolArtifact, type StudioRuntimeState } from "@/lib/studioRuntimeState";
 import {
@@ -103,6 +104,7 @@ async function putSessionSnapshot(sid: string, snapshot: SessionSnapshot, expect
     expectedHistoryRevision,
     snapshot,
     save: async (nextSnapshot, revision) => {
+      if (deletedProjects.has(sid)) throw new Error("Discarded save for deleted project");
       const response = await put(nextSnapshot, revision);
       const payload = (await response.json().catch(() => ({}))) as {
         session?: { historyRevision?: number };
@@ -158,11 +160,20 @@ const remoteSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 const remoteSavePending = new Map<string, SessionSnapshot>();
 
+export function discardSessionSaves(sid: string): void {
+  deletedProjects.add(sid);
+  clearTimeout(remoteSaveTimers.get(sid));
+  remoteSaveTimers.delete(sid);
+  remoteSavePending.delete(sid);
+}
+
 export function seedSessionHistoryRevision(sid: string, historyRevision: number | undefined): void {
+  deletedProjects.delete(sid);
   remoteSessionSaveQueue.seedRevision(sid, Number.isInteger(historyRevision) && Number(historyRevision) >= 0 ? Number(historyRevision) : 0);
 }
 
 export function saveSessionRemoteDebounced(sid: string, snapshot: SessionSnapshot, delay = 10_000): void {
+  if (deletedProjects.has(sid)) return;
   remoteSavePending.set(sid, snapshot);
   const timer = remoteSaveTimers.get(sid);
   if (timer) clearTimeout(timer);
@@ -183,12 +194,12 @@ export async function flushSessionRemote(sid?: string): Promise<void> {
       if (timer) clearTimeout(timer);
       remoteSaveTimers.delete(sessionId);
       const snapshot = remoteSavePending.get(sessionId);
-      if (!snapshot) return;
       remoteSavePending.delete(sessionId);
+      if (!snapshot || deletedProjects.has(sessionId)) return;
       try {
         await remoteSessionSaveQueue.enqueue(sessionId, snapshot);
       } catch (error) {
-        if (process.env.NODE_ENV !== "production") console.warn("[studio] failed to persist session", { sid: sessionId, error });
+        if (!deletedProjects.has(sessionId) && process.env.NODE_ENV !== "production") console.warn("[studio] failed to persist session", { sid: sessionId, error });
       }
     })
   );

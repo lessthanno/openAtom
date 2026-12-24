@@ -1,137 +1,88 @@
 "use client";
 
-import { useState } from "react";
+import * as React from "react";
+import { useState, type ReactNode } from "react";
+import Markdown, { type Components } from "react-markdown";
+import { ReviewCard, answerField, primaryAction, secondaryAction } from "@/components/ui/ReviewCard";
+
+const planText: Components = {
+  // A plan is a proposal. Never fetch a model-supplied image or activate a link.
+  img: ({ alt }) => alt,
+  a: ({ children }) => <>{children}</>,
+  p: ({ children }) => {
+    // Older plans can arrive as a single paragraph. Only separate complete
+    // sentences in plain prose, keeping explicit line breaks and markup intact.
+    if (typeof children !== "string" || children.includes("\n") || children.length < 120 || !Intl.Segmenter) {
+      return <p>{children}</p>;
+    }
+    const sentences = new Intl.Segmenter("en", { granularity: "sentence" }).segment(children);
+    return <>{Array.from(sentences, ({ index, segment }) => <p key={index}>{segment}</p>)}</>;
+  },
+};
 
 export function PlanDraftCard({
   summary,
   status,
+  historyOnly,
   loading,
   onApprove,
   onRevise,
 }: {
-  summary: string;
+  summary: ReactNode;
   status: "awaiting_approval" | "approved";
+  historyOnly?: boolean;
   loading?: boolean;
   onApprove?: () => void;
   onRevise?: (feedback: string) => void;
 }) {
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const awaiting = status === "awaiting_approval";
-
+  const approved = status === "approved";
+  const history = Boolean(historyOnly || approved);
   return (
-    <div
-      style={{
-        marginTop: 12,
-        padding: "14px 16px",
-        borderRadius: 20,
-        border: "1px solid var(--border-default, rgba(28,25,23,0.08))",
-        background: "var(--bg-surface, #fff)",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-        <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-primary)" }}>Plan</span>
-        <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--text-tertiary)" }}>{awaiting ? "Awaiting approval" : "Approved"}</span>
+    <ReviewCard key={history ? "history" : "active"} title="Plan" history={history} detail={approved ? "Approved" : history ? undefined : "Awaiting approval"}>
+      <div
+        role="region"
+        aria-label="Plan details"
+        tabIndex={0}
+        className="max-h-[min(35dvh,20rem)] min-w-0 overflow-y-auto rounded-sm text-[14px] leading-[1.65] whitespace-pre-wrap [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4362f6]"
+      >
+        {typeof summary === "string" ? (
+          <div className="space-y-2 whitespace-normal [&_p]:whitespace-pre-wrap [&_pre]:whitespace-pre-wrap [&_ol]:list-decimal [&_ul]:list-disc [&_ol]:pl-5 [&_ul]:pl-5 [&_li+li]:mt-1 [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold">
+            <Markdown components={planText}>{summary}</Markdown>
+          </div>
+        ) : summary}
       </div>
-      <div style={{ fontSize: 13.5, lineHeight: 1.65, color: "var(--text-primary)" }}>{summary}</div>
-      {awaiting && (
-        <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-          {revising ? (
-            <>
-              <textarea
-                value={feedback}
-                disabled={loading}
-                onChange={(event) => setFeedback(event.target.value)}
-                placeholder="Describe what to change…"
-                rows={3}
-                style={{
-                  width: "100%",
-                  resize: "vertical",
-                  fontSize: 13,
-                  padding: "8px 12px",
-                  borderRadius: 12,
-                  border: "1px solid var(--border-default, rgba(28,25,23,0.1))",
-                  fontFamily: "inherit",
-                  boxSizing: "border-box",
-                }}
-              />
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  disabled={loading || !feedback.trim()}
-                  onClick={() => onRevise?.(feedback.trim())}
-                  style={{
-                    fontSize: 13,
-                    padding: "7px 14px",
-                    borderRadius: 999,
-                    border: "none",
-                    background: feedback.trim() ? "var(--text-primary)" : "var(--bg-muted, #E5E5E5)",
-                    color: feedback.trim() ? "#fff" : "var(--text-placeholder, #A8A29E)",
-                    cursor: feedback.trim() ? "pointer" : "not-allowed",
-                    fontFamily: "inherit",
-                    fontWeight: 600,
-                  }}
-                >
-                  {loading ? "Revising…" : "Submit revision"}
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => setRevising(false)}
-                  style={{
-                    fontSize: 13,
-                    padding: "7px 14px",
-                    borderRadius: 999,
-                    border: "1px solid var(--border-default, rgba(28,25,23,0.1))",
-                    background: "transparent",
-                    cursor: "pointer",
-                    fontFamily: "inherit",
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </>
-          ) : (
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => onApprove?.()}
-                style={{
-                  fontSize: 13,
-                  padding: "7px 16px",
-                  borderRadius: 999,
-                  border: "none",
-                  background: "var(--accent, #213fe0)",
-                  color: "#fff",
-                  cursor: loading ? "not-allowed" : "pointer",
-                  fontFamily: "inherit",
-                  fontWeight: 600,
-                }}
-              >
-                Approve and start
-              </button>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => setRevising(true)}
-                style={{
-                  fontSize: 13,
-                  padding: "7px 14px",
-                  borderRadius: 999,
-                  border: "1px solid var(--border-default, rgba(28,25,23,0.1))",
-                  background: "transparent",
-                  cursor: loading ? "not-allowed" : "pointer",
-                  fontFamily: "inherit",
-                }}
-              >
-                Revise plan
-              </button>
-            </div>
+      {!history && (
+        <div className="@container mt-4 grid grid-cols-1 gap-3">
+          {revising && (
+            <textarea
+              className={answerField}
+              autoFocus
+              aria-label="Plan revisions"
+              value={feedback}
+              disabled={loading}
+              onChange={(event) => setFeedback(event.currentTarget.value)}
+              placeholder="Describe what to change…"
+              rows={3}
+            />
           )}
+          <div className="flex items-center justify-between gap-2 whitespace-nowrap @max-[275px]:[&_button]:px-2 @max-[230px]:[&_button]:text-xs">
+            <button type="button" disabled={loading || !onRevise} className={secondaryAction} onClick={() => setRevising(!revising)}>
+              {revising ? "Cancel" : <>Revise<span className="whitespace-pre @max-[230px]:sr-only"> plan</span></>}
+            </button>
+            {revising ? (
+              <button type="button" disabled={loading || !feedback.trim()} className={primaryAction} onClick={() => onRevise?.(feedback.trim())}>
+                {loading ? "Revising…" : "Submit revision"}
+              </button>
+            ) : (
+              <button type="button" disabled={loading || !onApprove} className={primaryAction} onClick={onApprove}>
+                {loading ? "Submitting…" : "Approve and start"}
+              </button>
+            )}
+          </div>
         </div>
       )}
-    </div>
+    </ReviewCard>
   );
 }
