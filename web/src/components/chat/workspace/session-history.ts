@@ -87,7 +87,7 @@ export function latestUserPrompt(messages: ChatMessage[]): string {
 }
 
 export function sanitizeAgentSpeakChunk(raw: string): string {
-  if (!raw.trim()) return "";
+  if (!raw.trim()) return raw.includes("\n") ? raw : "";
   // harness may inline Claude-style <function_calls> payloads (including
   // full Write content). Those are tool-layer details and should not flood
   // the visible chat prose lane.

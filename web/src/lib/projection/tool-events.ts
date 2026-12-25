@@ -45,15 +45,22 @@ export function projectStudioTextChunk(message: ChatMessage, chunk: StudioProjec
   const tail = previous.at(-1);
   const row = tail?.kind === "text" ? tail : undefined;
   const prefix = row?.content ?? "";
-  const paragraphs = (row?.suppressUntilParagraph ? text : prefix + text).split(/\r?\n[ \t]*\r?\n/);
+  // A provider can split a blank line between two separate SSE events.
+  const delta = row?.pendingLineBreak ? "\n" + text : text;
+  if (row && !row.suppressUntilParagraph && !text.trim() && text.includes("\n")) {
+    const entry = { ...row, content: prefix + text, ...(ordered && { throughEventId: sequence }) };
+    const content = message.contentFinalized || message.turnStatus ? message.content : message.content + text;
+    return { ...message, content, activityEvents: [...previous.slice(0, -1), entry] };
+  }
+  const paragraphs = (row?.suppressUntilParagraph ? delta : prefix + text).split(/\r?\n[ \t]*\r?\n/);
   const visible = paragraphs.map((part, index) =>
     index === 0 && row?.suppressUntilParagraph ? "" : sanitizeStudioActivityNarration(part));
   const suppressed = !!row?.suppressUntilParagraph || paragraphs.some((part, i) => !visible[i] && /\b(?:delivery|probes?|probeToken)\b/i.test(part));
   if (suppressed) {
     const safe = [row?.suppressUntilParagraph ? prefix : "", ...visible].filter(Boolean).join("\n\n");
-    const hidden = !visible.at(-1) && !!paragraphs.at(-1)?.trim();
+    const hidden = (row?.suppressUntilParagraph && paragraphs.length === 1) || (!visible.at(-1) && !!paragraphs.at(-1)?.trim());
     const entry = { kind: "text" as const, id: row?.id ?? chunk.activityId, content: safe,
-      ...(hidden && { suppressUntilParagraph: true }),
+      ...(hidden && { suppressUntilParagraph: true, pendingLineBreak: /\n[ \t]*$/.test(delta) }),
       ...(ordered && { throughEventId: sequence }) };
     const base = row ? previous.slice(0, -1) : previous;
     const content = message.contentFinalized || message.turnStatus ? message.content

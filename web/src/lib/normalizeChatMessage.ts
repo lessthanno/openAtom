@@ -64,6 +64,7 @@ export function normalizeChatMessage(message: unknown): ChatMsg | null {
             return {
               id: item.id, kind: "text", content,
               ...(item.suppressUntilParagraph === true && { suppressUntilParagraph: true }),
+              ...(item.pendingLineBreak === true && { pendingLineBreak: true }),
               ...(typeof through === "number" && Number.isSafeInteger(through) && through >= 0 ? { throughEventId: through } : {}),
             };
           }

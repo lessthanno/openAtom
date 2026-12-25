@@ -20,6 +20,16 @@ describe("StudioTurnProjection", () => {
       expect(msg.content).toBe(start + "Checking a selector and value.");
     }
   });
+  it.each([false, true])("preserves paragraph boundaries split between tokens, replay=%s", isReplay => {
+    let msg: ChatMessage = { role: "assistant", content: "" };
+    const parts = ["I will check the form.", "\n", "\nFix the delivery ", "JSON.", "\n", "internal detail", "\n", "\nChecking the title."];
+    parts.forEach((content, index) => {
+      msg = projectStudioTextChunk(msg, { activityId: "text:event-" + (index + 1), content, isReplay });
+      if (index >= 3 && index < 7) expect(msg.content).toBe("I will check the form.");
+    });
+    expect(msg.content).toBe("I will check the form.\n\nChecking the title.");
+    expect(msg.activityEvents?.at(-1)).toMatchObject({ content: msg.content });
+  });
   it("ignores an older bounded output snapshot", () => {
     const base: ChatMessage = { role: "assistant", content: "" };
     const newer = projectStudioToolCall(
