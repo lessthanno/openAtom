@@ -59,7 +59,12 @@ export function normalizeChatMessage(message: unknown): ChatMsg | null {
           if (typeof item.id !== "string" || !item.id) return null;
           if (item.kind === "text" && typeof item.content === "string" && item.content.trim()) {
             const content = sanitizeStudioActivityNarration(repairLegacyStudioNarration(item.content));
-            return content ? { id: item.id, kind: "text", content } : null;
+            if (!content) return null;
+            const through = item.throughEventId;
+            return {
+              id: item.id, kind: "text", content,
+              ...(typeof through === "number" && Number.isSafeInteger(through) && through >= 0 ? { throughEventId: through } : {}),
+            };
           }
           if (
             item.kind === "tool" &&

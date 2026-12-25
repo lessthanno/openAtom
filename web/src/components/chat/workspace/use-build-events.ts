@@ -53,8 +53,14 @@ export function useBuildEvents(state: BuildEventState) {
       const eventTurnId = typeof j.turnId === "string" && j.turnId ? j.turnId : undefined;
       const eventType = typeof j.type === "string" ? j.type : undefined;
       const activeTurnIdBeforeEvent = activeTurnIdRef.current;
+      // With no current owner, late frames of a sealed turn still belong
+      // to history. They cannot reclaim Preview or terminate a later run.
+      const sealed = !activeTurnIdBeforeEvent && eventTurnId && historyRef.current.some(
+        (message) => message.role === "assistant" && message.turnId === eventTurnId &&
+          (message.turnStatus === "failed" || message.turnStatus === "completed" || message.turnStatus === "cancelled")
+      );
       if (
-        isStudioEventFromDifferentActiveTurn({
+        sealed || isStudioEventFromDifferentActiveTurn({
           activeTurnId: activeTurnIdBeforeEvent,
           ...(eventTurnId ? { eventTurnId } : {}),
           ...(eventType ? { eventType } : {}),

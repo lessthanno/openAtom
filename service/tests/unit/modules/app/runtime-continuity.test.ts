@@ -42,7 +42,7 @@ beforeEach(() => {
 it("uses the current project runtime even if an old tab still has the previous one", async () => {
   await start("s_old");
   expect(lookup).not.toHaveBeenCalledWith("s_old");
-  expect(runBuildTurnTask).toHaveBeenCalledWith(expect.objectContaining({ session: live, runtimeSessionId: "s_live", restoreFromSid: null }));
+  expect(runBuildTurnTask).toHaveBeenCalledWith(expect.objectContaining({ session: live, runtimeSessionId: "s_live", restoreFromSid: null, planBeforeWorkspace: false }));
   expect(buildSession.updateMany).toHaveBeenCalledWith({
     where: { id: "project", userId: "owner", runtimeSessionId: "s_live" }, data: { runtimeSessionId: "s_live" },
   });
@@ -82,7 +82,7 @@ it.each([true, false])("only allocates during first build (saved: %s)", async (s
   }
   await start();
   expect(runBuildTurnTask).toHaveBeenCalledWith(expect.objectContaining({
-    runtimeSessionId: expect.stringMatching(/^s_[a-f0-9]+$/), session: null, restoreFromSid: null,
+    runtimeSessionId: expect.stringMatching(/^s_[a-f0-9]+$/), session: null, restoreFromSid: null, planBeforeWorkspace: true,
   }));
 });
 

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { WebBuildEvent } from "@atoms-demo/harness";
+import { clearStudioReconnectPhase } from "@/lib/studioLivePhase";
 import { isSupersededReplayTerminal, shouldResetStudioStreamReconnect } from "@/lib/studioStreamReplay";
 import { openAuthenticatedEventStream, shouldVerifyPreviewAfterStreamEnd } from "@/lib/studioEventStream";
 import { shouldHandleStudioEventAsTransportError } from "@/lib/studioTurnProjection";
@@ -275,6 +276,8 @@ export function useBuildStream(
         }
         if (shouldResetStudioStreamReconnect({ eventType: (j as { type?: unknown }).type, isReplay })) {
           streamReconnectAttemptsRef.current = 0;
+          setPhase(clearStudioReconnectPhase);
+          setSystemNotice(clearStudioReconnectPhase);
         }
         applyWebBuildEventRef.current(j, { previewUrlRef: replayPreviewUrlRef, isReplay, eventId });
       } catch {

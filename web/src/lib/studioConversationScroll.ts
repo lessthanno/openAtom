@@ -58,7 +58,7 @@ export function nextStudioConversationFollowState({
   clientHeight: number;
   wasFollowing?: boolean;
 }): boolean {
-  if (isStudioConversationNearBottom({ scrollHeight, scrollTop: nextScrollTop, clientHeight })) return true;
+  if (isStudioConversationNearBottom({ scrollHeight, scrollTop: nextScrollTop, clientHeight }, 2)) return true;
   if (shouldPauseStudioConversationFollow({ previousScrollTop, nextScrollTop })) return false;
   return wasFollowing && nextScrollTop >= previousScrollTop - 1;
 }

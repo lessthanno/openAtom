@@ -2,7 +2,6 @@ import { Sandbox } from "e2b";
 import { STUDIO_SANDBOX_LEASE_MS } from "@/modules/app/studio-sandbox-lifetime";
 import { randomBytes } from "node:crypto";
 import { createSession, type SessionRecord } from "./e2b-sessions";
-import { acquireSandbox, isWarmPoolReady } from "./sandbox-warm-pool";
 import { ensureFreshStudioDatabaseBootstrap } from "./studio-db-bootstrap";
 import { type AppRuntimeEnv } from "./runtime/environment";
 import { type SseSend, log } from "./runtime/event-stream";
@@ -29,24 +28,11 @@ export async function createAppSandbox(
 ): Promise<{ sandbox: Sandbox; session: SessionRecord } | null> {
   send({ phase: "creating-sandbox", message: "Starting sandbox..." });
 
-  // D7 P4: prefer a pre-warmed sandbox so user-perceived cold-start drops
-  // from 10-30s to <2s. Falls back to a fresh Sandbox.create when the pool
-  // is empty or not initialised (e.g. dev / tests that skip prewarm).
-  let sandbox: Sandbox;
-  if (isWarmPoolReady()) {
-    const acquired = await acquireSandbox();
-    sandbox = acquired.sandbox;
-    send({
-      phase: "creating-sandbox",
-      message: acquired.warm ? "Reusing pre-warmed sandbox..." : "Starting sandbox (pool empty, cold-creating)...",
-    });
-  } else {
-    sandbox = await Sandbox.create(env.E2B_TEMPLATE_ID, {
-      apiKey: env.E2B_API_KEY,
-      timeoutMs: E2B_MAX_TIMEOUT_MS,
-      requestTimeoutMs: E2B_MAX_TIMEOUT_MS,
-    });
-  }
+  const sandbox = await Sandbox.create(env.E2B_TEMPLATE_ID, {
+    apiKey: env.E2B_API_KEY,
+    timeoutMs: E2B_MAX_TIMEOUT_MS,
+    requestTimeoutMs: E2B_MAX_TIMEOUT_MS,
+  });
   const workDir = "/home/user/app";
 
   try {

@@ -175,6 +175,18 @@
   color: #41413e;
   margin: 2px 0;
 }
+/* Only the server shell contains all panels. React keeps the selected panel after hydration. */
+.home[data-home-pending] [data-panel] {
+  display: none;
+}
+html:not([data-home-view]) .home[data-home-pending] [data-panel="home"],
+html[data-home-view="projects"] .home[data-home-pending] [data-panel="projects"],
+html[data-home-view="ideas"] .home[data-home-pending] [data-panel="ideas"] {
+  display: block;
+}
+html:not([data-home-view]) .home[data-home-pending] [data-nav="home"],
+html[data-home-view="projects"] .home[data-home-pending] [data-nav="projects"],
+html[data-home-view="ideas"] .home[data-home-pending] [data-nav="ideas"],
 .home .fh-rail nav [aria-current] {
   background: #e9e9e6;
   color: #1b1b1a;

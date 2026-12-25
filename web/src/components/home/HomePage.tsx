@@ -1,10 +1,10 @@
 "use client";
 
-import { ProjectGrid } from "./ProjectGrid";
+import { ProjectGrid, ProjectGridSkeleton } from "./ProjectGrid";
 import type { MentionHandle } from "@/components/shared/MentionInput";
 import { ProjectRail, type Project } from "./ProjectRail";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon, Wordmark } from "./home-icons";
 import { Inspirations, Composer } from "./home-composer";
 import "./home.css";
@@ -27,7 +27,7 @@ export function HomePage() {
   const projects = collection?.sessions ?? null;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const [view, setView] = useState("home");
+  const [view, setView] = useState<string>();
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const toggleSide = () => (window.matchMedia("(max-width:760px)").matches ? setDrawer((v) => !v) : setCollapsed((v) => !v));
@@ -44,11 +44,9 @@ export function HomePage() {
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
-  const needsCovers = view !== "ideas";
+  const needsCovers = view === undefined ? undefined : view !== "ideas";
   useEffect(() => {
-    if (collection && (!needsCovers || collection.covers)) return;
-    // Avoid downloading covers for a direct visit to the ideas gallery.
-    if (needsCovers && window.location.hash === "#ideas") return;
+    if (needsCovers === undefined || (collection && (!needsCovers || collection.covers))) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -64,7 +62,7 @@ export function HomePage() {
         if (!list.ok) throw new Error();
         const { sessions } = (await list.json()) as { sessions: Project[] };
         if (!Array.isArray(sessions)) throw new Error();
-        if (!signal.aborted) setCollection({ sessions, covers: needsCovers });
+        if (!signal.aborted) setCollection({ sessions, covers: needsCovers === true });
       } catch {
         if (signal.aborted) return;
         if (!retried) timer = window.setTimeout(() => void load(true), 600);
@@ -78,7 +76,7 @@ export function HomePage() {
     };
   }, [needsCovers, collection, retry]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const syncHash = () => {
       const name = window.location.hash.slice(1);
       setView(name === "projects" || name === "ideas" ? name : "home");
@@ -89,6 +87,10 @@ export function HomePage() {
     window.addEventListener("hashchange", syncHash);
     return () => window.removeEventListener("hashchange", syncHash);
   }, []);
+
+  useLayoutEffect(() => {
+    if (view) delete document.documentElement.dataset.homeView;
+  }, [view]);
 
   async function start(text: string) {
     if (!text || creating) return;
@@ -104,7 +106,7 @@ export function HomePage() {
     }
   }
 
-  const projectList = (
+  const projectList = (compact: boolean) => (
     <div className="home-projects">
       {loadError ? (
         <p className="home-error" role="alert">
@@ -114,9 +116,9 @@ export function HomePage() {
           </button>
         </p>
       ) : !collection?.covers || projects === null ? (
-        <p className="home-muted">Loading…</p>
+        <ProjectGridSkeleton compact={compact} />
       ) : projects.length === 0 ? (
-        <p className="home-muted">No projects yet. {view === "home" ? "Describe your idea above to get started." : "Go back home and describe what you want to build."}</p>
+        <p className="home-muted">No projects yet. {compact ? "Describe your idea above to get started." : "Go back home and describe what you want to build."}</p>
       ) : (
         <ProjectGrid
           projects={projects}
@@ -133,6 +135,7 @@ export function HomePage() {
   );
   return (
     <div
+      data-home-pending={!view || undefined}
       className={`home${collapsed ? " collapsed" : ""}${drawer ? " drawer" : ""}`}
       onKeyDown={(e) => {
         if (e.key === "Escape") setDrawer(false);
@@ -155,8 +158,8 @@ export function HomePage() {
             <Icon name="FolderClosed" size={19} />
           </button>
         </header>
-        {view === "home" ? (
-          <main>
+        {(!view || view === "home") && (
+          <main data-panel="home">
             <Composer
               prompt={prompt}
               inputRef={inputRef}
@@ -168,15 +171,20 @@ export function HomePage() {
               choose={choose}
             />
             <section className="fh-discover" aria-label="My projects">
-              {projectList}
+              {projectList(true)}
             </section>
           </main>
-        ) : (
-          <main className="fh-library">
-            <div className="fh-heading">
-              <h1>{view === "projects" ? "My projects" : "Explore ideas"}</h1>
-            </div>
-            {view === "projects" ? projectList : <Inspirations choose={choose} all />}
+        )}
+        {(!view || view === "projects") && (
+          <main className="fh-library" data-panel="projects">
+            <div className="fh-heading"><h1>My projects</h1></div>
+            {projectList(false)}
+          </main>
+        )}
+        {(!view || view === "ideas") && (
+          <main className="fh-library" data-panel="ideas">
+            <div className="fh-heading"><h1>Explore ideas</h1></div>
+            <Inspirations choose={choose} all />
           </main>
         )}
       </div>

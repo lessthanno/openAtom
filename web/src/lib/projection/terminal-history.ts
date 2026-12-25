@@ -82,10 +82,13 @@ function normalizePersistedStudioProblem(message: ChatMessage, language: "zh" | 
   if (!gateFromProblem && !gateFromCompletedContent && !gateFromInterruptedTitle) return message;
   const gateError = noSourceIssue ? "The implementation produced no current-turn source changes." : "Studio completion verification failed.";
   return projectStudioTurnCompletion(
-    { ...message, problem: undefined, turnStatus: undefined },
+    { ...message, problem: problem?.state === "superseded" || problem?.state === "resolved" ? problem : undefined, turnStatus: undefined },
     {
       status: "failed",
       error: gateError,
+      // Preserve an existing public browser diagnostic across legacy hydration.
+      ...(message.turnStatus === "failed" && /^Browser (verification|check) failed\b/i.test(problem?.message ?? "")
+        ? { summary: problem?.message } : {}),
       language,
       ...(message.thinkingDurationMs !== undefined ? { durationMs: message.thinkingDurationMs } : {}),
       ...(problem?.diagnosticId ? { diagnosticId: problem.diagnosticId } : {}),

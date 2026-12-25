@@ -45,7 +45,34 @@ it("reuses the same button and iframe when switching device width", () => {
     expect(setPreviewVersion).not.toHaveBeenCalled();
     expect(checkPreviewRuntime).not.toHaveBeenCalled();
     expect(element.querySelector('[aria-label="Refresh preview"]')).toBeTruthy();
-    expect(element.querySelector('[aria-label="Open preview in a new tab"]')).toBeTruthy();
+    expect(element.querySelector('.oa-preview-actions a[target="_blank"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("only links to the live Fly app, independently of the preview runtime", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const fly = "https://example-app.fly.dev";
+  const preview = "https://3000-example.e2b.app";
+  function render(phase: string, url: string, hasPreviewUrl = true) {
+    const studio = { publishState: { phase, url }, hasPreviewUrl, iframeUrl: preview } as unknown as StudioController;
+    act(() => root.render(<PreviewTools studio={studio} />));
+    return element.querySelector("a");
+  }
+  try {
+    expect(render("idle", preview)).toBeNull();
+    expect(render("published", preview)).toBeNull();
+    expect(render("published", fly + ".example.org")).toBeNull();
+    const link = render("published", fly, false);
+    expect(link?.getAttribute("href")).toBe(fly);
+    expect(link?.target).toBe("_blank");
+    expect(link?.title).toContain("Fly.io");
+    expect(render("published", fly)?.getAttribute("href")).toBe(fly);
+    expect(render("idle", fly)).toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

@@ -240,7 +240,7 @@ export function createRepairLoop(
       const mutationOnly = isStudioMutationOnlyFailure(lastIssues);
       const runPolicy = studioImplementationRunPolicy(attempt, { mutationOnly });
       const repairing = !mutationOnly && (attempt > 1 || lastIssues.length > 0);
-      const implementationProgressId = repairing ? `repair:${attempt}` : "implementation";
+      const implementationProgressId = repairing ? `repair:${attempt}` : attempt === 1 ? "implementation" : `implementation:${attempt}`;
       const implementationProgressStage = repairing ? "repair-running" : "implementation-running";
       send({
         type: "task_progress",

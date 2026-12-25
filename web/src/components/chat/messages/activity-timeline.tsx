@@ -3,7 +3,6 @@ import { useId, useState, type ReactNode } from "react";
 import { MarkdownRenderer } from "@/components/shared/MarkdownRenderer";
 import {
   classifyStudioToolKind,
-  sanitizeStudioActivityNarration,
   type StudioActivityWorkGroup,
   type StudioToolKind,
   type StudioUiLanguage,
@@ -30,7 +29,7 @@ function studioToolPresentation(
   if (kind === "search") return { kind, action: tool.state === "running" ? "Searching" : "Search", detail };
   if (kind === "edit") return { kind, action: tool.state === "running" ? "Editing" : "Edit", detail };
   if (kind === "run") return { kind, action: tool.state === "running" ? "Running" : "Run", detail };
-  return { kind, action: name || (tool.state === "running" ? "Working" : "Done"), detail };
+  return { kind, action: name || "Action", detail };
 }
 
 function toolTarget(tool: ToolEvent, kind: StudioToolKind): CodeTarget | null {
@@ -102,7 +101,9 @@ function StudioToolActivityItem({
   tool,
   onOpenCode,
   language,
+  toggle,
 }: {
+  toggle?: ReactNode;
   language: StudioUiLanguage;
   tool: ToolEvent;
   onOpenCode?: (target: CodeTarget) => void;
@@ -131,19 +132,20 @@ function StudioToolActivityItem({
   );
 
   return (
-    <div role="listitem" className="x-studio-activity-item min-w-0">
+    <div role="listitem" className="x-studio-activity-item flex min-w-0 items-center gap-2">
       {target && onOpenCode ? (
         <button
           type="button"
-          className={`x-studio-activity-row is-${tool.state} is-file flex h-9 w-full min-w-0 cursor-pointer items-center gap-[5px] bg-transparent p-0 text-left text-sm leading-5 hover:text-[#353533] ${tool.state === "error" ? "text-[#ba3e2b]" : ""}`}
+          className={`x-studio-activity-row is-${tool.state} is-file flex h-9 min-w-0 flex-1 [@media(pointer:coarse)]:h-11 cursor-pointer items-center gap-[5px] bg-transparent p-0 text-left text-sm leading-5 hover:text-[#353533] ${tool.state === "error" ? "text-[#ba3e2b]" : ""}`}
           onClick={() => onOpenCode(target)}
           title={`${language === "zh" ? "打开" : "Open"} ${filePath || item.detail || tool.name}`}
         >
           {rowContent}
         </button>
       ) : (
-        <div className={`x-studio-activity-row is-${tool.state} flex h-9 w-full min-w-0 items-center gap-[5px] text-sm leading-5 ${tool.state === "error" ? "text-[#ba3e2b]" : ""}`}>{rowContent}</div>
+        <div className={`x-studio-activity-row is-${tool.state} flex h-9 min-w-0 flex-1 [@media(pointer:coarse)]:h-11 items-center gap-[5px] text-sm leading-5 ${tool.state === "error" ? "text-[#ba3e2b]" : ""}`}>{rowContent}</div>
       )}
+      {toggle}
     </div>
   );
 }
@@ -157,14 +159,33 @@ function StudioWorkGroup({
   onOpenCode?: (target: CodeTarget) => void;
   responseLanguage: StudioUiLanguage;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const listId = useId();
   const zh = responseLanguage === "zh";
-  const narration = group.narration ? sanitizeStudioActivityNarration(group.narration.content) : "";
+  const narration = group.narration?.content;
   const extra = group.tools.length - 1;
-  const toggleLabel = open ? "Show less" : `Show ${extra} more`;
+  const toggleLabel = zh ? (open ? "收起" : `另有 ${extra} 项`) : open ? "Show less" : `Show ${extra} more`;
   const hiddenError = !open && group.tools.slice(1).some((tool) => tool.state === "error");
   if (!narration && !group.tools.length) return null;
+  const toggle = extra > 0 && (
+    <button
+      type="button"
+      className="x-studio-activity-group-toggle flex min-h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md border border-[var(--border-default)] px-1.5 text-xs text-[var(--text-secondary)] [@media(pointer:coarse)]:min-h-11 hover:text-[var(--text-primary)] [&[aria-expanded=true]_svg]:rotate-180"
+      aria-expanded={open}
+      aria-controls={listId}
+      onClick={() => setOpen((value) => !value)}
+    >
+      {hiddenError && (
+        <span role="img" aria-label={zh ? "包含失败的操作" : "Contains failed actions"} className="x-studio-activity-error inline-flex size-[15px] items-center justify-center rounded-full border border-current text-[10px] font-bold text-[#ba3e2b]">
+          !
+        </span>
+      )}
+      {toggleLabel}
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="m3 6 5 5 5-5" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
 
   return (
     <div className="x-studio-activity-group relative min-w-0 before:absolute before:top-2 before:left-[-20px] before:size-2 before:rounded-full before:bg-[#e8e8e6] before:shadow-[0_0_0_4px_#f8f8f7]" role="listitem">
@@ -176,29 +197,10 @@ function StudioWorkGroup({
       {group.tools.length > 0 && (
         <div className={`x-studio-activity-card min-w-0 rounded-xl border border-[var(--border-default)] px-2.5 py-1 ${narration ? "mt-2" : ""}`}>
           <div id={listId} className="x-studio-activity-group-tools" role="list">
-            {(open ? group.tools : group.tools.slice(0, 1)).map((tool) => (
-              <StudioToolActivityItem key={tool.id} tool={tool} onOpenCode={onOpenCode} language={responseLanguage} />
+            {(open ? group.tools : group.tools.slice(0, 1)).map((tool, index) => (
+              <StudioToolActivityItem key={tool.id} tool={tool} toggle={index === 0 ? toggle : null} onOpenCode={onOpenCode} language={responseLanguage} />
             ))}
           </div>
-          {extra > 0 && (
-            <button
-              type="button"
-              className="x-studio-activity-group-toggle flex min-h-8 w-full cursor-pointer items-center justify-center gap-1 border-t border-[var(--border-default)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] [&[aria-expanded=true]_svg]:rotate-180"
-              aria-expanded={open}
-              aria-controls={listId}
-              onClick={() => setOpen((value) => !value)}
-            >
-              {hiddenError && (
-                <span role="img" aria-label={zh ? "包含失败的操作" : "Contains failed actions"} className="x-studio-activity-error inline-flex size-[15px] items-center justify-center rounded-full border border-current text-[10px] font-bold text-[#ba3e2b]">
-                  !
-                </span>
-              )}
-              {toggleLabel}
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="m3 6 5 5 5-5" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          )}
         </div>
       )}
     </div>

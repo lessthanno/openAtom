@@ -1,3 +1,4 @@
+import { groupPublicActivity } from "./activity/group-tools";
 import { joinStudioNarrationChunk } from "@/lib/studioStreamReplay";
 import type { ChatMessage } from "@/lib/types";
 import { sanitizeStudioActivityNarration, isCumulativeStudioProcessText, sanitizeStudioNarration } from "./activity/narration";
@@ -164,5 +165,7 @@ export type { StudioActivityWorkGroup } from "./activity/group-tools";
 export type { StudioActivityGroup } from "./activity/group-tools";
 export { isStudioBackgroundPersistProgress } from "./activity/group-tools";
 export { isStudioBackgroundPersistActivity } from "./activity/group-tools";
-export { projectStudioActivityTimeline } from "./activity/group-tools";
+export function projectStudioActivityTimeline(events: StudioActivityEvent[]) {
+  return groupPublicActivity(withoutStudioLivePhaseActivity(events), sanitizeStudioActivityNarration);
+}
 export { summarizeStudioToolGroup } from "./activity/group-tools";

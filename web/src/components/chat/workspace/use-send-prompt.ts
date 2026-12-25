@@ -13,7 +13,7 @@ import type { useTurnState } from "./use-turn-state";
 import type { useConversationScroll } from "./use-conversation-scroll";
 import { type SendOptions, type ChatMsg } from "./session-data";
 import { genSid } from "./session-persistence";
-import { phaseToDisplayText, studioOverlapCancelRefs } from "./studio-runtime";
+import { studioOverlapCancelRefs } from "./studio-runtime";
 import { extractApiProblem } from "./studio-errors";
 import { planningRetry } from "./interaction-recovery";
 import { latestUserPrompt } from "./session-history";
@@ -87,7 +87,7 @@ export function useSendPrompt(
   const send = useCallback(
     async (text?: string, options?: SendOptions) => {
       const q = (text ?? input).trim();
-      if (!hasPromptBody(q) || (composerBusy && !options?.allowPendingDuplicate)) return;
+      if (!hasPromptBody(q) || postInFlightRef.current || (composerBusy && !options?.allowPendingDuplicate)) return;
       const currentHistory = historyRef.current;
       const requestHistory = options?.contextHistory ?? currentHistory;
       const acceptedRetireProblemId = options?.retireProblemId;
@@ -95,13 +95,15 @@ export function useSendPrompt(
       let started = false;
       followConversationTail();
       const followUpTurn = Boolean(runtimeSidRef.current) || historyRef.current.some((message) => message.role === "assistant");
-      const startupPhase = followUpTurn ? "Thinking…" : phaseToDisplayText("creating-sandbox");
+      const startupPhase = followUpTurn ? "Thinking…" : "Reviewing your request…";
       setPreviewRuntimePhase(undefined);
       setSystemNotice(startupPhase);
       const submittedAt = Date.now();
       activeTurnStartedAtRef.current = submittedAt;
       setActiveTurnStartedAt(submittedAt);
       dispatchLifecycle({ type: "attempt-posting", attemptId, ...(options?.retryOfTurnId ? { retryOfTurnId: options.retryOfTurnId } : {}) });
+      // A second click can land before React commits the disabled button.
+      postInFlightRef.current = true;
       setPostInFlight(true);
       setFollowBuildStream(false);
       setIsResumingLiveRun(false);
@@ -170,7 +172,7 @@ export function useSendPrompt(
           if (res.ok) break;
           const d = await res.json().catch(() => ({}));
           const problem = extractApiProblem(d, "Request failed");
-          if (problem.code === "BUILD_IN_PROGRESS" && overlapAttempt < maxOverlapRetries) {
+          if (problem.code === "BUILD_IN_PROGRESS" && !options?.suppressUserMessage && overlapAttempt < maxOverlapRetries) {
             const overlapCancelRefs = studioOverlapCancelRefs(runtimeSidRef.current, sidRef.current);
             for (const overlappingAppRef of overlapCancelRefs) {
               await apiFetch(`/api/app/${encodeURIComponent(overlappingAppRef)}/turn-cancel`, { method: "POST" }).catch(() => null);
@@ -245,6 +247,7 @@ export function useSendPrompt(
         const keepExistingPreview = previewReadyRef.current && /^https?:\/\//.test(iframeUrlRef.current) && !isRestoringRef.current;
         previewReadyRef.current = keepExistingPreview;
         setPreviewReady(keepExistingPreview);
+        if (acceptedRetireProblemId) dispatchLifecycle({ type: "problem-superseded", problemId: acceptedRetireProblemId });
         setHistory((prev) => {
           let next = prev;
           if (options?.retryOfTurnId) {
@@ -256,7 +259,6 @@ export function useSendPrompt(
                 ? { ...message, problem: { ...message.problem, state: "superseded", action: "none" } as NonNullable<ChatMsg["problem"]> }
                 : message
             );
-            dispatchLifecycle({ type: "problem-superseded", problemId: acceptedRetireProblemId });
           }
           if (!options?.suppressUserMessage) next = appendAcceptedStudioUserMessage(settleStudioRetryHistory(next), q, turnId);
           if (turnId) next = prepareStudioActiveTurnHistory(next, turnId, submittedAt);
@@ -288,6 +290,7 @@ export function useSendPrompt(
           technicalDetails: cause instanceof Error ? cause.message : undefined,
         });
       } finally {
+        postInFlightRef.current = false;
         setPostInFlight(false);
         if (!started) {
           setFollowBuildStream(false);
@@ -341,21 +344,32 @@ export function useSendPrompt(
 
   const retry = useCallback(() => {
     const currentHistory = historyRef.current;
-    const problem = lifecycleView.conversationProblem;
+    if (loading || composerBusy || loadingRef.current || postInFlightRef.current || activeTurnIdRef.current) return;
+    // A rejected follow-up or interrupted questionnaire can share the page
+    // with an older failed build. Never retire that build on a composer retry.
+    const last = currentHistory.at(-1);
+    const problem = last?.role === "assistant" ? last.problem : undefined;
+    const turnId = last?.turnId || problem?.turnId;
+    if (problem) {
+      if ((problem.state && problem.state !== "active") || (problem.action && problem.action !== "retry-turn") ||
+          (problem.surface && problem.surface !== "conversation") || problem.owner === "preview" ||
+          (problem.turnId && problem.turnId !== turnId)) return;
+    } else if (last?.turnStatus !== "failed" && lifecycleView.composerProblem?.action !== "retry-turn" && lifecycleView.pageProblem?.action !== "retry-turn") {
+      return;
+    }
     const q = latestStudioRetryPrompt(currentHistory, lastSentRef.current) || latestUserPrompt(currentHistory);
-    if (!q || loading) return;
+    if (!q) return;
     // Retry may need a cleaned request context, but the visible conversation is
     // durable product state. Do not replace it before the POST is accepted: a
     // failed reconnect must never erase replayed SSE history.
     const retryHistory = prepareStudioRetryHistory(currentHistory);
     void send(q, {
-      allowPendingDuplicate: true,
       suppressUserMessage: true,
       contextHistory: retryHistory,
-      ...(problem?.turnId ? { retryOfTurnId: problem.turnId } : {}),
+      ...(turnId && (problem || last?.turnStatus === "failed") ? { retryOfTurnId: turnId } : {}),
       ...(problem?.id ? { retireProblemId: problem.id } : {}),
     });
-  }, [lifecycleView.conversationProblem, loading, send]);
+  }, [composerBusy, lifecycleView.composerProblem, lifecycleView.pageProblem, loading, send]);
 
   return { send, editUserMessage, retry };
 }

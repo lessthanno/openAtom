@@ -37,9 +37,9 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
 
   // Stop before scaffold migrations, resume shortcuts, or any coding tools.
   // Only the current turn's server-side decision can open this gate.
-  let approvedPlan;
+  let approvedPlan = ctx.initialPlan;
   const clarifyFirst = requestsStudioClarification(params.message) || Boolean(params.planningRetry);
-  if (clarifyFirst || requestsStudioPlanApproval(params.message)) {
+  if (!approvedPlan && (clarifyFirst || requestsStudioPlanApproval(params.message))) {
     try {
       approvedPlan = await requestTurnPlan(ctx, !clarifyFirst);
       if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioTurnCancelledError();

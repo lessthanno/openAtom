@@ -37,6 +37,10 @@ describe("Studio conversation initial scroll", () => {
     ).toBe(true);
   });
 
+  it("respects a short deliberate scroll up even near the bottom", () => {
+    expect(nextStudioConversationFollowState({ previousScrollTop: 800, nextScrollTop: 789.5, scrollHeight: 1200, clientHeight: 400, wasFollowing: true })).toBe(false);
+  });
+
   it("resumes following only after the user returns to the bottom", () => {
     expect(nextStudioConversationFollowState({ previousScrollTop: 600, nextScrollTop: 420, scrollHeight: 1_200, clientHeight: 400 })).toBe(false);
     expect(nextStudioConversationFollowState({ previousScrollTop: 420, nextScrollTop: 800, scrollHeight: 1_200, clientHeight: 400 })).toBe(true);
@@ -52,6 +56,10 @@ describe("Studio conversation initial scroll", () => {
         wasFollowing: true,
       })
     ).toBe(true);
+  });
+
+  it("respects a short deliberate scroll up even near the bottom", () => {
+    expect(nextStudioConversationFollowState({ previousScrollTop: 800, nextScrollTop: 789.5, scrollHeight: 1200, clientHeight: 400, wasFollowing: true })).toBe(false);
   });
 
   it("resumes following once the user scrolls back to the bottom after leaving it", () => {

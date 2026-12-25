@@ -1,3 +1,5 @@
+import { useId, useRef } from "react";
+import { CircleAlert, RotateCcw, X } from "lucide-react";
 import { type StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import type { ChatMessage } from "@/lib/types";
 import { toRenderableText } from "./message-content";
@@ -45,7 +47,7 @@ export function safeTopLevelStudioError(error: unknown, language: StudioUiLangua
   // The transport error is not a diagnostic surface. Provider names,
   // request IDs, routes, stacks, and command exit statuses remain in service
   // logs; the browser receives one short recovery-oriented message.
-  if (INTERNAL_ERROR_DIAGNOSTIC_RE.test(content) || /^\s*(?:\{|\[)/.test(content) || content.includes("\n") || content.length > 220) return fallback;
+  if (INTERNAL_ERROR_DIAGNOSTIC_RE.test(content) || PRIVATE_DETAIL.test(content) || /^\s*(?:\{|\[)/.test(content) || content.includes("\n") || content.length > 220) return fallback;
 
   const problem = parseProblemFromContent(content);
   if (problem?.kind === "studio-error") {
@@ -62,7 +64,7 @@ export function safeFailedTerminalContent(content: string, problem: Extract<NonN
   // compatibility text. The durable activity timeline and typed terminal
   // summary remain visible, while credentials, internal routes and raw
   // provider failures stay in structured service logs.
-  if (INTERNAL_ERROR_DIAGNOSTIC_RE.test(value) || parseProblemFromContent(value)?.kind === "studio-error") return "";
+  if (INTERNAL_ERROR_DIAGNOSTIC_RE.test(value) || PRIVATE_DETAIL.test(value) || parseProblemFromContent(value)?.kind === "studio-error") return "";
   return value;
 }
 
@@ -105,46 +107,76 @@ export function compactStudioFailureReason(message: string, language: StudioUiLa
   return message.trim().match(/^[\s\S]*?[。！？.!?](?=\s|$)/)?.[0] ?? message.trim();
 }
 
+const PRIVATE_DETAIL = /(?:https?:\/\/|\b(?:bearer|authorization|cookie|password|token|api[_-]?key|secret)\b|\bsk-[\w-]+|\b[\w.+-]+@[\w.-]+\.\w+|\/Users\/|\/home\/|\bat .+\(.+:\d+:\d+\)|^\s*[{[])/i;
+
+function publicReason(message: string) {
+  const value = message.trim();
+  if (!value || INTERNAL_ERROR_DIAGNOSTIC_RE.test(value) || PRIVATE_DETAIL.test(value) || parseProblemFromContent(value))
+    return "This run could not finish. Try again.";
+  return value;
+}
+
+function failureLabel(message: string, title: string) {
+  if (/^Browser (?:verification|check) failed/i.test(message)) return "Browser check failed";
+  if (/^Render verification failed/i.test(message)) return "Render check failed";
+  if (/^The execution connection timed out/i.test(message)) return "Connection interrupted";
+  if (/^The build environment stopped/i.test(message)) return "Environment stopped";
+  if (/^The AI service connection ended/i.test(message)) return "AI connection ended";
+  if (/^The generated app did not pass interaction/i.test(message)) return "App check failed";
+  return title.length <= 40 && publicReason(title) === title ? title : "Build interrupted";
+}
+
 export function TerminalProblemSummary({
   problem,
   onRetry,
-  retrying = false,
-  retried = false,
-  language = "en",
 }: {
-  problem: Extract<NonNullable<ChatMessage["problem"]>, { kind: "studio-error" }>;
+  problem: NonNullable<ChatMessage["problem"]>;
   onRetry?: () => void;
-  retrying?: boolean;
-  retried?: boolean;
   language?: StudioUiLanguage;
 }) {
-  const reason = compactStudioFailureReason(problem.message, language) || problem.title;
-  const details = [problem.title, problem.message, problem.diagnosticId ? `Diagnostic ID ${problem.diagnosticId}` : ""].filter(Boolean).join("\n");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  if (!isConversationProblemVisible(problem)) return null;
+  const reason = publicReason(problem.message);
+  const label = failureLabel(reason, problem.title);
+  const diagnosticId = problem.diagnosticId && /^[a-zA-Z0-9_-]{1,64}$/.test(problem.diagnosticId) ? problem.diagnosticId : null;
+  const canRetry = onRetry && (!problem.action || problem.action === "retry-turn") && problem.state !== "resolving";
   return (
-    <div className="x-studio-terminal-problem mt-2 grid min-h-12 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-[20px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-[var(--text-primary)]" {...(onRetry ? { role: "alert" } : {})}>
-      <svg className="x-studio-terminal-problem-icon size-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M10 5.5v5M10 13.5v.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      </svg>
-      <span className="x-studio-terminal-problem-copy min-w-0 whitespace-normal [overflow-wrap:anywhere] text-[13.5px] leading-[1.45]" title={details}>
-        {reason}
+    <div className="x-studio-terminal-problem mt-1 flex min-h-[30px] flex-wrap items-center gap-x-2 text-[13px] leading-5">
+      <span role="alert" className="flex min-w-0 items-center gap-1.5 text-[var(--danger)] [overflow-wrap:anywhere]">
+        <CircleAlert size={15} aria-hidden className="shrink-0" />
+        {label}
       </span>
-      {onRetry ? (
-        <button type="button" className="x-studio-terminal-problem-action min-h-[34px] rounded-full border border-[var(--border-default)] px-2.5 text-[12.5px] font-semibold whitespace-nowrap" onClick={onRetry}>
-          {"Retry"}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <button type="button" aria-haspopup="dialog" className="min-h-[30px] text-[var(--text-secondary)] hover:underline pointer-coarse:min-h-11"
+          onClick={() => dialog.current?.showModal()}>
+          Details
         </button>
-      ) : retrying ? (
-        <span className="x-studio-terminal-problem-action is-static inline-flex items-center text-[12.5px] text-[var(--text-tertiary)]">{"Retrying…"}</span>
-      ) : retried ? (
-        <span className="x-studio-terminal-problem-action is-static inline-flex items-center text-[12.5px] text-[var(--text-tertiary)]">{"Retried"}</span>
-      ) : null}
+        {canRetry && (
+          <button type="button" className="inline-flex min-h-[30px] items-center gap-1 font-medium hover:underline pointer-coarse:min-h-11" onClick={onRetry}>
+            <RotateCcw size={13} aria-hidden />
+            Retry
+          </button>
+        )}
+      </div>
+      <dialog ref={dialog} aria-labelledby={titleId}
+        className="m-auto w-80 max-w-[calc(100%-2rem)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 text-[var(--text-primary)] shadow-lg backdrop:bg-black/15">
+        <div className="flex items-center justify-between gap-2">
+          <strong id={titleId}>{label}</strong>
+          <button type="button" aria-label="Close details" className="grid size-8 place-items-center pointer-coarse:size-11" onClick={() => dialog.current?.close()}>
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+        <p className="mt-1 whitespace-pre-wrap text-[var(--text-secondary)] [overflow-wrap:anywhere]">{reason}</p>
+        {diagnosticId && <p className="mt-2 text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">Diagnostic ID {diagnosticId}</p>}
+      </dialog>
     </div>
   );
 }
 
 export function isConversationProblemVisible(problem: ChatMessage["problem"] | undefined): boolean {
   if (!problem) return false;
-  if (problem.surface && problem.surface !== "conversation") return false;
+  if (problem.owner === "preview" || (problem.surface && problem.surface !== "conversation")) return false;
   if (!problem.state) return true;
   return problem.state === "active" || problem.state === "resolving";
 }

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import EditorLayout from "@/app/studio/app/[id]/editor/layout";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ import type { PublishState } from "@/components/chat/PublishMenu";
 
 const studio = vi.hoisted(() => ({
   activeTab: "preview", builtAgent: { name: "Demo" }, logLines: [] as string[], phase: "",
-  runtimeSid: "", isRestoring: false, publishAgent: vi.fn(), publishState: { phase: "idle" } as PublishState,
+  runtimeSid: "", isRestoring: false, publishAgent: vi.fn(), cancelDeploy: vi.fn(), publishState: { phase: "idle" } as PublishState,
 }));
 vi.mock("@/components/chat/workspace/use-studio-controller", () => ({ useStudioController: () => studio }));
 vi.mock("@/components/chat/studio/StudioNavigation", () => ({ StudioNavigation: () => null }));
@@ -27,6 +28,9 @@ beforeEach(() => {
   studio.runtimeSid = "runtime";
   studio.isRestoring = false;
   studio.publishAgent.mockClear();
+  studio.cancelDeploy.mockClear();
+  studio.logLines = [];
+  studio.phase = "";
 });
 
 afterEach(() => {
@@ -75,19 +79,19 @@ it.each([
   expect(studio.publishAgent).toHaveBeenCalledOnce();
 });
 
-it("keeps progress visible with technical logs collapsed until requested", () => {
+it("opens logs by default and respects a manual collapse as new lines arrive", () => {
   studio.phase = "Packaging the app…";
   studio.logLines = ["[deploy] compiling", "other activity"];
   const panel = open({ phase: "publishing" });
   expect(panel.querySelector("[aria-live]")?.textContent).toBe(studio.phase);
   const logs = panel.querySelector("details")!;
-  expect(logs.open).toBe(false);
+  expect(logs.open).toBe(true);
   expect(logs.querySelector("summary")?.textContent).toBe("Build logs");
   expect(logs.querySelector("pre")?.textContent).toBe("compiling");
-  logs.open = true;
+  logs.open = false;
   studio.logLines.push("[deploy] ready");
   act(() => root.render(<WebStudio />));
-  expect(logs.open).toBe(true);
+  expect(logs.open).toBe(false);
   expect(logs.querySelector("pre")?.textContent).toContain("ready");
 });
 
@@ -100,4 +104,58 @@ it("reserves no preview space for publish progress but retains real diagnostics"
   expect(host.textContent).toContain("Preview failed");
   act(() => host.querySelector("button")!.click());
   expect(retry).toHaveBeenCalledOnce();
+});
+
+it("keeps publishing on close, escape and the first click, and requires a fresh confirmation", () => {
+  open({ phase: "checking" });
+  const click = (name: string) => act(() => {
+    Array.from(host.querySelectorAll("button")).find(b => b.textContent === name)!.click();
+  });
+  click("Close");
+  expect(host.querySelector(".publish-panel")).toBeNull();
+  click("Publishing…");
+  click("Cancel publish");
+  click("Keep publishing");
+  click("Cancel publish");
+  act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  click("Publishing…");
+  expect(host.textContent).not.toContain("Confirm cancel");
+  click("Cancel publish");
+  expect(studio.cancelDeploy).not.toHaveBeenCalled();
+  click("Confirm cancel");
+  expect(studio.cancelDeploy).toHaveBeenCalledOnce();
+});
+
+it("preserves the open panel when the editor remounts, but not across projects", () => {
+  studio.publishState = { phase: "idle" };
+  const render = (project: string, page: string) => act(() =>
+    root.render(<EditorLayout key={project}><WebStudio key={page} /></EditorLayout>));
+  render("a", "initial");
+  const toggle = () => act(() => host.querySelector<HTMLButtonElement>(".publish-trigger")!.click());
+  toggle();
+  render("a", "ready");
+  expect(host.querySelector(".publish-panel")).not.toBeNull();
+  toggle();
+  expect(host.querySelector(".publish-panel")).toBeNull();
+  toggle();
+  render("b", "initial");
+  expect(host.querySelector(".publish-panel")).toBeNull();
+  expect(studio.publishAgent).not.toHaveBeenCalled();
+});
+
+it("ignores interrupted presses and inside clicks, and resets confirmation on outside click", () => {
+  document.body.append(host);
+  try {
+    const panel = open({ phase: "published", url: "https://example.org" });
+    act(() => { document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    expect(panel.isConnected).toBe(true);
+    act(() => panel.querySelector<HTMLButtonElement>(".publish-link")!.click());
+    expect(host.textContent).toContain("Confirm unpublish");
+    act(() => document.body.click());
+    expect(host.querySelector(".publish-panel")).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>(".publish-trigger")!.click());
+    expect(host.textContent).not.toContain("Confirm unpublish");
+  } finally {
+    host.remove();
+  }
 });

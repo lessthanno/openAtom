@@ -83,6 +83,15 @@ export function projectStudioTurnCompletion(message: ChatMessage, completion: St
   const terminalError = completion.error?.trim() ?? "";
   const failed = resolveTerminalStatus(completion.status, terminalError) === "failed";
   if (failed) {
+    // A replay may fill in missing diagnostics but cannot revive a retired
+    // retry action. The new attempt has a different server turn ID.
+    const previous = message.problem;
+    const retired = previous?.state === "superseded" || previous?.state === "resolved";
+    const problem = projectStudioTerminalProblem(terminalError, completion.summary, completion.language, {
+      turnId: message.turnId,
+      diagnosticId: completion.diagnosticId ?? previous?.diagnosticId,
+      code: completion.code ?? previous?.code,
+    });
     return {
       ...message,
       // Failure is an appended terminal state, never a replacement for the
@@ -90,11 +99,7 @@ export function projectStudioTurnCompletion(message: ChatMessage, completion: St
       content: shouldKeepFailedTurnContent(message.content ?? "", terminalError, completion.summary) ? (message.content ?? "") : "",
       contentFinalized: true,
       turnStatus: "failed",
-      problem: projectStudioTerminalProblem(terminalError, completion.summary, completion.language, {
-        turnId: message.turnId,
-        diagnosticId: completion.diagnosticId,
-        code: completion.code,
-      }),
+      problem: retired ? { ...problem, state: previous.state, action: "none" } : problem,
       activityEvents: (message.activityEvents ?? []).map((event) =>
         event.kind === "tool" && event.state === "running"
           ? { ...event, state: "error" as const }

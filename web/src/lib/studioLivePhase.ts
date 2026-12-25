@@ -1,4 +1,4 @@
-import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
+import type { StudioProgressActivityEvent, StudioUiLanguage } from "@/lib/studioActivityTimeline";
 
 /** Classify only public runtime codes/stages, never guesses from raw error text. */
 export function isStudioPreviewRuntimeFailure(code?: string, stage?: string): boolean {
@@ -107,4 +107,60 @@ export function studioPreviewLoadingCopy(
   // runtime copy independent from the conversation's Thinking fallback.
   const title = runtimeStage === "environment" ? "Preparing environment…" : runtimeStage === "files" ? "Waiting for the first page…" : "Loading preview…";
   return { title, detail: title };
+}
+
+/** Only the orchestrator's typed milestones can describe checks. No model text,
+ * command strings, IDs or error messages belong in a status label. */
+export function studioProgressNote(event: StudioProgressActivityEvent): string | null {
+  if (event.state !== "completed") return null;
+  switch (event.stage) {
+    case "verification-needs-repair": return "App checks found issues.";
+    case "repair-running": return "Attempted an automatic fix.";
+    case "verification-passed": return "App checks passed.";
+    default: return null;
+  }
+}
+
+export function clearStudioReconnectPhase(phase: string): string {
+  return phase === "Build connection interrupted. Reconnecting…" || phase === "Reconnecting to build…" ? "" : phase;
+}
+
+export function studioLiveAction(events: import("@/lib/types").ChatMessage["activityEvents"], phase = ""): string {
+  if (/^(Stopping build|正在停止)/i.test(phase)) return "Stopping build…";
+  if (/^(?:Build connection interrupted\. )?(Reconnecting|正在重新连接)/i.test(phase)) return "Reconnecting…";
+
+  const steps = events ?? [];
+  const recent = [...steps].reverse();
+  const progress = recent.find((event): event is StudioProgressActivityEvent => event.kind === "progress");
+  if (progress?.state === "running") {
+    switch (progress.stage) {
+      case "verification-running":
+        return steps.some((event) => event.kind === "progress" && event.stage === "repair-running")
+          ? "Rechecking the app…" : "Checking the app…";
+      case "repair-running": return "Fixing issues found during checks…";
+      case "finalization-running": return "Finalizing the app…";
+      case "planning-requested": return "Reviewing your request…";
+      case "planning-response-received": return "Preparing the plan…";
+      case "design-requested": return "Designing the interface…";
+      case "design-response-received": return "Reviewing the design…";
+      case "implementation-preparing": return "Preparing the workspace…";
+    }
+  }
+  if (progress?.state === "completed" && progress.stage === "verification-needs-repair") return "App checks found issues.";
+  const tool = recent.find((event) => event.kind === "tool" && event.state === "running");
+  if (tool?.kind === "tool") {
+    switch (tool.name.toLowerCase()) {
+      case "read": return "Reading a file…";
+      case "grep": case "glob": case "search": return "Searching the project…";
+      case "edit": case "write": case "patch": return "Updating files…";
+      case "bash": case "shell": case "exec": return "Running a command…";
+      default: return "Running a tool…";
+    }
+  }
+  if (progress?.stage === "implementation-running" && progress.state === "running") return "Implementing changes…";
+  if (/^(?:Installing dependencies|正在安装依赖)/i.test(phase)) return "Installing dependencies…";
+  if (/^(?:Starting (?:Next\.js|preview)|Loading preview|正在启动预览|正在加载预览)/i.test(phase)) return "Starting preview…";
+  if (phase === "Reviewing your request…") return phase;
+  if (isStudioRuntimeBootPhase(phase)) return "Preparing the environment…";
+  return steps.length ? "Working…" : "Thinking…";
 }

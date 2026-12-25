@@ -1,3 +1,4 @@
+import { StudioLiveTail } from "../messages/run-activity";
 import { MentionAgentContext, type MentionHandle } from "@/components/shared/MentionInput";
 import { useRef, useState } from "react";
 import { StudioAttachments, StudioSuggestions, composerHint } from "../studio/StudioConversationTools";
@@ -83,21 +84,21 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
           className="x-msgs-scroll relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-3 pb-5 max-[390px]:px-3"
           onClickCapture={(event) => {
             // Pause before the card grows so the resize observer cannot undo its anchor.
-            if (!(event.target instanceof Element) || !event.target.closest('[data-history-question][aria-expanded="false"]')) return;
+            if (!(event.target instanceof Element) || !event.target.closest('.x-studio-run-summary[aria-expanded="false"], .x-studio-activity-group-toggle[aria-expanded="false"], [data-history-question][aria-expanded="false"]')) return;
             followConversationTailRef.current = false;
             const pane = event.currentTarget;
             requestAnimationFrame(() => {
               if (!pane.isConnected || !pane.clientHeight) return;
               const gap = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
               followConversationTailRef.current = gap <= 2;
-              setAwayFromTail(gap > 80);
+              setAwayFromTail(gap > 2);
             });
           }}
           onScroll={(event) => {
             const scroller = event.currentTarget;
             if (!scroller.clientHeight) return;
             const nextScrollTop = scroller.scrollTop;
-            setAwayFromTail(scroller.scrollHeight - scroller.clientHeight - nextScrollTop > 80);
+            setAwayFromTail(scroller.scrollHeight - scroller.clientHeight - nextScrollTop > 2);
             // A reader can scroll between a layout write and the next animation frame.
             // Ignore only the position we actually wrote, never a subsequent upward move.
             if (programmaticConversationScrollRef.current && Math.abs(nextScrollTop - previousConversationScrollTopRef.current) <= 1) {
@@ -155,6 +156,16 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
           </div>
         </div>
 
+        {loading && !showConversationSkeleton && (
+          <StudioLiveTail
+            message={displayHistory.at(-1)}
+            startedAt={activeTurnStartedAt ?? undefined}
+            phase={phase}
+            stopping={turnCancellationPending}
+            submitting={postInFlight && Boolean(input.trim())}
+            deciding={pendingDecisions.length > 0}
+          />
+        )}
         <div
           ref={composerNode}
           className="h5-composer relative w-full px-3 pt-1.5 pb-[max(9px,env(safe-area-inset-bottom),var(--keyboard-offset,0px))]"

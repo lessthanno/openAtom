@@ -8,7 +8,6 @@ import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { Logger } from "nestjs-pino";
 import { patchNestJsSwagger } from "nestjs-zod";
 import { AppModule } from "./app.module";
-import { initWarmPool, prewarmPool } from "./lib/sandbox-warm-pool";
 import { assertVisitorTokenConfigured } from "./modules/visitor/visitor-token";
 
 const DEFAULT_PORT = 3601;
@@ -39,15 +38,6 @@ async function bootstrap() {
   await app.listen(port, "0.0.0.0");
   const log = app.get(Logger);
   log.log(`API ready on http://localhost:${port}`);
-
-  // Warm sandboxes keep billing while idle, so the pool is opt-in.
-  const poolSize = Number(process.env.SANDBOX_WARM_POOL_SIZE) || 0;
-  if (process.env.E2B_API_KEY && process.env.E2B_TEMPLATE_ID && poolSize > 0) {
-    initWarmPool({ templateId: process.env.E2B_TEMPLATE_ID, apiKey: process.env.E2B_API_KEY, targetSize: poolSize });
-    prewarmPool(60_000)
-      .then((filled) => log.log(`Prewarmed ${filled}/${poolSize} sandboxes`))
-      .catch((error: Error) => log.warn(`Prewarm failed: ${error.message}`));
-  }
 }
 
 // A rejected background call must not end builds that are still running.

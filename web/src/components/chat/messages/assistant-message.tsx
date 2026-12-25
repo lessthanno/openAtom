@@ -65,8 +65,6 @@ export function AssistantMsg({
   loading,
   phase,
   onRetry,
-  retrying = false,
-  retried = false,
   onSelectOption,
   onApprovePlan,
   onRevisePlan,
@@ -104,8 +102,6 @@ export function AssistantMsg({
   loading: boolean;
   phase?: string;
   onRetry?: () => void;
-  retrying?: boolean;
-  retried?: boolean;
   onSelectOption?: (option: OptionCard) => void;
   onApprovePlan?: () => void;
   onRevisePlan?: (feedback: string) => void;
@@ -181,7 +177,7 @@ export function AssistantMsg({
     <EditedFilesSummary files={appFiles} onOpenCode={openCode} />
   ) : null;
   const resultContent = visibleContent || fallbackSummary;
-  const showMarkdownSummary = Boolean(resultContent && !activeProblem && !inlinePlannerPlan && (!activeRun || !activityEvents?.length));
+  const showMarkdownSummary = Boolean(turnStatus !== "failed" && resultContent && !activeProblem && !inlinePlannerPlan && (!activeRun || !activityEvents?.length));
   const hasMessage = Boolean(resultContent || publicQuestions?.length || planDraft || plan || options?.length || inlinePlannerPlan || activeProblem);
   const showAssistantIdentity = displayAgent
     ? !isProductIdentity(displayAgent) || hasMessage || hasRunActivity
@@ -251,7 +247,6 @@ export function AssistantMsg({
           responseLanguage="en"
           turnStartedAt={turnStartedAt}
           turnStatus={turnStatus}
-          editedFiles={turnStatus === "completed" ? editedFiles : null}
         >
           {showMarkdownSummary ? (
             <div
@@ -268,25 +263,25 @@ export function AssistantMsg({
           ) : null}
         </StudioRunActivity>
 
-        {/* Retry changes the available action, not the historical failure reason. */}
-        {activeProblem?.kind === "studio-error" && turnStatus === "failed" ? (
-          <TerminalProblemSummary problem={activeProblem} onRetry={onRetry} retrying={retrying} retried={retried} language={language} />
-        ) : activeProblem && !(retrying && turnStatus === "failed") ? (
-          <InlineErrorAlert title={activeProblem.title} message={activeProblem.message} onRetry={onRetry} />
-        ) : inlinePlannerPlan ? (
-          <div style={{ paddingTop: 2 }}>
-            <PlannerPlanCard plan={inlinePlannerPlan} />
-          </div>
-        ) : null}
-
-        {activeProblem?.kind === "studio-error" && turnStatus === "failed" && !retrying && terminalContent && (!loading || !activityEvents?.length) ? (
+        {activeProblem?.kind === "studio-error" && turnStatus === "failed" && terminalContent && (!loading || !activityEvents?.length) ? (
           <div ref={contentRef} className="x-sse-response x-studio-terminal-content mt-2 text-[15px] leading-[1.6]">
             <MarkdownRenderer content={formatStudioProseForDisplay(terminalContent)} suppressHorizontalRules />
           </div>
         ) : null}
 
         {!minimal && turnStatus !== "failed" && filePlannerPlan && <PlannerPlanCard plan={filePlannerPlan} />}
-        {turnStatus !== "completed" && editedFiles}
+        {editedFiles}
+
+        {/* Retry changes the available action, not the historical failure reason. */}
+        {activeProblem?.kind === "studio-error" && turnStatus === "failed" ? (
+          <TerminalProblemSummary problem={activeProblem} onRetry={onRetry} language={language} />
+        ) : activeProblem ? (
+          <InlineErrorAlert title={activeProblem.title} message={activeProblem.message} onRetry={onRetry} />
+        ) : inlinePlannerPlan ? (
+          <div style={{ paddingTop: 2 }}>
+            <PlannerPlanCard plan={inlinePlannerPlan} />
+          </div>
+        ) : null}
 
         {/* Interactive options (clickable only on the last message) */}
         {options && options.length > 0 && <OptionCards options={options} onSelect={onSelectOption ?? (() => {})} disabled={!isLast} />}

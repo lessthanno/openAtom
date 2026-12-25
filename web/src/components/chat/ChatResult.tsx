@@ -79,13 +79,6 @@ export function ChatResult({
   const latestMessageProblem = latestMessage?.role === "assistant" ? latestMessage.problem : undefined;
   const showTopLevelError = Boolean(toRenderableText(error)) && !isConversationProblemVisible(latestMessageProblem);
   const topLevelErrorLanguage = resolveStudioUiLanguage([...history].reverse().find((message) => message.role === "user")?.content ?? "");
-  let latestFailedTurnIndex = -1;
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    if (history[index]?.role === "assistant" && history[index]?.turnStatus === "failed") {
-      latestFailedTurnIndex = index;
-      break;
-    }
-  }
   const conversationTurns = groupStudioConversationTurns(history);
   let lastDate = "";
 
@@ -147,15 +140,9 @@ export function ChatResult({
     );
     const persistedProblem = msg.turnStatus === "failed" && !msg.problem ? projectStudioTerminalProblem("", undefined, responseLanguage) : msg.problem;
     const localizedProblem = persistedProblem?.kind === "studio-error" ? localizeLegacyStudioProblemCopy(persistedProblem) : persistedProblem;
-    const problem = msg.turnStatus === "failed" ? localizedProblem : isConversationProblemVisible(localizedProblem) ? localizedProblem : undefined;
-    const hasLaterUserPrompt = studioTurnHasLaterUserPrompt(history, i);
-    const canRetryFailed =
-      msg.turnStatus === "failed" &&
-      !loading &&
-      i === latestFailedTurnIndex &&
-      problem?.state !== "superseded" &&
-      problem?.state !== "resolved" &&
-      !hasLaterUserPrompt;
+    const problem = isLast && !studioTurnHasLaterUserPrompt(history, i) && isConversationProblemVisible(localizedProblem)
+      ? localizedProblem : undefined;
+    const canRetryFailed = msg.turnStatus === "failed" && !loading && Boolean(problem);
     if (problem?.kind === "studio-error" && msg.turnStatus !== "failed") {
       return <InlineErrorAlert key={i} title={problem.title} message={problem.message} onRetry={loading ? undefined : onRetry} />;
     }
@@ -190,8 +177,6 @@ export function ChatResult({
         loading={loading && !pendingSubmission}
         phase={phase}
         onRetry={canRetryFailed || (!loading && msg.turnStatus !== "failed" && Boolean(problem) && isLast) ? onRetry : undefined}
-        retrying={Boolean(loading && i === latestFailedTurnIndex && !hasLaterUserPrompt && !pendingSubmission && problem?.state !== "resolved")}
-        retried={msg.turnStatus === "failed" && problem?.state === "superseded" && !hasLaterUserPrompt}
         onSelectOption={onSelectOption}
         onApprovePlan={onApprovePlan}
         onRevisePlan={onRevisePlan}

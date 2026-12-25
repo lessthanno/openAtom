@@ -7,7 +7,10 @@ import { isTurnCancellationRequested } from "@/lib/session-events";
 import { StudioAgentRuntimeError } from "@/lib/studio-agent-runtime";
 import { ensureFreshStudioScaffold } from "./fresh-dev-starter";
 import { ensureFreshStudioDatabaseBootstrap } from "@/lib/studio-db-bootstrap";
-import { isReadOnlyStudioInstruction } from "@/lib/studio-instruction-mode";
+import { prewarmForTurn } from "@/lib/sandbox-warm-pool";
+import { requestTurnPlan } from "./turn-plan";
+import { StudioTurnCancelledError } from "./planner-answer";
+import { isReadOnlyStudioInstruction, requestsStudioClarification, requestsStudioPlanApproval } from "@/lib/studio-instruction-mode";
 import { Sandbox } from "e2b";
 import { StudioBuildCancelledError } from "../studio-build-runtime.service";
 import { verifyStudioPreviewReadiness, type StudioPreviewReadiness } from "../studio-preview-readiness";
@@ -64,7 +67,13 @@ export async function openTurnWorkspace(ctx: TurnContext) {
     await emitCancelled(candidate);
     return true;
   };
-  const createSandboxForTurn = async (): Promise<Sandbox | null> => {
+  const prewarmStart = performance.now();
+  const reportWarm = (stage: string) => {
+    services.log.info({ event: "studio_prewarm", stage, turnId });
+    void localStage(buildSessionId ?? runtimeSessionId, "prewarm-" + stage, Math.round(performance.now() - prewarmStart));
+  };
+  let initialPlan: Awaited<ReturnType<typeof requestTurnPlan>> | undefined;
+  const createSandboxForTurn = async (warm?: ReturnType<typeof prewarmForTurn>): Promise<Sandbox | null> => {
     if (await stopIfCancelled()) return null;
     if (session) {
       const generation = await claimStudioRuntimeAdmission(
@@ -78,13 +87,19 @@ export async function openTurnWorkspace(ctx: TurnContext) {
         session.ownerId = turnId;
       }
     }
-    const creation = Sandbox.create(env.E2B_TEMPLATE_ID, {
+    const cold = () => Sandbox.create(env.E2B_TEMPLATE_ID, {
       apiKey: env.E2B_API_KEY,
       timeoutMs: E2B_MAX_TIMEOUT_MS,
       requestTimeoutMs: E2B_MAX_TIMEOUT_MS,
       ...(STUDIO_PAUSE_ON_TIMEOUT ? { lifecycle: { onTimeout: "pause" as const } } : {}),
       envs: {},
     });
+    const creation = warm ? warm.take().then(async ready => {
+      if (ready) return ready;
+      if (await isTurnCancellationRequested(runtimeSessionId, turnId)) return null;
+      reportWarm("cold");
+      return cold();
+    }) : cold();
     let polling = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancelled = new Promise<null>((resolve) => {
@@ -114,11 +129,11 @@ export async function openTurnWorkspace(ctx: TurnContext) {
       // E2B does not expose an AbortSignal for Sandbox.create. Return from
       // the turn immediately, but retain a rejection handler and reap a
       // sandbox that finishes allocating after Stop.
-      void creation.then((lateSandbox) => lateSandbox.kill().catch(() => {})).catch(() => {});
+      void creation.then((lateSandbox) => lateSandbox?.kill().catch(() => {})).catch(() => {});
       await emitCancelled();
       return null;
     }
-    await created.setTimeout(E2B_MAX_TIMEOUT_MS).catch((error) => {
+    if (!warm) await created.setTimeout(E2B_MAX_TIMEOUT_MS).catch((error) => {
       services.log.warn({ err: error, sandboxId: created.sandboxId }, "sandbox.setTimeout failed after create");
     });
     allocation.pending = true;
@@ -133,8 +148,26 @@ export async function openTurnWorkspace(ctx: TurnContext) {
   }
 
   if (!session) {
-    emit.phase("creating-sandbox", "Starting sandbox (Harness + Claude Code preinstalled)...");
-    const createdSandbox = await createSandboxForTurn();
+    let warm: ReturnType<typeof prewarmForTurn> | undefined;
+    let createdSandbox: Sandbox | null;
+    try {
+      if (params.planBeforeWorkspace && params.message.trim() && !isReadOnlyStudioInstruction(params.message)) {
+        if (await stopIfCancelled()) return;
+        warm = prewarmForTurn(env, reportWarm);
+        const approvalOnly = requestsStudioPlanApproval(params.message) && !requestsStudioClarification(params.message) && !params.planningRetry;
+        try {
+          initialPlan = await requestTurnPlan(ctx, approvalOnly);
+        } catch (error) {
+          if (error instanceof StudioTurnCancelledError) await emitCancelled();
+          else result.error = "The plan was not approved. Retry to request a new plan.";
+          return;
+        }
+      }
+      emit.phase("creating-sandbox", "Starting sandbox...");
+      createdSandbox = await createSandboxForTurn(warm);
+    } finally {
+      warm?.dispose();
+    }
     if (!createdSandbox) return;
     sandbox = createdSandbox;
     bindStudioSandboxLifetime(sandbox);
@@ -372,6 +405,6 @@ export async function openTurnWorkspace(ctx: TurnContext) {
   }
 
   const workspace = { sandbox, recoveries: 0 };
-  return { ...ctx, session, allocation, emitCancelled, createSandboxForTurn, workspace };
+  return { ...ctx, initialPlan, session, allocation, emitCancelled, createSandboxForTurn, workspace };
 }
 export type OpenTurnWorkspaceResult = NonNullable<Awaited<ReturnType<typeof openTurnWorkspace>>>;

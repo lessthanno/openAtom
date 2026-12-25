@@ -21,6 +21,15 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* A document navigation needs the fragment before first paint. The root
+            layout persists across client navigations, where HomePage handles it. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: 'if (location.pathname === "/" && (location.hash === "#projects" || location.hash === "#ideas")) document.documentElement.dataset.homeView = location.hash.slice(1);',
+          }}
+        />
+      </head>
       <body>
         <ToastProvider>
           <KeyboardOffsetSync />

@@ -1,7 +1,9 @@
 "use client";
 
 import { isPublishUnconfigured } from "./workspace/publish-state";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+
+export const PublishPanelContext = createContext<[boolean, Dispatch<SetStateAction<boolean>>] | null>(null);
 
 export type PublishState =
   | { phase: "idle" }
@@ -41,7 +43,8 @@ const secondaryBtn =
 
 /** One button plus a panel that covers publish, progress, result and take-down. */
 export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpublish, unpublishing, progressText, progressLines }: PublishMenuProps) {
-  const [open, setOpen] = useState(false);
+  const localPanel = useState(false);
+  const [open, setOpen] = useContext(PublishPanelContext) ?? localPanel;
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -50,30 +53,33 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
   const missingConfiguration = (state.phase === "error" || state.phase === "blocked") && isPublishUnconfigured(state.message);
   const url = state.phase === "published" ? state.url : undefined;
 
+  const close = useCallback(() => {
+    setOpen(false);
+    setConfirming(false);
+  }, [setOpen]);
+
   useEffect(() => {
     if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    // A pointer press may turn into a scroll or be cancelled. Only dismiss
+    // on a completed outside click, before its target can be replaced.
+    const onClick = (event: MouseEvent) => {
+      const wrap = wrapRef.current;
+      if (wrap && !event.composedPath().includes(wrap)) close();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape" && !event.isComposing) close();
     };
-    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, close]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [progressLines.length]);
-
-  const close = () => {
-    setOpen(false);
-    setConfirming(false);
-  };
+  }, [open, progressLines.length]);
 
   return (
     <div className="publish-menu relative" ref={wrapRef}>
@@ -88,7 +94,7 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
       </button>
       {open && (
         <div
-          className="publish-panel absolute top-[calc(100%+8px)] right-0 z-[60] grid w-[min(360px,calc(100vw-24px))] gap-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-[18px] text-sm leading-[1.6] shadow-[var(--shadow-lg)]"
+          className="publish-panel absolute top-[calc(100%+8px)] right-0 z-[60] grid max-h-[calc(100dvh-80px)] w-[min(360px,calc(100vw-24px))] grid-cols-1 overflow-y-auto gap-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-[18px] text-sm leading-[1.6] shadow-[var(--shadow-lg)]"
           role="dialog"
           aria-label="Publish app"
         >
@@ -104,6 +110,7 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
               </p>
               {progressLines.length > 0 && (
                 <details
+                  open
                   className="min-w-0"
                   onToggle={() => {
                     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -118,9 +125,7 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
                   </pre>
                 </details>
               )}
-              <button type="button" className={secondaryBtn} onClick={onCancel}>
-                Cancel publish
-              </button>
+              <PublishActions onClose={close} onCancel={onCancel} />
             </>
           ) : url ? (
             <>
@@ -185,6 +190,34 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function PublishActions({ onClose, onCancel }: { onClose: () => void; onCancel: () => void }) {
+  // Closing the panel or finishing the deploy unmounts this confirmation.
+  const [confirm, setConfirm] = useState(false);
+  if (confirm) {
+    return (
+      <div className="grid gap-2 border-t border-[var(--border-color)] pt-3">
+        <strong>Cancel this publish?</strong>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" className={secondaryBtn} onClick={() => setConfirm(false)}>
+            Keep publishing
+          </button>
+          <button type="button" className="min-h-9 rounded-full px-2 text-[13px] font-semibold text-[#b42318] hover:bg-[#fff1f0]" onClick={onCancel}>
+            Confirm cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <button type="button" className="min-h-9 px-1 text-xs text-[var(--text-secondary)] hover:underline" onClick={() => setConfirm(true)}>
+        Cancel publish
+      </button>
+      <button type="button" className={secondaryBtn} onClick={onClose}>Close</button>
     </div>
   );
 }

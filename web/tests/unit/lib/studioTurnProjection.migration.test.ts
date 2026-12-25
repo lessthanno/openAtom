@@ -307,3 +307,12 @@ describe("StudioTurnProjection", () => {
     expect(JSON.stringify(history[1])).not.toContain("Build interrupted");
   });
 });
+
+it("keeps the specific browser failure when hydrating a legacy failed turn", () => {
+  const message = "Browser verification failed because the expected item did not appear.";
+  const [turn] = reconcileStudioTerminalHistory([{
+    role: "assistant", content: "", turnStatus: "failed",
+    problem: { kind: "studio-error", title: "Build interrupted", message, diagnosticId: "test-123" },
+  }]);
+  expect(turn?.problem).toMatchObject({ message, diagnosticId: "test-123" });
+});

@@ -1,3 +1,4 @@
+import { stableUrlFromPublishState } from "@/components/chat/workspace/publish-state";
 import { usePreviewBackup } from "./use-preview-backup";
 import { StudioPreviewLoadingState } from "../studio/StudioPreviewLoadingState";
 import { StudioPreviewInterruption } from "../studio/StudioPreviewInterruption";
@@ -34,14 +35,14 @@ export function PreviewTools({ studio }: { studio: StudioController }) {
     setPreviewDevice,
     previewRefreshTimerRef,
     clearPreviewRefreshTimer,
-    iframeUrl,
     runtimeSidRef,
     iframeUrlRef,
     previewIframeRef,
     previewInteractionBlocked,
     checkPreviewRuntime,
-    hasPreviewUrl,
   } = studio;
+  const publishedUrl = stableUrlFromPublishState(studio.publishState);
+  const flyUrl = /^https:\/\/[a-z0-9-]+\.fly\.dev(?:[/?#]|$)/i.test(publishedUrl) ? publishedUrl : "";
   const nextDevice = previewDevice === "desktop" ? "mobile" : "desktop";
   const label = `Switch to ${nextDevice} preview`;
   const tool = "x-studio-preview-refresh inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-[#595956] hover:bg-[#e9e9e6] disabled:opacity-45";
@@ -115,13 +116,13 @@ export function PreviewTools({ studio }: { studio: StudioController }) {
         <CodeIcon />
       </button>
 
-      {hasPreviewUrl && (
+      {flyUrl && (
             <a
-              href={iframeUrl}
+              href={flyUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Open preview in a new tab"
-              title="Open preview in a new tab"
+              aria-label="Open published app on Fly.io in a new tab"
+              title="Open published app on Fly.io in a new tab"
               className="x-studio-preview-open inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-[#595956] hover:bg-[#e9e9e6] min-[741px]:ml-auto"
             >
               <svg width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden>

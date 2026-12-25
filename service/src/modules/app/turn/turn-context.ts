@@ -38,6 +38,7 @@ export type TurnRequest = {
   env: AppRuntimeEnv;
   userId?: string;
   buildSessionId: string | null;
+  planBeforeWorkspace?: boolean;
   planningRetry?: BuildAppDto["planningRetry"];
   history?: Array<{
     role: "user" | "assistant";

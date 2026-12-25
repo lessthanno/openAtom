@@ -1,12 +1,18 @@
+html[data-home-view="projects"] .home[data-home-pending] .fh-page,
 .home .fh-project-page {
   background: #f8f8f7;
 }
-.home .fh-project-page .fh-library {
+.home .fh-page .fh-library[data-panel="projects"] {
   width: min(100% - 64px, 1160px);
-  padding-top: 64px;
+  padding-top: clamp(32px, 5vh, 52px);
 }
-.home .fh-project-page .fh-heading {
-  margin-bottom: 24px;
+.home [data-panel="projects"] .fh-heading {
+  margin-bottom: 20px;
+}
+.home [data-panel="projects"] h1 {
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
 }
 .home-projects {
   container-type: inline-size;
@@ -23,6 +29,7 @@
   position: relative;
   min-width: 0;
 }
+.home .fh-project-placeholder,
 .home .fh-project > a {
   display: block;
   overflow: hidden;
@@ -83,6 +90,32 @@
   font-size: 13px;
   line-height: 18px;
   color: #797977;
+}
+/* Keep the same cover and two text rows as a loaded card. */
+.home .fh-project-placeholder .fh-project-caption::before,
+.home .fh-project-placeholder .fh-project-caption::after {
+  content: "";
+  border-radius: 6px;
+  width: 64%;
+  height: 13px;
+  margin: 4px 0;
+  background: #e7e7e4;
+}
+.home .fh-project-placeholder:nth-child(3n + 2) .fh-project-caption::before {
+  width: 48%;
+}
+.home .fh-project-placeholder .fh-project-caption::after {
+  width: 76px;
+  height: 10px;
+  background: #efefed;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home .fh-project-placeholder .fh-project-cover {
+    animation: fh-cover-pulse 1.6s ease-in-out infinite alternate;
+  }
+}
+@keyframes fh-cover-pulse {
+  to { opacity: 0.5; }
 }
 .home .fh-project-tools {
   position: absolute;
@@ -147,7 +180,7 @@
   }
 }
 @media (max-width: 760px) {
-  .home .fh-project-page .fh-library {
+  .home .fh-page .fh-library[data-panel="projects"] {
     width: calc(100% - 32px);
     padding-top: 28px;
   }

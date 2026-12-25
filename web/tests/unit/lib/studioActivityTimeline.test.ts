@@ -86,14 +86,14 @@ describe("Studio activity timeline", () => {
     ]);
   });
 
-  it("hides a running finalization persist stage from the live tail", () => {
+  it("keeps saving visible until the final outcome is confirmed", () => {
     const events = upsertStudioProgressActivity([{ id: "edit-1", kind: "tool", name: "Edit", state: "done", meta: { summary: "app/page.tsx" } }], {
       progressId: "finalization",
       stage: "finalization-running",
       state: "running",
     });
     expect(isStudioBackgroundPersistActivity(events)).toBe(true);
-    expect(projectStudioActivityTimeline(events).liveProgress).toBeNull();
+    expect(projectStudioActivityTimeline(events).liveProgress).toMatchObject({ stage: "finalization-running" });
   });
   it("repairs only known text joins from legacy flattened histories", () => {
     expect(repairLegacyStudioNarration("Do not fullyrewrite the page.Good. Now verify.")).toBe("Do not fully rewrite the page. Good. Now verify.");
@@ -331,7 +331,7 @@ describe("Studio activity timeline", () => {
     });
   });
 
-  it("pins the latest running stage for the live tail and groups tools under narration", () => {
+  it("replaces a stale running stage with the confirmed check outcome and groups tools under narration", () => {
     const { groups, liveProgress } = projectStudioActivityTimeline([
       { id: "progress:implementation", kind: "progress", progressId: "implementation", stage: "implementation-running", state: "running" },
       { id: "text-1", kind: "text", content: "Inspecting the current file structure." },
@@ -342,7 +342,7 @@ describe("Studio activity timeline", () => {
       { id: "progress:verified", kind: "progress", progressId: "verification", stage: "verification-passed", state: "completed" },
     ]);
 
-    expect(liveProgress).toMatchObject({ progressId: "implementation", state: "running" });
+    expect(liveProgress).toBeNull();
     expect(groups).toEqual([
       {
         kind: "work",
@@ -356,6 +356,7 @@ describe("Studio activity timeline", () => {
         narration: { id: "text-2", kind: "text", content: "Checking the API routes next." },
         tools: [expect.objectContaining({ id: "read-2", name: "Read", state: "running" })],
       },
+      expect.objectContaining({ id: "progress:verified", narration: expect.objectContaining({ content: expect.any(String) }), tools: [] }),
     ]);
     expect(summarizeStudioToolGroup(groups[0] && groups[0].kind === "work" ? groups[0].tools : [], "zh")).toBe("Read 1 · Search 1");
     expect(classifyStudioToolKind("Grep")).toBe("search");

@@ -1,10 +1,10 @@
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import { runStudioPlanGate } from "../studio-plan-gate";
 import { waitForPlannerListAnswer } from "./planner-answer";
-import type { OpenTurnWorkspaceResult } from "./open-workspace";
+import type { TurnContext } from "./turn-context";
 
-export function requestTurnPlan(ctx: OpenTurnWorkspaceResult, approvalOnly = false) {
-  const { params, env, responseLanguage, emit, send, services, session, runtimeSessionId, turnId } = ctx;
+export function requestTurnPlan(ctx: TurnContext, approvalOnly = false) {
+  const { params, env, responseLanguage, emit, send, services, runtimeSessionId, turnId } = ctx;
   return runStudioPlanGate({
     approvalOnly,
     planningRetry: params.planningRetry,
@@ -20,7 +20,7 @@ export function requestTurnPlan(ctx: OpenTurnWorkspaceResult, approvalOnly = fal
     },
     waitForAnswers: async requestId => {
       const response = await waitForPlannerListAnswer({
-        key: services.builderAnswerKey(session.sessionId, requestId),
+        key: services.builderAnswerKey(runtimeSessionId, requestId),
         direction: "left",
         timeoutSeconds: 30 * 60,
         isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),

@@ -1,15 +1,11 @@
 import type { CodeTarget } from "@/components/chat/workspace/code-target";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  isStudioLivePhaseActivity,
   projectStudioActivityTimeline,
-  sanitizeStudioActivityNarration,
-  isStudioKernelProgressCopy,
   type StudioUiLanguage,
 } from "@/lib/studioActivityTimeline";
-import { parseStudioLivePhase } from "@/lib/studioLivePhase";
+import { studioLiveAction } from "@/lib/studioLivePhase";
 import type { ChatMessage } from "@/lib/types";
-import { isMeaningfulStudioThinking } from "./message-content";
 import { StudioActivityTimeline } from "./activity-timeline";
 
 function formatStudioDuration(durationMs?: number): string | null {
@@ -32,19 +28,40 @@ function StudioLiveElapsed({ startedAt }: { startedAt?: number }) {
   return elapsed ? <span className="shrink-0 text-[13px] tabular-nums" aria-live="off">{elapsed}</span> : null;
 }
 
+// A sibling of the scroll viewport. Tool output and an expanded transcript
+// cannot push the current action out of sight or start a second clock.
+export function StudioLiveTail({ message, phase, startedAt, stopping, submitting, deciding }: {
+  message?: ChatMessage;
+  phase?: string;
+  startedAt?: number;
+  stopping?: boolean;
+  submitting?: boolean;
+  deciding?: boolean;
+}) {
+  const current = !submitting && message?.role === "assistant" ? message : undefined;
+  if (current?.turnStatus) return null;
+  const waiting = deciding || current?.planDraft?.status === "awaiting_approval" ||
+    (!current?.planDraft && !current?.answers && !current?.skippedQuestions && current?.questions?.some(q => q.id !== "__plan__"));
+  if (waiting && !stopping) return null;
+  const action = stopping ? "Stopping…" : submitting ? "Sending request…" : studioLiveAction(current?.activityEvents, phase);
+  return (
+    <div className="x-studio-live-tail flex min-h-8 shrink-0 items-center gap-2 px-5 py-1 text-[13px] text-[var(--text-secondary)]">
+      <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-2 border-black/10 border-t-current motion-safe:animate-spin" />
+      <span role="status" className="min-w-0 flex-1 truncate" title={action}>{action}</span>
+      <StudioLiveElapsed startedAt={startedAt ?? current?.turnStartedAt} />
+    </div>
+  );
+}
+
 export function StudioRunActivity({
   loading,
-  phase,
-  thinking,
   thinkingDurationMs,
   toolCalls,
   activityEvents,
   isLast,
   onOpenCode,
   responseLanguage = "en",
-  turnStartedAt,
   turnStatus,
-  editedFiles,
   children,
 }: {
   loading: boolean;
@@ -58,14 +75,13 @@ export function StudioRunActivity({
   responseLanguage?: StudioUiLanguage;
   turnStartedAt?: number;
   turnStatus?: ChatMessage["turnStatus"];
-  editedFiles?: ReactNode;
   children?: ReactNode;
 }) {
   const running = isLast && loading && !turnStatus;
   const failed = turnStatus === "failed";
   const cancelled = turnStatus === "cancelled";
   const completed = turnStatus === "completed";
-  const events = (activityEvents ?? []).filter((event) => event.kind !== "progress" && !isStudioLivePhaseActivity(event));
+  const events = activityEvents ?? [];
   // Restored turns may carry the same tool in both representations.
   const timelineEvents = events.some((event) => event.kind === "tool")
     ? events
@@ -75,37 +91,20 @@ export function StudioRunActivity({
         kind: "tool" as const,
       }))];
   const { groups } = projectStudioActivityTimeline(timelineEvents);
-  const stepCount = groups.reduce((sum, group) => sum + group.tools.length, 0);
-  const visibleThinking = events.length ? "" : sanitizeStudioActivityNarration(thinking ?? "").trim();
-  const showThinking = isMeaningfulStudioThinking(visibleThinking);
-  const hasProcess = showThinking || groups.some((group) => group.tools.length || sanitizeStudioActivityNarration(group.narration?.content ?? "").trim());
-  const canToggleProcess = hasProcess || Boolean(editedFiles);
-  const [disclosure, setDisclosure] = useState<{ completed: boolean; open: boolean } | null>(null);
-  const open = disclosure?.completed === completed ? disclosure.open : running || failed;
+  // Only public event narration belongs in the activity log.
+  const stepCount = groups.length;
+  const canToggleProcess = stepCount > 0;
+  const [disclosure, setDisclosure] = useState<{ status: typeof turnStatus; open: boolean } | null>(null);
+  const open = disclosure && disclosure.status === turnStatus ? disclosure.open : running;
 
-  if (cancelled && !hasProcess) {
-    if (!children) return null;
-    return <div className="x-studio-cancelled-copy py-0.5 pb-2 text-sm leading-[1.6] text-[var(--text-secondary)]">{children}</div>;
-  }
-  if (!running && !failed && !canToggleProcess) return <>{children}</>;
-
-  const live = parseStudioLivePhase(phase, responseLanguage, hasProcess).text;
-  const status = running
-    ? isStudioKernelProgressCopy(live) ? "Working…" : live
-    : failed ? "Failed" : cancelled ? "Stopped" : completed ? "Completed" : "Activity";
-  const duration = formatStudioDuration(thinkingDurationMs);
+  if (!canToggleProcess && !failed && !cancelled) return <>{children}</>;
+  const steps = stepCount + (stepCount === 1 ? " step" : " steps");
+  const status = failed ? "Failed" : cancelled ? "Stopped" : completed ? "Processed " + steps : steps;
+  const duration = turnStatus && formatStudioDuration(thinkingDurationMs);
   const summary = (
     <>
-      {running && (
-        <span className="x-studio-progress-indicator ml-1 size-2 shrink-0 rounded-full bg-[var(--brand)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--brand)_14%,transparent)] motion-safe:animate-[x-studio-progress-pulse_1.4s_ease-in-out_infinite]" aria-hidden="true" />
-      )}
-      <span className="x-sse-phase min-w-0 truncate font-medium" aria-live="polite">{status}</span>
-      {running ? <StudioLiveElapsed startedAt={turnStartedAt} /> : (
-        <>
-          {stepCount > 0 && <span className="shrink-0 text-[13px]">· {stepCount} {stepCount === 1 ? "step" : "steps"}</span>}
-          {duration && <span className="shrink-0 text-[13px] tabular-nums">· {duration}</span>}
-        </>
-      )}
+      <span className="min-w-0 truncate font-medium">{status}</span>
+      {duration && <span className="shrink-0 text-[13px] tabular-nums">· {duration}</span>}
     </>
   );
   const summaryClass = "x-studio-run-summary flex min-h-9 w-full min-w-0 items-center gap-2 py-1 text-left text-sm text-[var(--text-secondary)]";
@@ -116,7 +115,7 @@ export function StudioRunActivity({
         <button
           type="button"
           className={`${summaryClass} cursor-pointer hover:text-[var(--text-primary)]`}
-          onClick={() => setDisclosure({ completed, open: !open })}
+          onClick={() => setDisclosure({ status: turnStatus, open: !open })}
           aria-expanded={open}
         >
           {summary}
@@ -125,9 +124,7 @@ export function StudioRunActivity({
       ) : <div className={summaryClass}>{summary}</div>}
       {canToggleProcess && open && (
         <div className="x-studio-run-body flex min-w-0 flex-col gap-2 pt-2 pb-1.5">
-          {showThinking && <div className="x-studio-thinking-text text-sm leading-[1.55] whitespace-pre-wrap text-[var(--text-tertiary)]">{visibleThinking}</div>}
           <StudioActivityTimeline groups={groups} onOpenCode={onOpenCode} responseLanguage={responseLanguage} />
-          {editedFiles}
         </div>
       )}
       {children}

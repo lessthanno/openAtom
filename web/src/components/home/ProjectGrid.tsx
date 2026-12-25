@@ -32,6 +32,21 @@ function ProjectCover({ project }: { project: Project }) {
   );
 }
 
+export function ProjectGridSkeleton({ compact }: { compact: boolean }) {
+  return (
+    <div role="status" aria-label="Loading projects">
+      <div className="fh-project-grid" aria-hidden="true">
+        {Array.from({ length: compact ? 3 : 6 }, (_, index) => (
+          <div className="fh-project-placeholder" key={index}>
+            <span className="fh-project-cover" />
+            <span className="fh-project-caption" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ProjectGrid({ projects, onDeleted }: { projects: Project[]; onDeleted: (id: string) => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [target, setTarget] = useState<Project | null>(null);

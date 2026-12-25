@@ -354,6 +354,9 @@ export async function startBuildTurn(
       buildSessionId,
       history: body.history ?? [],
       planningRetry: body.planningRetry,
+      // A persisted owner binding lets answers and cancellation resolve the
+      // provisional runtime ID before a sandbox SessionRecord exists.
+      planBeforeWorkspace: Boolean(buildSessionPlan && !buildSessionBuiltAgentId && !turnExistingSession && !turnRestoreFromSid),
     })
     .finally(() => {
       void opts.reservation?.release();

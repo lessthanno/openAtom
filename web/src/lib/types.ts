@@ -153,6 +153,8 @@ export interface ChatMessage {
         id: string;
         kind: "text";
         content: string;
+        /** Last SSE sequence merged into this paragraph. Its id stays stable. */
+        throughEventId?: number;
       }
     | {
         id: string;

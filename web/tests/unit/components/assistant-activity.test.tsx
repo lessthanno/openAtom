@@ -6,6 +6,8 @@ import { ChatResult } from "@/components/chat/ChatResult";
 import { AssistantMsg } from "@/components/chat/messages/assistant-message";
 import { StudioSuggestions } from "@/components/chat/studio/StudioConversationTools";
 
+import { StudioLiveTail } from "@/components/chat/messages/run-activity";
+
 type Message = ComponentProps<typeof AssistantMsg>;
 const agent = { key: "impl", name: "Alex", role: "Engineer", initial: "A", color: "#222", mission: "Internal build instructions" };
 const path = "frontend/src/components/collection/[id]/SeedEditor.tsx";
@@ -33,6 +35,35 @@ function render(props: Partial<Message>) {
 }
 
 describe("assistant activity", () => {
+  it("keeps a single live clock across long checks, repairs and reconnect, and stops for review and terminal states", () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now() - 601_000;
+    type Tail = ComponentProps<typeof StudioLiveTail>;
+    const update = (message: Partial<NonNullable<Tail["message"]>>, props: Partial<Tail> = {}) =>
+      act(() => root.render(<StudioLiveTail startedAt={startedAt} message={{role:"assistant",content:"",...message}} {...props} />));
+    const check = {kind:"progress",id:"p1",progressId:"p1",stage:"verification-running",state:"running"} as const;
+    const fix = {...check, id:"p2",progressId:"p2",stage:"repair-running"} as const;
+    update({activityEvents:[check]});
+    expect(element.textContent).toContain("Checking the app…10m 1s");
+    act(() => {vi.advanceTimersByTime(1000);});
+    update({activityEvents:[fix]});
+    expect(element.textContent).toContain("Fixing issues found during checks…10m 2s");
+    update({activityEvents:[fix,check]});
+    expect(element.textContent).toContain("Rechecking");
+    update({activityEvents:[check]}, {phase:"Reconnecting to build…"});
+    expect(element.textContent).toBe("Reconnecting…10m 2s");
+    update({questions:[{id:"q",q:"Name?",type:"text"}]});
+    expect(element.textContent).toBe("");
+    update({planDraft:{summary:"Build",status:"awaiting_approval"}});
+    expect(element.textContent).toBe("");
+    update({}, {stopping:true});
+    expect(element.textContent).toContain("Stopping…");
+    for (const turnStatus of ["cancelled","failed","completed"] as const) {
+      update({turnStatus});
+      expect(element.textContent).toBe("");
+    }
+  });
+
   it("does not leave a product avatar for an empty handoff", () => {
     render({ agent: { ...agent, key: "studio-system", name: "openAtom" } });
     expect(element.querySelector(".oa-identity")).toBeNull();
@@ -40,7 +71,7 @@ describe("assistant activity", () => {
     expect(element.querySelector(".oa-identity")).not.toBeNull();
   });
 
-  it("keeps one clock in the disclosure and closes the actual steps on completion", () => {
+  it("keeps the clock outside the disclosure and closes the actual steps on completion", () => {
     vi.useFakeTimers();
     const turnStartedAt = Date.now() - 11_000;
     const onOpenCode = vi.fn();
@@ -48,23 +79,25 @@ describe("assistant activity", () => {
     render({ ...props, loading: true });
     expect(element.textContent).not.toContain(agent.mission);
     expect(element.textContent).toContain("Alex|Engineer");
-    expect(element.textContent?.match(/Working/g)).toHaveLength(1);
+    expect(element.textContent).not.toContain("Working");
     const summary = () => element.querySelector<HTMLButtonElement>(".x-studio-run-summary")!;
-    expect(summary().textContent).toContain("11s");
+    expect(summary().textContent).not.toContain("11s");
     expect(summary().getAttribute("aria-expanded")).toBe("true");
     act(() => { vi.advanceTimersByTime(1000); });
-    expect(summary().textContent).toContain("12s");
+    expect(summary().textContent).not.toContain("12s");
     const detail = element.querySelector<HTMLSpanElement>(".x-studio-activity-detail")!;
     expect(detail.title).toBe(path);
     act(() => detail.closest("button")!.click());
     expect(onOpenCode).toHaveBeenCalledWith(expect.objectContaining({ mode: "read", path, toolId: "read", live: true }));
     const group = element.querySelector<HTMLButtonElement>(".x-studio-activity-group-toggle")!;
-    act(() => group.click());
+
     expect(group.textContent).toContain("Show 1 more");
     expect(element.textContent).not.toContain("backend/src");
+    act(() => group.click());
+    expect(element.textContent).toContain("backend/src");
     render({ ...props, turnStatus: "completed", content: "All set.", contentFinalized: true });
     expect(summary().getAttribute("aria-expanded")).toBe("false");
-    expect(summary().textContent).toContain("2 steps");
+    expect(summary().textContent).toContain("Processed 1 step");
     expect(element.textContent).toContain("All set.");
     act(() => summary().click());
     expect(element.textContent).toContain("SeedEditor.tsx");
@@ -90,6 +123,7 @@ describe("assistant activity", () => {
     ];
     act(() => root.render(<ChatResult history={history} loading error={null} onOpenCode={onOpenCode} />));
     act(() => element.querySelector<HTMLButtonElement>(".x-studio-run-summary")!.click());
+    act(() => element.querySelector<HTMLButtonElement>(".x-studio-activity-group-toggle")?.click());
     const rows = element.querySelectorAll<HTMLButtonElement>("button.x-studio-activity-row");
     expect(rows).toHaveLength(4);
     act(() => rows.forEach(row => row.click()));

@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import Page from "@/app/page";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HomePage } from "@/components/home/HomePage";
 import { apiFetch } from "@/lib/apiUrl";
@@ -141,4 +143,54 @@ it("ignores a late sidebar response after loading the project grid", async () =>
   await act(async () => { finish(Response.json({ sessions: [first] })); });
   expect(host.querySelector(".fh-project strong")?.textContent).toBe("Reading list");
   expect(host.querySelector(".fh-project-cover img")).not.toBeNull();
+});
+
+it.each([
+  ["#projects", "projects", "/api/session?covers=1"],
+  ["#ideas", "ideas", "/api/session"],
+  ["#other", "home", "/api/session?covers=1"],
+])("selects %s before hydration and keeps only the active panel afterwards", async (hash, view, url) => {
+  history.replaceState(null, "", "/" + hash);
+  act(() => root.unmount());
+  host.innerHTML = renderToString(<Page />);
+  expect(host.querySelector("script")).toBeNull();
+  expect(host.querySelector("[data-home-pending]")).not.toBeNull();
+  if (view !== "home") document.documentElement.dataset.homeView = view;
+  const panel = host.querySelector(`[data-panel="${view}"]`)!;
+  expect(panel.querySelectorAll(".fh-project-placeholder")).toHaveLength(view === "projects" ? 6 : view === "home" ? 3 : 0);
+  if (view === "ideas") expect(panel.querySelector(".fh-gallery")).not.toBeNull();
+  const recover = vi.fn();
+  request.mockResolvedValueOnce(Response.json({ sessions: [] }));
+  await act(async () => {
+    root = hydrateRoot(host, <Page />, { onRecoverableError: recover });
+  });
+  expect(recover).not.toHaveBeenCalled();
+  expect(document.documentElement.dataset.homeView).toBeUndefined();
+  expect(host.querySelectorAll("main")).toHaveLength(1);
+  expect(host.querySelector("main")).toBe(panel);
+  expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-nav")).toBe(view);
+  expect(request.mock.calls.map(([path]) => path)).toEqual([url]);
+  if (view !== "ideas") expect(panel.textContent).toContain("No projects yet");
+});
+
+it("keeps the active sidebar item and panel aligned after history navigation", async () => {
+  await mount();
+  for (const view of ["ideas", "home", "projects"]) {
+    history.replaceState(null, "", "/#" + view);
+    await act(async () => { window.dispatchEvent(new Event("hashchange")); });
+    expect(host.querySelector("main")?.dataset.panel).toBe(view);
+    expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-nav")).toBe(view);
+  }
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+
+it("mounts the page on client navigation without rendering a script", async () => {
+  const errors = vi.spyOn(console, "error");
+  history.replaceState(null, "", "/#projects");
+  request.mockResolvedValueOnce(Response.json({ sessions: [] }));
+  await act(async () => root.render(<Page />));
+  expect(host.querySelector("script")).toBeNull();
+  expect(host.querySelector("main")?.dataset.panel).toBe("projects");
+  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/script tag/i);
 });

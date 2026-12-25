@@ -1,3 +1,4 @@
+import { studioProgressNote } from "../studioLivePhase";
 import type { ChatMessage } from "@/lib/types";
 import { type StudioActivityEvent, type StudioToolActivityEvent, type StudioProgressActivityEvent, type StudioUiLanguage } from "../studioActivityTimeline";
 
@@ -7,7 +8,7 @@ export function classifyStudioToolKind(name: string): StudioToolKind {
   const normalizedName = name.trim().toLowerCase();
   if (/read|view|open/.test(normalizedName)) return "read";
   if (/glob|grep|search|find|list/.test(normalizedName)) return "search";
-  if (/write|edit|patch|create|replace/.test(normalizedName)) return "edit";
+  if (/write|edit|patch|create|replace|delete/.test(normalizedName)) return "edit";
   if (/bash|shell|exec|command|terminal|test|build/.test(normalizedName)) return "run";
   return "other";
 }
@@ -21,9 +22,7 @@ export type StudioActivityWorkGroup = {
 
 export type StudioActivityGroup = StudioActivityWorkGroup;
 
-/** Archive/persist after Preview is already usable. Never occupies the live
- * tail or composer — the user does not need to watch the save. */
-
+/** Identify background persistence separately from active tools. */
 export function isStudioBackgroundPersistProgress(event: StudioProgressActivityEvent | null | undefined): boolean {
   return event?.stage === "finalization-running";
 }
@@ -37,47 +36,28 @@ export function isStudioBackgroundPersistActivity(events: StudioActivityEvent[] 
   return isStudioBackgroundPersistProgress(liveProgress);
 }
 
-/** Project the public timeline from model-authored text and real tool rows.
- * Kernel `task_progress` stays on activityEvents for persist/composer only
- * and never becomes a timeline card or synthesized status sentence. */
-
-export function projectStudioActivityTimeline(events: StudioActivityEvent[]): {
+/** Each public explanation owns the tools that follow it. Only the latest
+ * stage can still be active when a replay omits an earlier closing event. */
+export function groupPublicActivity(events: StudioActivityEvent[], sanitize: (input: string) => string): {
   groups: StudioActivityGroup[];
   liveProgress: StudioProgressActivityEvent | null;
 } {
-  const liveProgress =
-    [...events]
-      .reverse()
-      .find(
-        (event): event is StudioProgressActivityEvent => event.kind === "progress" && event.state === "running" && !isStudioBackgroundPersistProgress(event)
-      ) ?? null;
-  const rest = events.filter((event) => event.kind !== "progress");
-
   const groups: StudioActivityGroup[] = [];
-  let pendingNarration: Extract<StudioActivityEvent, { kind: "text" }> | null = null;
-  let pendingTools: StudioToolActivityEvent[] = [];
-
-  const flushWork = () => {
-    if (!pendingNarration && pendingTools.length === 0) return;
-    groups.push({
-      kind: "work",
-      id: pendingNarration?.id ?? pendingTools[0]?.id ?? `work-${groups.length}`,
-      narration: pendingNarration,
-      tools: pendingTools,
-    });
-    pendingNarration = null;
-    pendingTools = [];
-  };
-
-  for (const event of rest) {
-    if (event.kind === "text") {
-      flushWork();
-      pendingNarration = event;
+  let liveProgress: StudioProgressActivityEvent | null = null;
+  for (const event of events) {
+    if (event.kind === "tool") {
+      const group = groups[groups.length - 1];
+      if (group) group.tools.push(event);
+      else groups.push({ kind: "work", id: event.id, narration: null, tools: [event] });
       continue;
     }
-    pendingTools.push(event);
+    if (event.kind === "progress") {
+      liveProgress = event.state === "running" ? event : null;
+    }
+    const content = event.kind === "progress" ? studioProgressNote(event) : sanitize(event.content).trim();
+    if (!content) continue;
+    groups.push({ kind: "work", id: event.id, narration: { kind: "text", id: event.id, content }, tools: [] });
   }
-  flushWork();
   return { groups, liveProgress };
 }
 
