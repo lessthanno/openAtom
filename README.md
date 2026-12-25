@@ -5,6 +5,8 @@
 <p align="center">A self-hosted workspace for building full-stack web apps with AI agents.</p>
 <p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="#quickstart">Quickstart</a> · <a href="#how-it-works">Architecture</a> · <a href="#roadmap">Roadmap</a> · <a href="#contributing">Contributing</a> · <a href="LICENSE">MIT</a></p>
 
+![openAtom Studio with the agent prompt and starter templates](docs/openatom-cover.png)
+
 Describe an app, review the plan, and try the result in a live preview. Ask for changes in the same conversation, inspect the diff, or download the source and continue on your own.
 
 openAtom runs the studio and API as separate services. People using your instance can start without an account or their own model key. **The operator pays for model and sandbox usage.** Local development still uses OpenRouter and E2B. Publishing to Fly.io is optional.
