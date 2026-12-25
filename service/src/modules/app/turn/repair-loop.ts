@@ -389,7 +389,7 @@ export function createRepairLoop(
         .catch(() => null);
       if (failedWorkspaceId && failedWorkspaceId === lastFailedWorkspaceId && issueSignature === lastFailedIssueSignature) {
         throw new Error(
-          "Implementation made no workspace progress while the same deterministic verification failures remained. Stopping before another paid model call.\n" +
+          "Render verification failed again after automatic repair. The same checks still fail on the unchanged workspace.\n" +
             verification.issues.map((issue) => `- ${issue}`).join("\n")
         );
       }

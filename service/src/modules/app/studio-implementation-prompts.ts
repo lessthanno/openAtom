@@ -101,7 +101,9 @@ export function buildStudioApplyUserChangePrompt(args: { userRequest: string }):
 }
 
 export function buildStudioRepairPrompt(args: { issues: readonly string[]; userRequest: string }): string {
+  const missingManifest = args.issues.some(issue => issue.includes(".atoms-delivery.json was not created"));
   const contract = [
+    ...(missingManifest ? ["Create /home/user/app/.atoms-delivery.json NOW. It is absent. Read the actual UI and routes, then Write the matching probes before other diagnostics."] : []),
     "Patch the EXISTING app. Read relevant files and CLAUDE.md. Fix only the deterministic failures below. Preserve unrelated behavior and real data.",
     OPTIONAL_WORKSPACE_SPEC,
     "Never weaken code, database, browser, or deploy gates. Never remove disabled guards or validation.",
@@ -127,6 +129,7 @@ export function nextStudioImplementationPrompt(args: { issues: readonly string[]
 
 export function buildStudioImplementationPrompt(args: {
   legacyNext?: boolean;
+  progressStarter?: boolean;
   lastImplSummary: string;
   persistenceRequired: boolean;
   restoreAfterReload?: boolean;
@@ -149,6 +152,19 @@ export function buildStudioImplementationPrompt(args: {
       COPY_EDIT_SCOPE,
       "Leave styles, behavior, data, configuration and tests unchanged. Do not restart the app or run shell commands.",
       "The platform validates the edit. After Edit succeeds, briefly report the change in the user's language. Request: " + request,
+    ].join("\n");
+  }
+  if (args.progressStarter && !directPatchMode && args.restoreBoard && !args.legacyNext) {
+    return [
+      "Build the requested game in /home/user/app. FIRST write frontend/src/App.tsx to replace the starter. Use the language of the request.",
+      "The PGlite migration, /api/progress routes, frontend/src/useSavedGame.ts and .atoms-delivery.json are already implemented. Use them unchanged. Do not create another store, player ID, API or verification file.",
+      'Import { useSavedGame } from "./useSavedGame". Call const {game, saveGame, error} = useSavedGame(createInitialGame) once at the top level.',
+      "createInitialGame must return { board: number[][], score: number, best: number, gameOver: boolean }. Keep hooks unconditional. Disable play until game is loaded. Show a save/load warning on error.",
+      "Render directly from game. In each input handler compute a new immutable position, then call saveGame(next) exactly once on a valid move or restart. No writes in effects, renders or React state updaters. Keep the best score on restart.",
+      "Inside <main> support global arrow keys. Mark every visible cell in row-major order with data-resume-cell, empty cells blank. On the visible numeric text elements (no labels) put data-resume-score and data-resume-best, never on a hidden element or wrapper.",
+      "The platform tests real keyboard play, score, reload and isolated server recovery. Do not perform writes to the running preview during checks.",
+      "User request: " + args.userMessage,
+      "Approved brief: " + implementationContext,
     ].join("\n");
   }
   const progress = (args.restoreAfterReload ? "REQUIRED: Preserve user progress and prove it with restoreAfterReload. " : "") + PROGRESS_CONTRACT + (args.restoreBoard ? "\n" + BOARD_CONTRACT : "");

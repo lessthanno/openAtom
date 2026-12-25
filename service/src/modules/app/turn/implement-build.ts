@@ -1,3 +1,4 @@
+import { progressStarter } from "./progress-starter";
 import type { VerifiedCode, VerifiedDatabase } from "./verification-proof";
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import { StudioAgentRuntimeError } from "@/lib/studio-agent-runtime";
@@ -76,7 +77,10 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
     }
   }
 
+  const starter = ctx.restoreBoard && !directPatchMode && !ctx.existingDeliveryManifestText
+    ? progressStarter(ctx.beforeWorkspaceSnapshot.files) : [];
   const implPrompt = buildStudioImplementationPrompt({
+    progressStarter: starter.length > 0,
     legacyNext: isLegacyNextWorkspace(ctx.beforeWorkspaceSnapshot.files),
     lastImplSummary,
     persistenceRequired,
@@ -96,12 +100,19 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
   const runImplAndVerify = createRepairLoop({ ...ctx, repair, implementationPriorHistory });
   try {
     if (shouldRunStudioImplementation) {
+      const seed = async () => {
+        if (starter.length) await workspace.sandbox.files.write(starter.map(({ path, data }) => ({
+          path: session.workDir + "/" + path, data,
+        })));
+      };
       try {
+        await seed();
         implResult = await runImplAndVerify(implPrompt);
       } catch (error) {
         if (!isStudioSandboxLifecycleError(error)) throw error;
         const resumeFromDurableSource = Boolean(repair.checkpoint?.afterSnapshot);
         await recoverStudioSandboxWithinTurn(error);
+        if (!resumeFromDurableSource) await seed();
         implResult = await runImplAndVerify(implPrompt, {
           verifyCurrentWorkspaceFirst: resumeFromDurableSource,
           previousResult: repair.latestResult,
