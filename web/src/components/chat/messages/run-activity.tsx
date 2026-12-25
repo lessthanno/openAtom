@@ -90,7 +90,11 @@ export function StudioRunActivity({
         id: tool.id ?? `legacy-tool-${index}`,
         kind: "tool" as const,
       }))];
-  const { groups } = projectStudioActivityTimeline(timelineEvents);
+  const { groups: history } = projectStudioActivityTimeline(timelineEvents);
+  // Keep the current status in the live tail until the next event arrives.
+  const last = history.at(-1);
+  const groups = running && last && !last.tools.length && last.narration?.content === studioLiveAction(events)
+    ? history.slice(0, -1) : history;
   // Only public event narration belongs in the activity log.
   const stepCount = groups.length;
   const canToggleProcess = stepCount > 0;

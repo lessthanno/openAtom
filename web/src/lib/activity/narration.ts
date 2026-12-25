@@ -23,6 +23,8 @@ const LOW_VALUE_ACTIVITY_PATTERNS = [
 export const INTERNAL_ACTIVITY_REFERENCE = /(?:\.atoms-delivery\.json|\b(?:SKILL|CLAUDE|AGENTS)\.md\b|\bdelivery (?:evidence|probe) file\b|\{\{\s*probeToken\s*\}\}|__[A-Z_]*PROBE[A-Z_]*__)/i;
 const PREMATURE_COMPLETION_IN_ACTIVITY = [
   INTERNAL_ACTIVITY_REFERENCE,
+  /^all clean[. !:]*$/i,
+  /\b(?:fix|fixing|repair|repairing|write|writing|prepare|preparing|update|updating|generate|generating|validate|validating)\s+(?:the\s+)?delivery\s+(?:json|manifest)\b/i,
   /\bis (?:now )?live and fully wired\b/i,
   /\b(?:app|application|project|implementation|build) (?:is |has been )(?:now |fully |successfully )?(?:completed?|ready(?: to use)?|finished|delivered|built)\b/i,
   /(?:应用|项目)(?:已经|已)(?:全部|成功)?(?:完成|构建完成|交付|就绪)/,
@@ -119,8 +121,11 @@ export function sanitizeStudioActivityNarration(input: string): string {
   const naturalized = LOW_VALUE_ACTIVITY_PREFIX_PATTERNS.reduce((value, pattern) => value.replace(pattern, ""), sanitized);
   const comparable = naturalized.trim();
   if (!comparable) return "";
+  // Evaluate the entire note before Markdown splits inline code into fragments.
+  const plain = comparable.replace(/[`*]/g, "");
+  if (/\bprobes?\b/i.test(plain) && /\bselectors?\b/i.test(plain) && /\bpersistence\b/i.test(plain)) return "";
   if (LOW_VALUE_ACTIVITY_PATTERNS.some((pattern) => pattern.test(comparable))) return "";
-  if (PREMATURE_COMPLETION_IN_ACTIVITY.some((pattern) => pattern.test(comparable))) return "";
+  if (PREMATURE_COMPLETION_IN_ACTIVITY.some((pattern) => pattern.test(plain))) return "";
   return naturalized;
 }
 

@@ -23,12 +23,16 @@ import {
 } from "@/lib/studioActivityTimeline";
 
 describe("Studio activity timeline", () => {
-  it.each(["Example is live and fully wired.", "The delivery probes use {{probeToken}}.", "The application is now complete!", "Checking .atoms-delivery.json", "Read CLAUDE.md", "Use __PROBE_ID__"])(
+  it.each(["Fix the delivery JSON: add a proper `probe`.", "Now fix the **delivery JSON**. The `selector` changed.", "The `probe` needs a `selector`, `value` and `persistence`.", "All clean.", "All clean. Now write the delivery JSON:", "Preparing the delivery manifest.", "Example is live and fully wired.", "The delivery probes use {{probeToken}}.", "The application is now complete!", "Checking .atoms-delivery.json", "Read CLAUDE.md", "Use __PROBE_ID__"])(
     "keeps unverified completion and internal material out of progress: %s", text => {
       expect(sanitizeStudioActivityNarration(text)).toBe("");
       expect(sanitizeStudioActivityNarration("Checking the saved title.")).toBe("Checking the saved title.");
     }
   );
+  it("keeps application JSON and delivery tracking updates visible", () => {
+    const note = "Updating the JSON export for delivery tracking.";
+    expect(sanitizeStudioActivityNarration(note)).toBe(note);
+  });
   it("hydrates only allowlisted durable progress facts", () => {
     expect(parseStudioProgressActivity({ kind: "progress", progressId: "planning", stage: "planning-requested", state: "running" })).toEqual({
       id: "progress:planning",
