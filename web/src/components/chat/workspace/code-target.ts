@@ -1,3 +1,5 @@
+import type { ChatMessage } from "@/lib/types";
+
 export type CodeTarget = {
   mode: "read" | "diff" | "terminal" | "search";
   path: string;
@@ -10,6 +12,20 @@ export type CodeTarget = {
   live?: boolean;
   line?: number;
 };
+
+// Monaco can merge nearby hunks. Keep the per-turn Git statistics shown in chat
+// when available, including for tabs opened while the turn was still running.
+export function diffTabCounts(target: CodeTarget, history: ChatMessage[], editor?: [number, number]) {
+  if (target.mode === "diff" && target.turnId) {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const message = history[i];
+      if (message.role !== "assistant" || message.turnId !== target.turnId) continue;
+      const file = message.files?.find(item => item.path === target.path);
+      if (file?.additions != null && file.deletions != null) return [file.additions, file.deletions];
+    }
+  }
+  return editor ?? [target.additions, target.deletions];
+}
 
 export function tabKey(target: CodeTarget) {
   const log = target.mode === "search" || target.mode === "terminal";

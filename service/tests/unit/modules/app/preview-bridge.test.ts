@@ -74,3 +74,37 @@ it("does not strand a successful app response when the editor is gone", async ()
     vi.useRealTimers();
   }
 });
+
+it("bounds retries to refused, bodyless preview API reads and stops when the client leaves", () => {
+  const source = PREVIEW_PROXY_SOURCE.slice(PREVIEW_PROXY_SOURCE.indexOf("function upstreamPortFor"), PREVIEW_PROXY_SOURCE.indexOf('server.on("upgrade"'));
+  const run = (method: string, url = "/api/items", code = "ECONNREFUSED", headers = {}) => {
+    const timers: (() => void)[] = [];
+    const upstream = { on: vi.fn(), end: vi.fn() };
+    const response = { writeHead: vi.fn(), end: vi.fn(), destroyed: false };
+    const http = { createServer: (f: unknown) => f, request: vi.fn(() => upstream) };
+    const serve = runInNewContext(source + "\nserver", {
+      http, apiPort: 3002, vitePort: 3001, setTimeout: (fn: () => void) => timers.push(fn),
+    });
+    serve({ method, url, headers, pipe: vi.fn() }, response);
+    const fail = () => upstream.on.mock.calls.at(-1)![1]({ code });
+    fail();
+    return { timers, response, http, fail };
+  };
+  for (const blocked of [run("POST"), run("GET", "/"), run("GET", "/api/items", "ECONNRESET"),
+    run("GET", "/api/items", "ECONNREFUSED", { "content-length": "3" })]) {
+    expect(blocked.timers).toHaveLength(0);
+    expect(blocked.response.writeHead).toHaveBeenCalledWith(503, expect.anything());
+  }
+  const read = run("GET");
+  for (let i = 0; i < 6; i++) {
+    expect(read.response.end).not.toHaveBeenCalled();
+    read.timers.shift()!();
+    read.fail();
+  }
+  expect(read.timers).toHaveLength(0);
+  expect(read.response.writeHead).toHaveBeenCalledWith(503, expect.anything());
+  const closed = run("HEAD");
+  closed.response.destroyed = true;
+  closed.timers.shift()!();
+  expect(closed.http.request).toHaveBeenCalledOnce();
+});

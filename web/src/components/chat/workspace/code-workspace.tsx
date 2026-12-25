@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { Check, Copy, Download, FileCode, FileDiff, PanelLeft, Search, Terminal, X } from "lucide-react";
 import { apiFetch } from "@/lib/apiUrl";
 import type { StudioController } from "./use-studio-controller";
-import { type CodeTarget, searchLocation, tabKey } from "./code-target";
+import { type CodeTarget, diffTabCounts, searchLocation, tabKey } from "./code-target";
 import { useSource } from "./code/use-source";
 
 const SourceEditor = dynamic(() => import("./code/source-editor"), { ssr: false });
@@ -153,7 +153,7 @@ export function CodeWorkspace({ studio }: { studio: StudioController }) {
               const suffix = turn ? "Turn " + turn : t.live ? "Current" : "Saved";
               const Icon =
                 t.mode === "terminal" ? Terminal : t.mode === "search" ? Search : t.mode === "diff" ? FileDiff : FileCode;
-              const [add, del] = counts[k] || [t.additions, t.deletions];
+              const [add, del] = diffTabCounts(t, studio.displayHistory, counts[k]);
               return (
                 <div className="oa-file-tab" data-selected={selected} key={k} ref={selected ? active : null}>
                   <button

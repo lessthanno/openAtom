@@ -122,7 +122,8 @@ function upstreamPortFor(url) {
   return String(url || "").startsWith("/api") ? apiPort : vitePort;
 }
 
-const server = http.createServer((request, response) => {
+function forwardPreviewRequest(request, response, attempt = 0) {
+  if (response.destroyed || response.writableEnded) return;
   const upstreamPort = upstreamPortFor(request.url);
   const upstream = http.request(
     {
@@ -162,11 +163,23 @@ const server = http.createServer((request, response) => {
     }
   );
   upstream.on("error", (error) => {
+    // tsx watch briefly closes the API port on edits. Only replay a bodyless
+    // read that never connected. Application responses are always forwarded.
+    const read = request.method === "GET" || request.method === "HEAD";
+    if (upstreamPort === apiPort && read && error.code === "ECONNREFUSED" && attempt < 6 &&
+        !request.headers["transfer-encoding"] && !Number(request.headers["content-length"] || 0) &&
+        !response.headersSent && !response.destroyed && !response.writableEnded) {
+      setTimeout(() => forwardPreviewRequest(request, response, attempt + 1), 500);
+      return;
+    }
     if (!response.headersSent) response.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
-    response.end("Preview is starting. Please retry shortly.\n" + error.message);
+    response.end("Preview is starting. Please retry shortly.");
   });
-  request.pipe(upstream);
-});
+  if (attempt) upstream.end();
+  else request.pipe(upstream);
+}
+
+const server = http.createServer(forwardPreviewRequest);
 
 server.on("upgrade", (request, socket, head) => {
   const upstreamPort = upstreamPortFor(request.url);

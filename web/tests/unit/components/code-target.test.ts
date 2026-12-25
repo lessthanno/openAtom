@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activate, searchLocation, tabKey, type CodeTarget } from "@/components/chat/workspace/code-target";
+import { activate, diffTabCounts, searchLocation, tabKey, type CodeTarget } from "@/components/chat/workspace/code-target";
 import { fromSnapshot, sourceLineCount } from "@/components/chat/workspace/code/use-source";
 
 describe("code targets", () => {
@@ -23,6 +23,18 @@ describe("code targets", () => {
     const another = { ...run, toolId: "b" };
     const next = activate(activate([run], another), { ...run, output: "end" });
     expect(next).toEqual([{ ...run, output: "end" }, another]);
+  });
+
+  it("keeps the matching turn's Git counts even when Monaco merges short matching lines", () => {
+    const tab: CodeTarget = { ...file, mode: "diff", additions: 5, deletions: 3 };
+    const result = { role: "assistant" as const, turnId: file.turnId, content: "",
+      files: [{ path: file.path, action: "Edited", additions: 260, deletions: 7 }] };
+    const later = { ...result, turnId: "second", files: [{ ...result.files[0], additions: 1, deletions: 0 }] };
+    expect(diffTabCounts(tab, [result, later])).toEqual([260, 7]);
+    expect(diffTabCounts(tab, [result, later], [261, 8])).toEqual([260, 7]);
+    expect(diffTabCounts({ ...tab, turnId: "second" }, [result, later], [1, 1])).toEqual([1, 0]);
+    expect(diffTabCounts(tab, [later], [8, 1])).toEqual([8, 1]);
+    expect(diffTabCounts(tab, [])).toEqual([5, 3]);
   });
 
   it("reads local search hits and rejects unrelated absolute and parent paths", () => {
