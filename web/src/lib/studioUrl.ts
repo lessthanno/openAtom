@@ -1,6 +1,6 @@
-export type StudioEditorTab = "preview" | "code" | "report";
+export type StudioEditorTab = "preview" | "code";
 
-const EDITOR_TABS: readonly StudioEditorTab[] = ["preview", "code", "report"];
+const EDITOR_TABS: readonly StudioEditorTab[] = ["preview", "code"];
 
 export function isStudioSid(value: string): boolean {
   return /^[a-z0-9]{12}$/.test(value);

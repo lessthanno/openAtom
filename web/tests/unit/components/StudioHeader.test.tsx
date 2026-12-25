@@ -14,8 +14,8 @@ it("expands workspace labels and preview tools without a version or share entry"
   act(() => root.render(<StudioHeader navigationOpen={false} onOpenNavigation={() => {}} name="Chime Log" onSelect={select} tab="preview" codeReady chatOpen
     toggleChat={() => {}} onBack={() => {}} tools={<button onClick={() => select("refresh")}>Refresh</button>} publish={<button>Publish</button>} />));
   expect(Array.from(container.querySelectorAll("nav > button, nav > details > summary"), node => node.getAttribute("aria-label")))
-    .toEqual(["Preview", "Report", "Code"]);
-  expect(Array.from(container.querySelectorAll("nav > button")).map(el => el.textContent)).toEqual(["Preview", "Report", "Code"]);
+    .toEqual(["Preview", "Code"]);
+  expect(Array.from(container.querySelectorAll("nav > button")).map(el => el.textContent)).toEqual(["Preview", "Code"]);
   expect(container.querySelector('[aria-label="Preview tools"]')).toBeNull();
   const refresh = Array.from(container.querySelectorAll("button")).find(el => el.textContent === "Refresh")!;
   refresh.click();

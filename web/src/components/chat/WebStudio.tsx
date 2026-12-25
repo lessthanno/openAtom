@@ -4,7 +4,6 @@ import { useState } from "react";
 import { StudioNavigation } from "./studio/StudioNavigation";
 import { studioAppTitleFromPrompt } from "@/lib/studioAppTitle";
 import { AppBar, BackButton, WorkspaceIdentity } from "@/components/ui";
-import { ReportPanel } from "@/components/chat/studio/ReportPanel";
 import { PublishMenu } from "./PublishMenu";
 import { STUDIO_CHAT_DEFAULT_WIDTH, STUDIO_CHAT_MIN_WIDTH } from "@/lib/studioPaneResize";
 import { PRODUCT_NAME } from "@/lib/agentIdentity";
@@ -21,7 +20,6 @@ import { CodeWorkspace } from "./workspace/code-workspace";
 const MOBILE_VIEWS = [
   { id: "edit", label: "Chat" },
   { id: "preview", label: "Preview" },
-  { id: "report", label: "Report" },
 ] as const;
 
 export { StudioPreviewLoadingState } from "./studio/StudioPreviewLoadingState";
@@ -81,7 +79,7 @@ export function WebStudio(props: WebStudioProps) {
     );
   }
 
-  const mobileView = activeTab === "preview" ? (chatOpen ? "edit" : "preview") : activeTab === "code" ? "none" : activeTab;
+  const mobileView = activeTab === "code" ? "none" : chatOpen ? "edit" : "preview";
 
   return (
     <div
@@ -129,7 +127,7 @@ export function WebStudio(props: WebStudioProps) {
       />
 
       {/* ═══ BODY — preview keeps the two-pane workspace from first paint;
-          code/dashboard still take over the right panel. */}
+          Code takes over the right panel. */}
       <div
         ref={studioBodyRef}
         className={`studio-workspace-body studio-workspace-stage relative flex min-h-0 flex-1 overflow-hidden${chatOpen ? " is-chat-view" : ""}`}
@@ -160,8 +158,6 @@ export function WebStudio(props: WebStudioProps) {
         <main className={`studio-workspace-main relative mr-[9px] mb-[9px] flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-[0_0_0_1px_#1717160d] max-[641px]:mx-[5px] max-[641px]:mb-1 ${activeTab === "preview" && chatOpen ? "max-[641px]:hidden" : ""}`}>
           <div className={activeTab === "preview" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><PreviewPane studio={studio} /></div>
 
-          {activeTab === "report" && sid && <ReportPanel appId={sid} refreshKey={loading} building={loading} />}
-
           {/* Code tab — file tree (left) + source viewer (right) */}
           {(activeTab === "code" || h5Sheet === "code") && <CodeWorkspace studio={studio} />}
         </main>
@@ -171,9 +167,9 @@ export function WebStudio(props: WebStudioProps) {
         aria-label="Studio views"
         data-active={mobileView}
       >
-        <div className="studio-mobile-tabbar-track relative grid w-[min(100%,420px)] grid-cols-3 rounded-full bg-[var(--bg-subtle)] p-[3px]">
+        <div className="studio-mobile-tabbar-track relative grid w-[min(100%,420px)] grid-cols-2 rounded-full bg-[var(--bg-subtle)] p-[3px]">
           <span
-            className={`studio-mobile-tabbar-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-full bg-[var(--bg-surface)] shadow-[var(--shadow-sm)] transition-[transform,opacity] duration-200 ${mobileView === "none" ? "opacity-0" : "opacity-100"} ${mobileView === "preview" ? "translate-x-full" : mobileView === "report" ? "translate-x-[200%]" : "translate-x-0"}`}
+            className={`studio-mobile-tabbar-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc((100%-6px)/2)] rounded-full bg-[var(--bg-surface)] shadow-[var(--shadow-sm)] transition-[transform,opacity] duration-200 ${mobileView === "none" ? "opacity-0" : "opacity-100"} ${mobileView === "preview" ? "translate-x-full" : "translate-x-0"}`}
             aria-hidden
           />
           {MOBILE_VIEWS.map(({ id, label }) => (
@@ -184,8 +180,8 @@ export function WebStudio(props: WebStudioProps) {
               aria-current={mobileView === id ? "page" : undefined}
               onClick={() => {
                 setH5Sheet(null);
-                setActiveTab(id === "edit" ? "preview" : id);
-                if (id === "edit" || id === "preview") setChatOpen(id === "edit");
+                setActiveTab("preview");
+                setChatOpen(id === "edit");
               }}
             >
               <span className="studio-mobile-tabbar-label">{label}</span>

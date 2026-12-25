@@ -45,7 +45,7 @@ const LEGACY_STUDIO_CHROME_COPY: Record<string, string> = {
   "应用会显示在这里": "The app will appear here",
   "对话": "Chat",
   "预览": "Preview",
-  "验收": "Report",
+  "验收": "Verification",
   "代码": "Code",
   "生成的应用": "Generated app",
   "已恢复的应用": "Restored app",

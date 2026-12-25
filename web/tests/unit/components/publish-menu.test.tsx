@@ -16,7 +16,6 @@ vi.mock("@/components/chat/studio/StudioNavigation", () => ({ StudioNavigation: 
 vi.mock("@/components/chat/workspace/conversation-pane", () => ({ ConversationPane: () => null }));
 vi.mock("@/components/chat/workspace/preview-pane", () => ({ PreviewPane: () => null, PreviewTools: () => null }));
 vi.mock("@/components/chat/workspace/code-workspace", () => ({ CodeWorkspace: () => null }));
-vi.mock("@/components/chat/studio/ReportPanel", () => ({ ReportPanel: () => null }));
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;

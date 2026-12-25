@@ -20,7 +20,7 @@ export function useConversationScroll(state: ReturnType<typeof useSessionState> 
     programmaticConversationScrollRef,
   } = state;
 
-  // Keep the mounted chat and its nested review state while Code or Report
+  // Keep the mounted chat and its nested review state while Code
   // is open. Hidden elements report zero metrics, so never sample them.
   const visible = state.chatOpen;
   /* First-paint: when the page mounts with restored history (refresh /

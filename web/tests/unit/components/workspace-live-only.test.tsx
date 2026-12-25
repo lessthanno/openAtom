@@ -9,7 +9,6 @@ const view = vi.hoisted(() => ({ activeTab: "preview", chatOpen: true, setChatOp
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/components/chat/workspace/code-workspace", () => ({ CodeWorkspace: () => null }));
-vi.mock("@/components/chat/studio/ReportPanel", () => ({ ReportPanel: () => null }));
 vi.mock("@/lib/apiUrl", () => ({ apiFetch: vi.fn() }));
 vi.mock("@/components/chat/workspace/use-studio-controller", () => ({
   useStudioController: () => ({
@@ -37,12 +36,12 @@ it("mounts the live workspace without archive requests or mobile history control
   try {
     await act(async () => root.render(<WebStudio />));
     const tabs = host.querySelectorAll('[aria-label="Studio views"] button');
-    expect(Array.from(tabs, tab => tab.textContent)).toEqual(["Chat", "Preview", "Report"]);
+    expect(Array.from(tabs, tab => tab.textContent)).toEqual(["Chat", "Preview"]);
     expect(host.textContent).toContain("Chime Log");
     expect(host.textContent).toContain("Live preview");
     expect(host.textContent).toContain("Publish");
     expect(host.querySelector('[aria-label="Version history"], .oa-history, .oa-archive-bar')).toBeNull();
-    expect(host.textContent).not.toMatch(/versions?|share/i);
+    expect(host.textContent).not.toMatch(/versions?|share|report/i);
     expect(apiFetch).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
@@ -58,7 +57,7 @@ it("keeps the same conversation and fold state when switching workspace views", 
     const chat = host.querySelector("textarea")!;
     chat.value = "unfinished";
     for (const chatOpen of [true, false]) {
-      for (const activeTab of ["code", "report", "preview"]) {
+      for (const activeTab of ["code", "preview"]) {
         Object.assign(view, { chatOpen, activeTab });
         await act(async () => root.render(<WebStudio />));
         expect(host.querySelector("textarea")).toBe(chat);

@@ -9,8 +9,6 @@ const icons = {
   collapse: "m11 5-7 7 7 7m9-14-7 7 7 7",
   expand: "m4 5 7 7-7 7m9-14 7 7-7 7",
   preview: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
-  report:
-    "M3 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M13 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M17 2l1.7 3.3L22 7l-3.3 1.7L17 12l-1.7-3.3L12 7l3.3-1.7Z",
   code: "m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18",
   more: "M4 12h.1m7.9 0h.1m7.9 0h.1",
   down: "m6 9 6 6 6-6",
@@ -145,7 +143,7 @@ export function StudioHeader({ navigationOpen, onOpenNavigation, name, tab, onSe
       </div>
       <div className="@container flex min-w-0 flex-1 items-center gap-2 pr-2 max-[641px]:flex-none max-[641px]:w-[44px] max-[641px]:justify-end">
         <nav aria-label={PRODUCT_NAME + " workspace"} className={`oa-switch ${tab === "preview" ? "" : "max-[641px]:hidden"} flex items-center gap-px rounded-[11px] bg-[#efefed] p-0.5 leading-none max-[641px]:mr-[5px]`}>
-          {(["preview", "report", "code"] as const).map((id) => {
+          {(["preview", "code"] as const).map((id) => {
             const label = id[0].toUpperCase() + id.slice(1);
             return (
               <button
