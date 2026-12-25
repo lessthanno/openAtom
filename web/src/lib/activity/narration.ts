@@ -20,14 +20,12 @@ const LOW_VALUE_ACTIVITY_PATTERNS = [
 ];
 
 // Only applies to process notes. Final delivery is confirmed separately.
-export const INTERNAL_ACTIVITY_REFERENCE = /(?:\.atoms-delivery\.json|\b(?:SKILL|CLAUDE|AGENTS)\.md\b|\bdelivery (?:evidence|probe) file\b|\{\{\s*probeToken\s*\}\}|__[A-Z_]*PROBE[A-Z_]*__)/i;
+export const INTERNAL_ACTIVITY_REFERENCE = /(?:\.atoms-delivery\.json|\b(?:SKILL|CLAUDE|AGENTS)\.md\b|\bdelivery\s+(?:json|manifest|evidence file|probe file)\b|\b(?:browser|database)\s+(?:completion|verification)\s+gate\b|\bwrite\s*[/→]\s*refresh\s*[/→]\s*read\s*[/→]\s*cleanup\b|\{\{\s*probeToken\s*\}\}|\bprobe\s+clean[ -]?up\b|\bPROBE(?:_\w+)?\s*=|\b(?:persistence|delivery|browser)\s+probe\b|__[A-Z_]*PROBE[A-Z_]*__)/i;
 const PREMATURE_COMPLETION_IN_ACTIVITY = [
   INTERNAL_ACTIVITY_REFERENCE,
   /\ball (?:the )?checks (?:have )?pass(?:ed)?(?=[.!,:;\s]|$)/i,
   /\bis (?:now )?live and fully functional\b/i,
-  /\bthe delivery (?:json|manifest) (?:already )?(?:exists|is well-formed)\b/i,
   /^all clean[. !:]*$/i,
-  /\b(?:fix|fixing|repair|repairing|write|writing|prepare|preparing|update|updating|generate|generating|validate|validating)\s+(?:the\s+)?delivery\s+(?:json|manifest)\b/i,
   /\bis (?:now )?live and fully wired\b/i,
   /\b(?:app|application|project|implementation|build) (?:is |has been )(?:now |fully |successfully )?(?:completed?|ready(?: to use)?|finished|delivered|built)\b/i,
   /(?:应用|项目)(?:已经|已)(?:全部|成功)?(?:完成|构建完成|交付|就绪)/,

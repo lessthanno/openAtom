@@ -23,6 +23,13 @@ import {
 } from "@/lib/studioActivityTimeline";
 
 describe("Studio activity timeline", () => {
+  it("recognizes internal command summaries without hiding normal shell commands", async () => {
+    const { INTERNAL_ACTIVITY_REFERENCE } = await import("@/lib/activity/narration");
+    expect(INTERNAL_ACTIVITY_REFERENCE.test("# POST an item then GET to confirm persistence PROBE=test")).toBe(true);
+    expect(sanitizeStudioActivityNarration("Reading the form.\n\nThe existing delivery JSON is missing a required field.\n\n1. **Database persistence probe** — missing steps.\n\n2. Browser completion gate — same gap.\n\nChecking the title.")).toBe("Reading the form.\n\nChecking the title.");
+    expect(INTERNAL_ACTIVITY_REFERENCE.test("npm run build")).toBe(false);
+    expect(sanitizeStudioActivityNarration("Reading the form.\n\nAdded `DELETE /api/items/:id` for probe cleanup.")).toBe("Reading the form.");
+  });
   it.each(["Fix the delivery JSON: add a proper `probe`.", "Now fix the **delivery JSON**. The `selector` changed.", "The `probe` needs a `selector`, `value` and `persistence`.", "All clean.", "All clean. Now write the delivery JSON:", "Preparing the delivery manifest.", "Example is live and fully wired.", "The delivery probes use {{probeToken}}.", "The application is now complete!", "Checking .atoms-delivery.json", "Read CLAUDE.md", "Use __PROBE_ID__"])(
     "keeps unverified completion and internal material out of progress: %s", text => {
       expect(sanitizeStudioActivityNarration(text)).toBe("");

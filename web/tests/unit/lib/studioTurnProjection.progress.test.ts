@@ -6,7 +6,9 @@ describe("StudioTurnProjection", () => {
   it.each([false, true])("filters premature summaries and internal notes across chunks, replay=%s", isReplay => {
     const parts = ["Checking the form.\n\nAll checks ", "pass. Here's a summary of what was built:",
       "\n\n**Sample** is live and fully ", "functional. The app features:",
-      "\n\nThe delivery JSON already ", "exists and is well-formed. The fix is complete —", " `value`", "\n\nReading the export JSON."];
+      "\n\nThe delivery JSON already ", "exists and is well-formed. The fix is complete —", " `value`", "\n\nAdded `DELETE /api/items/:id` for probe ", "cleanup. ", "A test value survives.", "\n\nThe existing delivery ", "JSON is missing the required `persistence` array. The failures are:",
+      "\n\n1. **Database persistence probe** — no section", "\n\n2. Browser completion ", "gate — same gap.", " More detail.",
+      "\n\nReading the export JSON."];
     let msg: ChatMessage = { role: "assistant", content: "" };
     parts.forEach((content, i) => {
       msg = projectStudioTextChunk(msg, { activityId: "text:event-" + (i+1), content, isReplay });
