@@ -3,11 +3,23 @@
 </p>
 <h1 align="center">openAtom</h1>
 <p align="center">A self-hosted workspace for building full-stack web apps with AI agents.</p>
-<p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="#quickstart">Quickstart</a> · <a href="#how-it-works">Architecture</a> · <a href="#contributing">Contributing</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="#quickstart">Quickstart</a> · <a href="#how-it-works">Architecture</a> · <a href="#roadmap">Roadmap</a> · <a href="#contributing">Contributing</a> · <a href="LICENSE">MIT</a></p>
 
 Describe an app, review the plan, and try the result in a live preview. Ask for changes in the same conversation, inspect the diff, or download the source and continue on your own.
 
 openAtom runs the studio and API as separate services. People using your instance can start without an account or their own model key. **The operator pays for model and sandbox usage.** Local development still uses OpenRouter and E2B. Publishing to Fly.io is optional.
+
+## What you can build today
+
+**Describe → Clarify → Approve → Build → Verify and repair → Preview → Iterate**
+
+| In the studio | What you can do |
+| --- | --- |
+| Start a project | Describe a full-stack app in your language, use `@` to choose a role, answer questions and revise the plan before approving it. |
+| Follow a build | Watch streamed progress, open a tool step, inspect a file diff and check the verification report. |
+| Test and iterate | Use the live app at desktop or phone width. Request a small change in the same conversation, then reload to check the result. |
+| Keep your work | Reopen projects and conversations, recover the saved workspace or export its source. |
+| Publish | Configure Fly.io to give an app its own public URL. Take it offline from the studio when you are done. |
 
 ## Try a small app
 
@@ -81,14 +93,15 @@ Open [the studio](http://localhost:3600). Check [API health](http://localhost:36
 
 ```mermaid
 flowchart LR
-  UI[Next.js studio] <-->|HTTP and SSE| API[NestJS service]
-  API --> H[Agent harness]
-  H --> L[OpenRouter]
+  UI[Next.js Studio] <-->|HTTP / SSE| API[NestJS API]
+  API --> H[Harness]
+  H --> G[Genkit]
+  G --> O[OpenRouter]
   API --> M[(MySQL)]
   API --> R[(Redis)]
   API --> E[E2B sandbox]
-  E -->|Interactive preview| UI
-  API -. Optional release .-> F[Fly.io]
+  E -->|Preview| UI
+  API -. Publish .-> F[Fly.io]
 ```
 
 | Component | Responsibility |
@@ -98,6 +111,22 @@ flowchart LR
 | [Harness](harness/) | Agent execution, checkpoints, verification and repair decisions |
 | [Generated app](platform/e2b-sandbox/webapp-scaffold/) | Vite and React frontend, Hono API, embedded PGlite database |
 | [Shared packages](packages/) | Logging and decision UI shared across workspaces |
+
+### What turns a model response into a working app?
+
+**Model calls.** The [Genkit adapter](harness/src/llm/genkit-runtime.ts) converts messages, streams text and handles tool requests. The [OpenRouter transport](harness/src/llm/genkit/transport.ts) keeps provider configuration separate from the build workflow.
+
+**Execution and repair.** The [build graph](harness/src/builder/build-graph.ts) defines responsibilities, artifacts and required checks. The runtime currently executes stages in sequence. [Checkpoints](harness/src/runtime/graph/checkpoint.ts) record progress and verification outcomes. When a check fails, the [repair loop](service/src/modules/app/turn/repair-loop.ts) gives the agent concrete failure details. If the same failure repeats without a code change, the loop stops to avoid another paid call.
+
+**Sandbox.** The [E2B template](platform/e2b-sandbox/build.mts) packages the scaffold, npm dependencies, Chromium and Playwright Core. Each new workspace starts with the same tools. Generated code runs inside the sandbox while the service holds provider credentials.
+
+### Why we removed version history
+
+An earlier implementation started an isolated preview for each historical revision. In two runs on the same legacy Next.js app, the preview became available after **47.0 s** with a fresh build and **9.4 s** with a cached build in another sandbox. These measurements cover one app, from requesting the preview to the view button becoming available. They are not benchmarks for the current Vite scaffold.
+
+Caching helped repeat visits, but the first visit still needed a build and each preview used sandbox time. We removed historical preview and rollback from the studio. The current workspace still has saved source, recovery and per-turn file diffs.
+
+### Data and portability
 
 **What survives a reload?** MySQL stores studio projects, source snapshots and preview-data backups. Redis handles short-lived events, locks and quotas. The generated app writes to its own PGlite database. When a sandbox expires, recovery depends on the last successful backup. A published app uses a separate Fly volume. Preview records are not copied to production.
 
@@ -121,6 +150,22 @@ flowchart LR
 | Preview fails on a fresh sandbox | Check the template ID, account and scaffold revision. Rebuild the template after changing its dependencies. |
 | An edited setting has no effect | Remove stale shell overrides and restart the service. |
 | Publishing is unavailable | Verify Fly configuration on the service host. You can still generate, preview and export. |
+
+## Roadmap
+
+We want personal agents to be able to develop apps through openAtom. Imagine asking for a change in a message, approving a plan on your phone, then opening the studio on a laptop to review the diff and publish. The same project should carry the request, decisions and test results across those steps. After launch, the next goal is to help people find the app through search.
+
+The priorities below describe planned work. They are not release dates or supported integrations.
+
+| Priority | Focus | Next milestone |
+| --- | --- | --- |
+| P0 | Reliability | Add regression cases for interrupted builds, failed checks and data recovery after sandbox changes. |
+| P0 | Latency and cost | Measure time and token use per stage. Reuse dependencies and verification results only when their inputs still match. |
+| P0 | Shared project context | Give agents a shared record of requirements, code structure, decisions and pending work, with project-level access controls. |
+| P1 | Personal agents and messaging | Explore API, MCP and Skills integrations with personal agents such as Grok Bot, Dots and Muse. Start with a WhatsApp flow for requests, approvals and previews, then evaluate Telegram and iMessage. |
+| P1 | Visual editing and delivery | Map a selected preview element back to its source, show the proposed change and support custom domains for published apps. |
+| P1 | Search visibility (SEO / GEO) | Generate editable metadata, structured data and crawlable content for search engines and AI discovery. |
+| P2 | Lightweight history | Explore source snapshots and static previews first. Start a sandbox only when a revision needs live interaction. |
 
 ## Contributing
 
