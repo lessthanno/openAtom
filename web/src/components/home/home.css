@@ -156,12 +156,17 @@
   border-radius: 8px;
   color: #656562;
 }
+.home .fh-rail nav a:hover,
 .home .fh-rail button:hover,
 .home .fh-page > header button:hover,
 .home .fh-heading button:hover {
   background: #0000000a;
 }
-.home .fh-rail nav button,
+.home .fh-rail nav a {
+  text-decoration: none;
+  transition: background 0.15s;
+}
+.home .fh-rail nav a,
 .home .fh-recent button,
 .home .fh-rail footer button {
   display: flex;

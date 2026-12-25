@@ -26,7 +26,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             layout persists across client navigations, where HomePage handles it. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: 'if (location.pathname === "/" && (location.hash === "#projects" || location.hash === "#ideas")) document.documentElement.dataset.homeView = location.hash.slice(1);',
+            // Netlify may insert a newline before its hosting comment after
+            // charset. React hydrates the entire document, including head.
+            __html: '(()=>{const gap=document.head.querySelector("meta[charset]")?.nextSibling;if(gap?.nodeType===3&&!gap.textContent.trim()&&gap.nextSibling?.nodeType===8&&gap.nextSibling.textContent.includes("hosted on Netlify"))gap.remove()})();if (location.pathname === "/" && (location.hash === "#projects" || location.hash === "#ideas")) document.documentElement.dataset.homeView = location.hash.slice(1);',
           }}
         />
       </head>

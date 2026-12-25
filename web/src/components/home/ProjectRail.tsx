@@ -59,10 +59,20 @@ export function ProjectRail({ projects, view, currentId, navigate, openProject, 
               ["ideas", "Compass", "Explore ideas"],
             ] as const
           ).map(([id, icon, label]) => (
-            <button key={id} data-nav={id} onClick={() => navigate(id)} aria-current={view === id ? "page" : undefined}>
+            <a
+              key={id}
+              data-nav={id}
+              href={id === "home" ? "/" : "/#" + id}
+              aria-current={view === id ? "page" : undefined}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                event.preventDefault();
+                navigate(id);
+              }}
+            >
               <Icon name={icon} />
               {label}
-            </button>
+            </a>
           ))}
         </nav>
         {projects && projects.length > 0 && (

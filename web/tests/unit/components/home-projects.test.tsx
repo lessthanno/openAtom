@@ -80,7 +80,8 @@ it("switches templates and recent projects without losing the full library", asy
     "Event signup", "Pomodoro timer", "Flower shop",
   ]);
   expect(host.querySelectorAll(".fh-project")).toHaveLength(3);
-  await click(".fh-rail nav button:nth-child(2)");
+  expect(Array.from(host.querySelectorAll(".fh-rail nav a"), a => a.getAttribute("href"))).toEqual(["/", "/#projects", "/#ideas"]);
+  await click(".fh-rail nav a:nth-child(2)");
   expect(host.querySelectorAll(".fh-project")).toHaveLength(26);
   expect(host.querySelectorAll(".fh-project-cover img")).toHaveLength(1);
   expect(host.querySelector(".fh-project:last-child strong")?.textContent).toBe("Project 25");
@@ -146,7 +147,7 @@ it("ignores a late sidebar response after loading the project grid", async () =>
   request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   await act(async () => root.render(<HomePage />));
   request.mockResolvedValueOnce(Response.json({ sessions: [second] }));
-  await click(".fh-rail nav button:first-child");
+  await click(".fh-rail nav a:first-child");
   expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await act(async () => { finish(Response.json({ sessions: [first] })); });
   await click(".fh-views button:last-child");
