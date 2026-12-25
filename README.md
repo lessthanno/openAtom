@@ -11,31 +11,6 @@ Describe an app, review the plan, and try the result in a live preview. Ask for 
 
 openAtom runs the studio and API as separate services. People using your instance can start without an account or their own model key. **The operator pays for model and sandbox usage.** Local development still uses OpenRouter and E2B. Publishing to Fly.io is optional.
 
-## What you can build today
-
-**Describe → Clarify → Approve → Build → Verify and repair → Preview → Iterate**
-
-| In the studio | What you can do |
-| --- | --- |
-| Start a project | Describe a full-stack app in your language, use `@` to choose a role, answer questions and revise the plan before approving it. |
-| Follow a build | Watch streamed progress, open a tool step, inspect a file diff and check the verification report. |
-| Test and iterate | Use the live app at desktop or phone width. Request a small change in the same conversation, then reload to check the result. |
-| Keep your work | Reopen projects and conversations, recover the saved workspace or export its source. |
-| Publish | Configure Fly.io to give an app its own public URL. Take it offline from the studio when you are done. |
-
-## Try a small app
-
-Paste this into the home page after [setup](#quickstart).
-
-> Build a seed library for a community garden. Save a variety name and a drawer number for each packet. Show the newest entries first and keep them after reload. Ask me about the layout before writing code, then wait for my approval.
-
-1. Answer the questions, revise the plan if needed, then select **Approve and start**. Expand the steps in chat to see which files the agent reads and changes.
-2. In **Preview**, add a packet and reload. Check that the record is still there.
-3. Ask for one change, for example “Add an A–Z sort toggle. Keep the current fields and all saved packets.”
-4. Click an edited file in chat to open its diff in **Code**. Check **Report** for verification results, then try the toggle in **Preview**.
-
-The example is an ordinary prompt. The agent writes the app from your request. You can also attach a short Markdown or text brief, or type `@` to choose a teammate.
-
 ## Quickstart
 
 Use Node.js 24 (see [`.nvmrc`](.nvmrc)), pnpm 11.2.2, Docker Compose v2, and accounts with [OpenRouter](https://openrouter.ai/) and [E2B](https://e2b.dev/). Run the commands from the repository root.
