@@ -66,6 +66,8 @@ describe("studio plan gate", () => {
 
     expect(generate.mock.calls[1][0].system).toContain("Hono API with server-side PGlite");
     expect(generate.mock.calls[1][0].system).toContain("never browser storage or IndexedDB");
+    expect(generate.mock.calls[1][0].system).toContain("single-player game");
+    expect(generate.mock.calls[1][0].system).toContain("per-user storage on the server");
     expect(waits).toEqual(["req_1", "req_2"]);
     expect(result.skipped).toBe(true);
     expect(result.brief).toContain("todo");
@@ -166,4 +168,21 @@ describe("explicit clarification topics", () => {
     expect(waits).toEqual(["q0", "q1"]);
     expect(result.clarifications).toContain("High tide");
   });
+});
+
+it.each([true, false])("plans durable player progress before approval, including fallback %s", async fallback => {
+  const events: Array<{plan?: {summary?: string}}> = [];
+  const plan = await runStudioPlanGate({
+    message: "生成一个可玩的 React 棋盘游戏，支持合并计分和重新开始",
+    approvalOnly: true, language: "English", env,
+    generate: async () => {
+      if (fallback) throw new Error("planner offline");
+      return JSON.stringify({ summary: "Make a single-page game, no backend needed." });
+    },
+    emit: { agentEnter: vi.fn(), agentSpeak: vi.fn(), agentDone: vi.fn(), agentQuestion: vi.fn(), raw: event => events.push({ plan: event.plan as { summary?: string } }) },
+    waitForAnswers: async () => ({ __plan_action: "approve" }),
+  });
+  expect(events.find(e => e.plan)?.plan?.summary).toContain("verify it resumes after reload");
+  expect(plan.brief).toContain("separately for each player on the server");
+  expect(plan.summary).not.toContain("no backend");
 });

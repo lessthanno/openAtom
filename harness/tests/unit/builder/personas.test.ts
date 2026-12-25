@@ -12,6 +12,7 @@ describe("persona capability registry", () => {
 
   it("keeps the planner contract aligned with the executable registry", () => {
     expect(PLANNER.systemPrompt).toContain("backend-data");
+    expect(PLANNER.systemPrompt).toContain("single-player game");
     expect(PLANNER.systemPrompt).toContain("stable execution order");
     expect(PLANNER.systemPrompt).toContain("acceptanceCriteria");
     expect(PLANNER.systemPrompt).not.toContain("[planner, researcher, eng, qa]");

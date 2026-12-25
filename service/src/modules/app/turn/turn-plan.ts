@@ -7,6 +7,7 @@ export function requestTurnPlan(ctx: TurnContext, approvalOnly = false) {
   const { params, env, responseLanguage, emit, send, services, runtimeSessionId, turnId } = ctx;
   return runStudioPlanGate({
     approvalOnly,
+    firstBuild: ctx.params.planBeforeWorkspace,
     planningRetry: params.planningRetry,
     message: params.message,
     language: responseLanguage,

@@ -1,4 +1,5 @@
 import { generateStudioModelMessage, type AnthropicLikeMessage } from "@atoms-demo/harness";
+import { studioStorageRequirements } from "./studio-persistence-routing";
 import { requestsStudioClarification } from "@/lib/studio-instruction-mode";
 import type { BuildAppDto } from "./dto";
 import type { AppRuntimeEnv } from "@/lib/app-runtime";
@@ -55,6 +56,7 @@ export type RunStudioPlanGateInput = {
   env: AppRuntimeEnv;
   emit: PlanGateEmitter;
   approvalOnly?: boolean;
+  firstBuild?: boolean;
   planningRetry?: BuildAppDto["planningRetry"];
   waitForAnswers: (requestId: string) => Promise<Record<string, string>>;
   generate?: PlanGateGenerate;
@@ -294,19 +296,40 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
     const fallback = approvalOnly
       ? { summary: "Apply only the requested changes and verify the result.\n" + request, brief: request }
       : fallbackStudioPlanDraft({ message: request, answersText, language: input.language });
+    let draft = fallback;
     try {
       const raw = await generate({
         system: approvalOnly
           ? 'Use up to four short lines separated by JSON newline escapes, one action per line. Draft an actionable plan as JSON {"summary":"the complete plan for approval"}. Cover only the requested change, preserve existing behavior, and include verification. Apply revisions in order. No code or claims of completed work.'
           : "You are Mike. Write a plan as JSON only: {\"summary\":\"short user-facing plan\",\"brief\":\"bullet requirements for the engineer\"}. Do not write code. Write in English. " +
           "Clarification is complete. Do not propose asking questions. Reflect the supplied answers in the plan, preserve exact user text and apply later revisions in order. Use up to four short lines separated by JSON newline escapes, one action per line. " +
-          "The app scaffold uses Vite and React with a Hono server. When durable data is required, plan for a Hono API with server-side PGlite via getDb() in backend/src/db.ts, never browser storage or IndexedDB. Do not require a database for a static app.",
+          "Save user work by default unless the user opts out. For business records and shared data, specify a Hono API with server-side PGlite via getDb() in backend/src/db.ts, never browser storage or IndexedDB. " +
+          "For every app identify user work worth keeping, including a single-player game or quiz. Plan per-user storage on the server and a real action followed by a reload. Name the saved fields in the brief. Respect explicit local-only requests. Static content and transient UI need no storage.",
         user: [`Request: ${request}`, answersText ? `Clarification: ${answersText}` : ""].filter(Boolean).join("\n\n"),
       });
-      return parseStudioPlanDraftText(raw, fallback);
+      draft = parseStudioPlanDraftText(raw, fallback);
     } catch {
-      return fallback;
+      // Apply the same storage contract to the fallback plan.
     }
+    const storage = studioStorageRequirements({
+      firstBuild: input.firstBuild,
+      userRequest: [request, answersText].join("\n"),
+      buildSpec: [draft.summary, draft.brief].join("\n"),
+    });
+    if (!storage.database && !storage.restoreAfterReload) return draft;
+    const rule = storage.database
+      ? storage.restoreAfterReload
+        ? "Save progress separately for each player on the server and verify it resumes after reload."
+        : "Save user data on the server and verify it survives a reload."
+      : "Save progress on this device and verify it resumes after reload.";
+    const align = (value: string) => {
+      const text = storage.database
+        ? value.replace(/(?:,\s*)?\b(?:no (?:backend|database|persistence)(?: (?:needed|required))?|(?:client[- ]side|frontend|in-memory) only)\b|(?:无需|不需要)(?:后端|数据库)/gi, "").trim()
+        : value;
+      return /(?:save|store|persist|保存|持久化).*(?:server|database|PGlite|服务端|数据库).*(?:reload|refresh|刷新)/is.test(text)
+        ? text : [text, rule].filter(Boolean).join("\n");
+    };
+    return { summary: align(draft.summary), brief: align(draft.brief) };
   };
 
   let draft = await draftPlan();

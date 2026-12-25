@@ -82,7 +82,7 @@ export function createRepairLoop(
       const afterSnapshot = await measure("verify-snapshot", () => captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir));
       const fileDiff = diffWorkspaceSnapshots(repairBeforeSnapshot, afterSnapshot);
       let candidate: VerifiedDatabase | undefined;
-      const probes: ProbePair | undefined = repairCheckpoint.gates.some(g => g.required && g.gate === "browser") ? { collectCover: true } : undefined;
+      const probes: ProbePair | undefined = repairCheckpoint.gates.some(g => g.required && g.gate === "browser") ? { collectCover: true, restoreAfterReload: ctx.restoreAfterReload } : undefined;
       if (synced && probes && activeSession.buildSessionId === durableStudioBuildSessionId) {
         const prior = await priorPersistence(activeSession, studioExecutionId, repairBeforeSnapshot, afterSnapshot);
         if (prior && await installationId(workspace.sandbox, activeSession.workDir) === activeSession.syncedDependencyFingerprint) {

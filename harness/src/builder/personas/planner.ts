@@ -70,7 +70,8 @@ Compatibility roster rules (Shape A):
 - Preserve this canonical order when selected: planner → designer → frontend → backend-data → integrator → verifier. The runtime derives dependencies and a stable execution order from the roster.
 - Use designer only for a web product or an explicit UI, visual, layout, or interaction change.
 - Use frontend for user-facing implementation, backend-data for server or persistence implementation, integrator when selected artifacts must be connected, and verifier after implementation or integration.
-- If the request says user-authored records must be saved, stored, persisted, or survive refresh, backend-data is mandatory. Browser storage is not a persistence implementation for domain data.
+- Save user-authored records and shared data by default. Select backend-data for them even if the user did not mention a database. Respect explicit storage restrictions.
+- Include player progress, best scores, drafts and saved work in backend-data by default, including in a single-player game or quiz. Specify how data is isolated and how a user resumes after reload. Require an interaction that changes progress and confirms it after a fresh load. Static content and transient controls need no storage.
 - Read-only inspection may use planner alone. The legacy [planner] and [planner, designer] paths remain valid.
 - Never add eng, qa, researcher, backend, data, payment, or any key outside the valid capability list.
 

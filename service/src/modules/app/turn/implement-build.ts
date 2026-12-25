@@ -80,6 +80,7 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
     legacyNext: isLegacyNextWorkspace(ctx.beforeWorkspaceSnapshot.files),
     lastImplSummary,
     persistenceRequired,
+    restoreAfterReload: ctx.restoreAfterReload,
     directPatchMode,
     isBugFixIteration,
     messageForClaude,

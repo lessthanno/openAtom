@@ -107,6 +107,42 @@ async function resetPage(page, origin) {
   await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
 }
 
+// A probe may assert synchronously while React is still saving. Navigation
+// would abort that request. Playwright's earlier networkidle can already be true.
+function observeProbeWrites(page, origin) {
+  const pending = new Set();
+  page.on("request", request => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method()) && new URL(request.url()).origin === origin) pending.add(request);
+  });
+  page.on("requestfailed", request => pending.delete(request));
+  page.on("requestfinished", request => pending.delete(request));
+  return async () => {
+    const deadline = Date.now() + 8000;
+    do {
+      // Allow the effect and any write queued behind the response to run.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+      if (!pending.size) return;
+      await delay(50);
+    } while (Date.now() < deadline);
+    throw new Error("Saving did not finish before the next browser check.");
+  };
+}
+
+// Snapshot only the selected UI in the isolated probe. Never include values in evidence.
+// Keep each cell separate: two boards can have the same visible text in different positions.
+async function readProgress(page, selector) {
+  if (!selector) throw new Error("restoreAfterReload needs a stable expect.selector");
+  const target = page.locator(selector).first();
+  await target.waitFor({ state: "visible", timeout: 5000 });
+  return target.evaluate(root => JSON.stringify([root, ...root.querySelectorAll("*")]
+    .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden")
+    .map(el => [
+      [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(" "),
+      el.matches("input,select,textarea") ? el.value : null,
+      el.checked, el.getAttribute("aria-checked"), el.getAttribute("aria-valuenow")
+    ])));
+}
+
 async function runInteractionStep(page, rawStep, token) {
   const step = replaceToken(rawStep, token);
   if (!step?.action || !step?.selector) throw new Error("each interaction step requires action and selector");
@@ -294,11 +330,15 @@ try {
     await captureProjectCover(page, origin).catch(() => {});
     // An inferred content region still needs a working UI interaction.
     const needsInteraction = gateMode !== "persistence-only" || content?.inferred;
+    const waitForWrites = observeProbeWrites(page, origin);
     for (const probe of needsInteraction ? manifest.interactions || [] : []) {
       const result = { name: compact(probe?.name || "interaction"), ok: false };
       const token = "atoms_probe_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
       try {
         await resetPage(page, origin);
+        const verifyProgress = probe?.restoreAfterReload === true;
+        const selector = verifyProgress ? replaceToken(probe.expect?.selector, token) : undefined;
+        const initial = verifyProgress ? await readProgress(page, selector) : null;
         if (Array.isArray(probe?.steps) && probe.steps.length > 0) {
           for (const step of probe.steps) await runInteractionStep(page, step, token);
         } else {
@@ -306,6 +346,16 @@ try {
           await runInteractionStep(page, { action: "click", selector: probe.selector }, token);
         }
         await assertInteractionExpectation(page, probe.expect, token);
+        await waitForWrites();
+        if (verifyProgress) {
+          const changed = await readProgress(page, selector);
+          if (initial === changed) throw new Error("No visible progress changed. Choose a stable region showing the new state, not a static heading.");
+          await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+          await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+          await assertInteractionExpectation(page, probe.expect, token);
+          if (await readProgress(page, selector) !== changed) throw new Error("Visible progress reset after reload. Restore stored state before writing defaults.");
+          result.restoredAfterReload = true;
+        }
         result.ok = true;
       } catch (error) {
         result.detail = compact(error instanceof Error ? error.message : error);

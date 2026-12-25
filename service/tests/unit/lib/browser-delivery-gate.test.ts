@@ -79,6 +79,15 @@ describe("detectBrowserDeliveryRequirements", () => {
 });
 
 describe("browser delivery evidence", () => {
+  it("does not ignore a real aborted save while verifying progress", () => {
+    const report = assessBrowserDeliveryEvidence(
+      passingEvidence({ requestFailures: ["fetch PUT /api/save -> net::ERR_ABORTED"] }),
+      { interaction: false, persistence: false, download: false }
+    );
+    expect(report.ok).toBe(false);
+    expect(report.issues.join(" ")).toContain("ERR_ABORTED");
+  });
+
   it("captures typed document, script, stylesheet, fetch, and XHR failures across origins", () => {
     expect(BROWSER_DELIVERY_GATE_SOURCE).toContain('["document", "script", "stylesheet", "fetch", "xhr"]');
     expect(BROWSER_DELIVERY_GATE_SOURCE).not.toContain("startsWith(ownOrigin)");
@@ -266,4 +275,17 @@ it("requires fresh browser interactions even when a previous persistence probe i
   expect((await test(true, true)).evidence?.persistence).toEqual(previousPersistence);
   expect((await test(false, true)).ok).toBe(false);
   expect((await test(true, false)).ok).toBe(false);
+});
+
+it("requires changed progress to survive a reload independently of ordinary interactions and database checks", () => {
+  const required = { interaction: true, persistence: true, restoreAfterReload: true, download: false };
+  const proof = { manifestFound: true, persistence: [{ name: "write-read", ok: true }] };
+  const check = (ok: boolean, restoredAfterReload?: boolean) => assessBrowserDeliveryEvidence(
+    passingEvidence({ ...proof, interactions: [{ name: "resume", ok, restoredAfterReload }] }), required);
+  expect(check(true).issues.join(" ")).toContain("restoreAfterReload");
+  expect(check(false, true).ok).toBe(false);
+  expect(check(true, true).ok).toBe(true);
+  expect(assessBrowserDeliveryEvidence(passingEvidence({
+    manifestFound: true, interactions: [{ name: "resume", ok: true, restoredAfterReload: true }]
+  }), required).ok).toBe(false);
 });

@@ -20,6 +20,7 @@ function describePassedProbes(kind: string, probes: ReadonlyArray<{ name: string
 // Scoped to one verification pass. Never retain evidence across edits or restores.
 export type ProbePair = {
   collectCover?: boolean;
+  restoreAfterReload?: boolean;
   previousPersistence?: BrowserDeliveryEvidence["persistence"];
   proof?: {
     persistenceOnly?: boolean;
@@ -233,18 +234,21 @@ export class StudioGateService {
           .filter((file): file is typeof file & { text: string } => typeof file.text === "string" && sourcePath.test(file.path))
           .map((file) => [file.path, file.text])
       );
+      const requirements = detectBrowserDeliveryRequirements(sourceByPath);
+      if (pair?.restoreAfterReload) requirements.restoreAfterReload = true;
       let delivery: Awaited<ReturnType<typeof runBrowserDeliveryGate>> | null = null;
       const proof = pair?.proof;
       if (pair) delete pair.proof;
       if (proof && !proof.persistenceOnly && proof.snapshot === context.afterSnapshot && proof.executionId === context.executionId &&
           proof.sandbox === sandbox && proof.url === session.previewUrl && proof.workDir === session.workDir) {
-        const assessment = assessBrowserDeliveryEvidence(proof.evidence, detectBrowserDeliveryRequirements(sourceByPath));
+        const assessment = assessBrowserDeliveryEvidence(proof.evidence, requirements);
         if (assessment.ok) delivery = { ...assessment, evidence: proof.evidence };
       }
       for (let attempt = 0; !delivery?.ok && attempt < 3; attempt++) {
         delivery = await runBrowserDeliveryGate({
           previewUrl: session.previewUrl,
           sourceByPath,
+          requirements,
           execute: async (command) => {
             const result = await runPreviewVerificationOperation(
               () =>

@@ -8,10 +8,16 @@ const COPY_EDIT_SCOPE =
   "A title-only request targets the visible main heading. Preserve the subtitle, description, labels and metadata unless explicitly requested. " +
   "Do not rewrite nearby copy for consistency or use a global replacement. Check the diff for unrelated edits before finishing.";
 
+const PROGRESS_CONTRACT =
+  "Save user work by default unless explicitly opted out. Save player progress through the app API, scoped to each player, with explicit local-only storage as an exception. Restore validated state before the first save. Never PUT on mount or after a read alone. Persist actual player actions, keep a local pending save before network I/O and retry after reconnect. Keep anonymous player IDs stable and random. A versioned app-specific localStorage entry can keep the ID and pending writes. Never overwrite a saved game with initial state when a read fails. Handle blocked storage and malformed values safely. " +
+  "For single-player games save the board, current score and high score after moves. New Game preserves the high score unless explicitly cleared. Keep shared records on the server.";
+
 const BROWSER_CONTRACT = [
   "Wrap the visible app content in <main>. Hydrate with identical initial markup on server and client. Read browser storage after mount and wait for that read before saving.",
   'For interactive apps, write .atoms-delivery.json in the workspace root during implementation, before your summary. Use numeric version 1. Example shape only: {"version":1,"interactions":[{"name":"add","steps":[{"action":"click","selector":"[data-testid=add]"}],"expect":{"selector":"[data-testid=count]","textIncludes":"1"}}]}.',
-  'For persistent apps include top-level "persistence":[{"write":{"method":"POST","url":"/api/items","body":{"name":"{{probeToken}}"}},"read":{"url":"/api/items"},"cleanup":{"method":"DELETE","url":"/api/items/{{probeToken}}"}}]. Adapt all fields and paths to real routes. Only the exact token is substituted, never a returned ID. Never delete unrelated rows.',
+  'Every keyboard step requires a real visible selector and value, e.g. {"action":"press","selector":"main","value":"ArrowLeft"}. Do not use a key field. For persistence, GET after reload must return the stored token from the database. When keyed by player, include the saved player ID from that row in the response. Do not echo request input as proof.',
+  'For resumable progress, set "restoreAfterReload":true on a single interactions entry. Target a stable expect.selector with readable state (text, input value or board cells) before and after the steps. The action must change that state. After reload the same expect and changed state must hold without replaying the steps. A static title cannot prove this.',
+  'For server-backed records include top-level "persistence":[{"write":{"method":"POST","url":"/api/items","body":{"name":"{{probeToken}}"}},"read":{"url":"/api/items"},"cleanup":{"method":"DELETE","url":"/api/items/{{probeToken}}"}}]. Adapt all fields and paths to real routes. Only the exact token is substituted, never a returned ID. Never delete unrelated rows.',
   "Validate request bodies before accessing properties. Avoid a bare {} fallback union on JSON parse failure. Return 400 for invalid input. After backend changes fix all tsc --noEmit errors before finishing.",
   "Page reloads do not clear database rows from earlier probes. For deletion, create a unique row with {{probeToken}}, target only that row, and assert both expect.selector (a visible persistent UI anchor) and expect.hiddenSelector (the exact removed row containing {{probeToken}}). Never assume the entire list becomes empty.",
   "Use the app’s actual selectors and expected changed state. Preserve required persistence and download probes. Do not substitute test plans, scripts or a different JSON schema.",
@@ -89,26 +95,21 @@ export function buildStudioApplyUserChangePrompt(args: { userRequest: string }):
 }
 
 export function buildStudioRepairPrompt(args: { issues: readonly string[]; userRequest: string }): string {
-  return [
-    "Patch the EXISTING app in place. Do not rebuild, re-plan, or repeat completed work.",
-    "Inspect the relevant source files and the workspace CLAUDE.md for implementation and delivery contracts.",
+  const contract = [
+    "Patch the EXISTING app. Read relevant files and CLAUDE.md. Fix only the deterministic failures below. Preserve unrelated behavior and real data.",
     OPTIONAL_WORKSPACE_SPEC,
-    "Fix only the deterministic failures below. Preserve unrelated behavior, real persistence, responsive UI, and delivery evidence.",
-    "Do not weaken or bypass code, database, browser, or deploy gates. Stop after the failures are fixed.",
-    "Every interaction probe starts from a fresh page load. Make each probe self-contained: include its own setup steps and never depend on transient UI state created by another probe.",
-    "The delivery schema supports an ordered non-empty `steps` list with click, fill, select, check, and press actions. If a control requires prior state, establish that state inside the same probe before using the control.",
-    "Never remove disabled guards, validation, accessibility, or requested product behavior merely to make a probe pass; fix the probe evidence instead.",
-    "",
-    "### Blocking verification failures",
-    ...args.issues.slice(0, 12).map((issue) => `- ${compactStudioPromptText(issue, 240)}`),
-    BROWSER_CONTRACT,
-    "",
+    "Never weaken code, database, browser, or deploy gates. Never remove disabled guards or validation.",
+    "Every interaction probe starts from a fresh page load. Use a self-contained ordered non-empty `steps` list with setup.",
+    'Preserve <main> and .atoms-delivery.json {"version":1,"interactions":[...]}. Every step needs a selector. For keyboard actions use {"action":"press","selector":"main","value":"ArrowLeft"}, not key.',
+    'For resumable progress add "restoreAfterReload":true and a stable expect.selector. Change visible state, save on user action, and restore it after reload before any further writes.',
+    "Persistence requires a real write, reload, GET returning the stored {{probeToken}} from the row, and cleanup targeting that token only. Never echo input as evidence.",
     COPY_EDIT_SCOPE,
-    "### User target",
-    compactStudioPromptText(args.userRequest, 1_600),
-  ]
-    .join("\n")
-    .slice(0, 3_900);
+  ].join("\n");
+  const target = compactStudioPromptText(args.userRequest, 1_200);
+  const failures = args.issues.slice(0, 12).map(issue => "- " + compactStudioPromptText(issue, 360)).join("\n");
+  // Reserve space for the user request even when a failed gate emits a long diagnostic.
+  return [contract, "### Blocking verification failures", compactStudioPromptText(failures, 3_800 - contract.length - target.length),
+    "### User target", target].join("\n");
 }
 
 export function nextStudioImplementationPrompt(args: { issues: readonly string[]; userRequest: string }): string {
@@ -121,6 +122,7 @@ export function buildStudioImplementationPrompt(args: {
   legacyNext?: boolean;
   lastImplSummary: string;
   persistenceRequired: boolean;
+  restoreAfterReload?: boolean;
   directPatchMode: boolean;
   isBugFixIteration: boolean;
   messageForClaude: string;
@@ -141,6 +143,7 @@ export function buildStudioImplementationPrompt(args: {
       "The platform validates the edit. After Edit succeeds, briefly report the change in the user's language. Request: " + request,
     ].join("\n");
   }
+  const progress = (args.restoreAfterReload ? "REQUIRED: Preserve user progress and prove it with restoreAfterReload. " : "") + PROGRESS_CONTRACT;
   if (args.legacyNext) {
     return [
       "Patch the existing Next.js App Router project in /home/user/app in place. Inspect the affected files, then apply the requested change with Edit. Do not scaffold or migrate the project.",
@@ -151,6 +154,7 @@ export function buildStudioImplementationPrompt(args: {
       "Run npx --no-install tsc --noEmit. Keep write, refresh, read and exact-token cleanup evidence for all persisted data.",
       persistenceRequired ? "Use real PGlite-backed app/api handlers for required persistence." : "",
       OPTIONAL_WORKSPACE_SPEC,
+      progress,
       BROWSER_CONTRACT,
       lastImplSummary && "Previous attempt:\n" + lastImplSummary,
       "Existing brief:\n" + implementationContext,
@@ -208,8 +212,8 @@ export function buildStudioImplementationPrompt(args: {
       : "") +
     (persistenceRequired
       ? "[REQUIRED BACKEND-DATA CONTRACT]\n" +
-        "This turn requires durable user-authored domain data. The BuildGraph has selected backend-data. " +
-        "Before finishing, implement real business API routes backed by PGlite, migrate the UI off localStorage/sessionStorage/in-memory domain state, and make `.atoms-delivery.json` persistence probes call real write/read/cleanup HTTP endpoints across a browser refresh. Include {{probeToken}} in the write and target that exact token in the cleanup URL or body. Never delete by prefix. " +
+        "This turn requires durable user-authored domain data. This requirement overrides any generated suggestion to use in-memory or client-only storage. " +
+        "Before finishing, implement real business API routes backed by PGlite, wire the UI directly to those routes for reads and writes instead of localStorage, IndexedDB or in-memory domain state, and make `.atoms-delivery.json` persistence probes call real write/read/cleanup HTTP endpoints across a browser refresh. Include {{probeToken}} in the write and target that exact token in the cleanup URL or body. Never delete by prefix. " +
         "Only append migrations inside the existing canonical `backend/src/db.ts`; preserve its process-global singleton and never add another PGlite initializer or a separate migration module. " +
         "A localStorage probe or UI-only state update is a blocking failure, not persistence evidence.\n" +
         "[END REQUIRED BACKEND-DATA CONTRACT]\n\n"
@@ -346,10 +350,10 @@ export function buildStudioImplementationPrompt(args: {
         "Optimistic updates are fine but the source of truth is the API roundtrip.\n" +
         "Forbidden: localStorage / sessionStorage / in-memory globals as the primary store for " +
         "user-authored domain data, hardcoded sample arrays inside route handlers, and components " +
-        "that pretend to save by setting React state without a fetch. localStorage is reserved " +
-        "for client UI preferences (theme, sidebar collapsed, last-active tab) — content the user " +
+        "that pretend to save by setting React state without a fetch. localStorage is available " +
+        "for non-sensitive offline fallback and client UI preferences (theme, sidebar collapsed, last-active tab) — content the user " +
         "wouldn't expect to see on another browser.\n"
-      : "16. STATE SCOPE — this turn does not require new durable domain storage. Preserve the existing app's storage architecture. " +
+      : "16. STATE SCOPE — Preserve existing data. If implementing new user records, use Hono routes backed by PGlite unless explicitly asked for local-only or temporary storage. " +
         "Do not add PGlite, database migrations, API routes, or persistence dependencies for fixed content, transient UI state, or a purely visual/interaction patch. " +
         "If the existing app intentionally keeps state client-side, keep it client-side unless the latest user message explicitly requests durable cross-refresh storage.\n") +
     "17. EMPTY STATES & NO MOCK LEAKAGE — apps must work with an empty database. " +
@@ -381,7 +385,7 @@ export function buildStudioImplementationPrompt(args: {
         "common failure where reference screenshots get interpreted as build requests for an " +
         "unrelated feature. Bug-fix or modification requests with clear targets (`fix the X button`, " +
         "`change the title to Y`) bypass this and proceed normally per rule 15.\n") +
-    BROWSER_CONTRACT +
+    progress + "\n" + BROWSER_CONTRACT +
     "\n" +
     "19. DELIVERY EVIDENCE — when the app has interactive, persistence, or download behavior, " +
     "read the delivery-evidence contract in the workspace `CLAUDE.md` and create its required " +

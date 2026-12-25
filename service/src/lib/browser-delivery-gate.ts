@@ -3,6 +3,7 @@ export const BROWSER_DELIVERY_RUNNER_PATH = "/home/user/.atoms/browser-delivery-
 
 export type BrowserDeliveryRequirements = {
   interaction: boolean;
+  restoreAfterReload?: boolean;
   persistence: boolean;
   download: boolean;
 };
@@ -11,6 +12,7 @@ export type BrowserDeliveryProbeResult = {
   name: string;
   ok: boolean;
   detail?: string;
+  restoredAfterReload?: boolean;
   filename?: string;
   bytes?: number;
 };
@@ -112,13 +114,16 @@ export function assessBrowserDeliveryEvidence(evidence: BrowserDeliveryEvidence,
   if (requirements.interaction && !evidence.interactions.some((probe) => probe.ok) && !evidence.downloads.some((probe) => probe.ok)) {
     issues.push("The generated app exposes user interaction but has no passing interaction probe in .atoms-delivery.json.");
   }
+  if (requirements.restoreAfterReload && !evidence.interactions.some(p => p.ok && p.restoredAfterReload === true)) {
+    issues.push("Missing proof of saved progress. Set restoreAfterReload:true on an interaction that changes a visible state, then restores that same state on reload.");
+  }
   if (requirements.persistence && !evidence.persistence.some((probe) => probe.ok)) {
     issues.push("The generated app mutates user data but has no passing persistence probe covering write, refresh, read, and cleanup.");
   }
   if (requirements.download && !evidence.downloads.some((probe) => probe.ok)) {
     issues.push("The generated app declares a download/export capability but has no passing download probe.");
   }
-  if ((requirements.interaction || requirements.persistence || requirements.download) && !evidence.manifestFound) {
+  if ((requirements.interaction || requirements.restoreAfterReload || requirements.persistence || requirements.download) && !evidence.manifestFound) {
     issues.push("Required browser delivery probes are missing because .atoms-delivery.json was not created.");
   }
 

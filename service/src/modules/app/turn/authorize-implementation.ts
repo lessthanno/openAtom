@@ -1,6 +1,6 @@
 import { createAwaitingRuntimeCheckpoint, createStudioBuildGraph, ensureStudioBuildGraphCapabilities } from "@atoms-demo/harness";
 import { publicStudioBuildCheckpoint } from "../studio-build-checkpoint-projection";
-import { deliveryManifestRequiresPersistence, requiresStudioPersistence } from "../studio-persistence-routing";
+import { deliveryManifestRequiresPersistence, studioStorageRequirements } from "../studio-persistence-routing";
 import { type PlanBuildResult } from "./plan-build";
 
 export async function authorizeImplementation(ctx: PlanBuildResult) {
@@ -24,9 +24,12 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
     studioBuildGraphRef,
   } = ctx;
   let { awaitingStudioCheckpoint } = ctx;
-  const persistenceRequired = requiresStudioPersistence({
-    userRequest: ctx.implementationRequest,
-    buildSpec: directPatchMode ? "" : engineerSkillMd,
+  const { database: persistenceRequired, restoreAfterReload } = studioStorageRequirements({
+    deliveryManifestText: existingDeliveryManifestText,
+    firstBuild: !directPatchMode,
+    userRequest: [ctx.params.message, ctx.approvedPlan?.clarifications].filter(Boolean).join("\n"),
+    approvedPlan: ctx.approvedPlan?.summary,
+    buildSpec: directPatchMode ? "" : [ctx.approvedPlan?.brief, engineerSkillMd].filter(Boolean).join("\n"),
   });
   let studioBuildGraph = studioBuildGraphRef.current;
   let graphRequiresNewCheckpoint = false;
@@ -142,6 +145,7 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
   return {
     ...ctx,
     persistenceRequired,
+    restoreAfterReload,
     studioBuildGraph,
     shouldRunStudioImplementation,
     failStudioBuild,

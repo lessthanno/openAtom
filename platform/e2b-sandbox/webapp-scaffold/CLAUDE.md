@@ -21,7 +21,10 @@
 - UI lives in `frontend/`. Put the main screen in `frontend/src/App.tsx` and extract components under `frontend/src/components/`.
 - Server behavior lives in `backend/src/`. Add HTTP routes in `backend/src/routes.ts` (or `backend/src/routes/*.ts` mounted from `registerRoutes`). Keep `backend/src/index.ts` as the process entry.
 - The frontend MUST call the backend with same-origin `fetch('/api/...')`. Do not import backend modules, PGlite, or Node built-ins from frontend files.
+- On the first build, save user work by default through the app API and PGlite. Respect explicit opt-outs. Purely informational pages need no artificial records.
 - Do not keep user-authored domain data only in React state or localStorage.
+- For games, restore the board, score, best score and status by anonymous player before accepting input. Save on user actions, never on mount or failed reads. Keep the best score on restart.
+- Verify progress using a real action and reload. Set `restoreAfterReload` to true on a probe with a stable visible `expect.selector` whose state changes during the action. Keyboard steps require `action`, `selector` and `value`. After a persistence write, the read must return the stored probe token from the row.
 
 ### R-2. Database queries
 

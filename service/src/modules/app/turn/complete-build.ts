@@ -103,7 +103,7 @@ export async function completeBuild(ctx: ImplementBuildResult) {
   let completedBuildCheckpoint: StudioBuildCheckpoint;
   let projectCover: string | undefined;
   try {
-    const probes: ProbePair = {};
+    const probes: ProbePair = { restoreAfterReload: ctx.restoreAfterReload };
     completedBuildCheckpoint = await services.studioBuildRuntime.execute({
       executionId: studioExecutionId,
       buildSessionId: durableStudioBuildSessionId,
