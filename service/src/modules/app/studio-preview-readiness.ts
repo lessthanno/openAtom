@@ -19,6 +19,7 @@ export type StudioPreviewReadiness =
   | { status: "default-scaffold"; httpStatus: 200; rootHtml: string };
 
 export interface StudioPreviewReadinessOptions {
+  waitForFirstApi?: boolean;
   rejectDefaultScaffold?: boolean;
   portAttempts?: number;
   probeHttpDirectly?: boolean;
@@ -30,6 +31,14 @@ export interface WaitForStudioPreviewReadinessOptions extends StudioPreviewReadi
   attempts?: number;
   isCancellationRequested?: () => boolean | Promise<boolean>;
 }
+
+// Only the pristine Hono starter exposes health but no business routes. Check
+// both entrypoints inside the existing sandbox probe, without fetching app data.
+const FIRST_API_PENDING = `
+  elif sha256sum backend/src/routes.ts 2>/dev/null | grep -q "^c2ef1f263b406f2d448ce415d0f8a1afa328b5eaff76ced5a073912bee592407 " &&
+       sha256sum backend/src/index.ts 2>/dev/null | grep -q "^88a4a32bfc309cd219cfdd43bd05918ad43070dbaf86f54aa453695ea1ee1698 " &&
+       grep -rhoIE --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" "/api/[a-zA-Z0-9_-]+" frontend/src | grep -qvx "/api/health"; then
+    echo DEFAULT_SCAFFOLD`;
 
 const HTTP_STATUS_MARKER = "__ATOMS_HTTP_STATUS__=";
 const DEFAULT_PORT_ATTEMPTS = 2;
@@ -114,7 +123,10 @@ export async function verifyStudioPreviewReadiness(
       return { status: "default-scaffold", httpStatus: 200, rootHtml };
     }
     const source = await sandbox.commands.run(
-      "bash -lc 'grep -q ATOMS_TRANSIENT_SCAFFOLD_V1 /home/user/app/frontend/src/App.tsx && echo DEFAULT_SCAFFOLD || true'",
+      `bash -lc 'cd /home/user/app || exit 0
+  if grep -q ATOMS_TRANSIENT_SCAFFOLD_V1 frontend/src/App.tsx; then
+    echo DEFAULT_SCAFFOLD${options.waitForFirstApi ? FIRST_API_PENDING : ""}
+  fi'`,
       { timeoutMs: 4_000, requestTimeoutMs: 8_000 }
     );
     if ((source.stdout ?? "").includes("DEFAULT_SCAFFOLD")) {
@@ -146,6 +158,7 @@ export async function waitForStudioPreviewReadiness(
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (options.isCancellationRequested && (await options.isCancellationRequested())) throw previewWaitAborted();
     last = await verifyStudioPreviewReadiness(sandbox, {
+      waitForFirstApi: options.waitForFirstApi,
       rejectDefaultScaffold: options.rejectDefaultScaffold,
       portAttempts: options.portAttempts ?? 1,
       probeHttpDirectly: options.probeHttpDirectly,

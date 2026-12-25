@@ -106,6 +106,32 @@ async function readUntil(stream: NodeJS.ReadableStream, predicate: (value: strin
 }
 
 describe("AppBuildService Preview readiness", () => {
+  it.each([
+    { turnCount: 0, originSid: undefined, expected: "building" },
+    { turnCount: 1, originSid: undefined, expected: "active" },
+    { turnCount: 0, originSid: "restored", expected: "active" },
+  ])("only waits for business routes on fresh builds ($turnCount, $originSid)", async ({ turnCount, originSid, expected }) => {
+    const service = previewService();
+    const session = { ...activeSession(), turnCount, originSid };
+    vi.spyOn(service as never, "resolveRuntimeSessionRef").mockResolvedValue({
+      requestedRef: "runtime_1", sessionId: session.sessionId, session, buildSessionId: null,
+    });
+    vi.spyOn(service as never, "restorePreviewIfDeployIdle").mockResolvedValue(false);
+    vi.mocked(getTurnStatusEnvelope).mockResolvedValue({
+      activeTurn: true, activeTurnId: "current", activeTurnStartedAt: 123, cancelling: false, cancellingTurnId: null,
+    });
+    const probe = previewProbeReturning(200);
+    let pending = true;
+    const run = (command: string) => command.includes("backend/src/routes.ts") && pending
+      ? Promise.resolve({ stdout: "DEFAULT_SCAFFOLD" }) : probe(command);
+    vi.mocked(Sandbox.connect).mockResolvedValue({ commands: { run } } as never);
+    await expect(service.status("runtime_1")).resolves.toMatchObject({
+      state: expected, previewUrl: expected === "building" ? null : session.previewUrl,
+    });
+    pending = false;
+    await expect(service.status("runtime_1")).resolves.toMatchObject({ state: "active", previewUrl: session.previewUrl });
+  });
+
   it("waits for first source instead of exposing the starter page during an active build", async () => {
     const service = previewService();
     const session = { ...activeSession(), turnCount: 0 };

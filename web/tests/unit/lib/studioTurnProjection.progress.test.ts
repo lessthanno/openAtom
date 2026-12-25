@@ -1,8 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { projectStudioTextChunk, projectStudioTaskProgress, projectStudioToolCall, projectStudioTurnCompletion } from "@/lib/studioTurnProjection";
+import { projectStudioActivityTimeline, completeStudioActivity } from "@/lib/studioActivityTimeline";
 import type { ChatMessage } from "@/lib/types";
 
 describe("StudioTurnProjection", () => {
+  it.each([false, true])("separates compiler progress from general success claims, replay=%s", isReplay => {
+    const compiler = "TypeScript check passes clean.";
+    for (const [input, expected] of [
+      [compiler + " All systems are good.", compiler],
+      ["**All systems are good.**", ""],
+      ["All systems are good except uploads.", "All systems are good except uploads."],
+      ["I am checking whether all systems are good.", "I am checking whether all systems are good."],
+    ] as const) {
+      for (let cut = 1; cut < input.length; cut++) {
+        let message: ChatMessage = { role: "assistant", content: "" };
+        [input.slice(0, cut), input.slice(cut)].forEach((content, index) => {
+          message = projectStudioTextChunk(message, { activityId: "text:event-" + (index + 1), content, isReplay });
+        });
+        const items = projectStudioActivityTimeline(message.activityEvents ?? []).groups;
+        expect(items.map(group => group.narration?.content).join(" ").replace(/\s+/g, " ")).toBe(expected);
+      }
+    }
+    expect(completeStudioActivity([], compiler + " All systems are good.").finalContent).toBe(compiler);
+    expect(completeStudioActivity([], "", "All systems are good.").finalContent).toBe("All systems are good.");
+  });
+
   it.each([false, true])("filters premature summaries and internal notes across chunks, replay=%s", isReplay => {
     const parts = ["Checking the form.\n\nAll checks ", "pass. Here's a summary of what was built:",
       "\n\n**Sample** is live and fully ", "functional. The app features:",

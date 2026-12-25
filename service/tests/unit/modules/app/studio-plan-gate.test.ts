@@ -57,7 +57,7 @@ describe("studio plan gate", () => {
         agentDone: (agentKey, summary) => events.push({ type: "agent_done", agentKey, summary }),
         raw: (event) => events.push(event),
       },
-      waitForAnswers: async (requestId) => {
+      waitForAnswers: async (requestId): Promise<Record<string, string>> => {
         waits.push(requestId);
         if (requestId === "req_1") return { [STUDIO_PLAN_SKIP_KEY]: "true" };
         return { __plan_action: "approve" };
@@ -106,5 +106,64 @@ describe("retry after interrupted clarification", () => {
     const input = retryInput();
     await expect(runStudioPlanGate({ ...input, waitForAnswers: async () => ({ __plan_action: action }) })).rejects.toThrow(/approv/);
     expect(input.emit.agentDone).not.toHaveBeenCalled();
+  });
+});
+
+describe("explicit clarification topics", () => {
+  const request = "Before coding, ask me to pick a layout and a short subtitle using interactive Questions, then show a plan for approval.";
+  const fallback = fallbackStudioPlanQuestions(request, "English");
+  const layout = { id: "layout", q: "Which layout should I use?", type: "choice", options: ["Grid", "Timeline"] };
+  const subtitle = { id: "subtitle", q: "What subtitle should I use?", type: "text" };
+
+  it("keeps the requested inputs even if the model returns unrelated questions", () => {
+    const generic = fallbackStudioPlanQuestions("Build a tracker", "English");
+    const result = parseStudioPlanQuestions(generic, fallback);
+    expect(result.questions.map(q => [q.id, q.type])).toEqual([["layout", "choice"], ["subtitle", "text"]]);
+    expect(result.intro).not.toMatch(/audience/);
+  });
+
+  it("keeps usable model options when repairing a missing text field", () => {
+    const result = parseStudioPlanQuestions({ questions: [layout, { ...subtitle, type: "choice", options: ["x", "y"] }] }, fallback);
+    expect(result.questions[0].options).toEqual(layout.options);
+    expect(result.questions[1].type).toBe("text");
+  });
+
+  it("does not replace valid custom questions or infer requests from app content", () => {
+    const valid = { intro: "A quick check", questions: [layout, subtitle] };
+    expect(parseStudioPlanQuestions(valid, fallback)).toEqual(valid);
+    for (const message of ["Make a responsive layout with a subtitle. Ask me about storage.", "Don't ask me to pick a layout or subtitle."]) {
+      expect(fallbackStudioPlanQuestions(message, "English").questions[0].id).toBe("scope");
+    }
+    const three = fallbackStudioPlanQuestions("Ask me to choose a layout, design theme and exact subtitle.", "English");
+    expect(three.questions.map(q => q.id)).toEqual(["layout", "style", "subtitle"]);
+    const themed = parseStudioPlanQuestions({ questions: [{ ...layout, q: "Which layout style?" }, subtitle] }, three);
+    expect(themed.questions[1]).toEqual(three.questions[1]);
+  });
+
+  it("separates later instructions from topics open for clarification", () => {
+    for (const ending of [", do not code until I approve.", ", then use a dark theme."]) {
+      const result = fallbackStudioPlanQuestions("Ask me to pick a layout and subtitle" + ending, "English");
+      expect(result.questions.map(q => q.id)).toEqual(["layout", "subtitle"]);
+    }
+  });
+
+  it.each(["invalid JSON", "exception"])("collects answers and waits for approval after %s", async (kind) => {
+    const generate = vi.fn().mockResolvedValueOnce("unreadable").mockResolvedValueOnce('{"summary":"A short plan"}');
+    if (kind === "exception") generate.mockReset().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce('{"summary":"A short plan"}');
+    const emit = { agentEnter: vi.fn(), agentSpeak: vi.fn(), agentQuestion: vi.fn(), agentDone: vi.fn(), raw: vi.fn() };
+    const waits: string[] = [];
+    const result = await runStudioPlanGate({ env, message: request, language: "English", generate, emit,
+      createRequestId: () => "q" + waits.length,
+      waitForAnswers: async id => {
+        waits.push(id);
+        expect(emit.agentDone).not.toHaveBeenCalled();
+        if (id === "q0") return { layout: "Cards", subtitle: "High tide" } as Record<string, string>;
+        expect(generate.mock.calls[1][0].user).toContain("High tide");
+        expect(generate.mock.calls[1][0].user).toContain("Cards");
+        return { __plan_action: "approve" };
+      },
+    });
+    expect(waits).toEqual(["q0", "q1"]);
+    expect(result.clarifications).toContain("High tide");
   });
 });

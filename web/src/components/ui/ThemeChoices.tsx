@@ -13,6 +13,7 @@ export function choiceCopy(raw: string) {
 }
 
 export function isThemeQuestion(id: string, prompt: string) {
+  if (id === "layout" || id === "subtitle") return false;
   const key = id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]/g, " ");
   return /\b(?:style|theme|visuals?|aesthetic|branding|palette|colou?rs?|look and feel|look & feel|design direction|design language)\b|设计风格|视觉|配色|主题/i.test(key + " " + prompt)
     || /^(?:ui )?design$/i.test(key);

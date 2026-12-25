@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { verifyStudioPreviewReadiness, waitForStudioPreviewReadiness } from "@/modules/app/studio-preview-readiness";
@@ -19,6 +23,32 @@ function sandboxWith(stdoutByCommand: { port: string; http?: string }) {
 }
 
 describe("verifyStudioPreviewReadiness", () => {
+  it("waits only for an untouched API starter when a first page uses a business endpoint", async () => {
+    const root = mkdtempSync(join(tmpdir(), "studio-readiness-"));
+    try {
+      mkdirSync(join(root, "backend/src"), { recursive: true });
+      mkdirSync(join(root, "frontend/src"), { recursive: true });
+      for (const name of ["routes.ts", "index.ts"]) {
+        copyFileSync(join("../platform/e2b-sandbox/webapp-scaffold/backend/src", name), join(root, "backend/src", name));
+      }
+      const { sandbox, run } = sandboxWith({ port: "OPEN", http: "__ATOMS_HTTP_STATUS__=200\n<html></html>" });
+      const check = async (first = true) => {
+        await verifyStudioPreviewReadiness(sandbox, { rejectDefaultScaffold: true, waitForFirstApi: first });
+        const command = run.mock.calls.at(-1)![0].replace("/home/user/app", root);
+        return execFileSync("bash", ["-c", command], { encoding: "utf8" }).trim();
+      };
+      writeFileSync(join(root, "frontend/src/App.tsx"), 'fetch("/api/health")');
+      expect(await check()).toBe("");
+      writeFileSync(join(root, "frontend/src/list.ts"), 'fetch("/api/items")');
+      expect(await check()).toBe("DEFAULT_SCAFFOLD");
+      expect(await check(false)).toBe("");
+      writeFileSync(join(root, "backend/src/routes.ts"), 'app.get("/api/items", handler)');
+      expect(await check()).toBe("");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("rejects the pre-marker orange template but not a customer page quoting its heading", async () => {
     const { sandbox } = sandboxWith({
       port: "OPEN\n",

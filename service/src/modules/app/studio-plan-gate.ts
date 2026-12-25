@@ -83,7 +83,31 @@ export function extractJsonObject(text: string): Record<string, unknown> | null 
   }
 }
 
-export function fallbackStudioPlanQuestions(_message: string, _language: "Chinese" | "English"): { intro: string; questions: StudioPlanGateQuestion[] } {
+// Restrict fallbacks to explicit clarification requests, not features mentioned elsewhere.
+function requestedPresentationFields(message: string) {
+  const clauses = message.replaceAll("’", "'").replace(/\s+/g, " ").split(/[.!?;。！？；]/u);
+  for (const clause of clauses.reverse()) {
+    if (!requestsStudioClarification(clause)) continue;
+    const request = clause
+      .split(/\bthen\b|[,，]\s*(?:do not (?:code|build|start)|don't (?:code|build|start)|wait|use|然后|等我)/iu, 1)[0]
+      ?.match(/\bask (?:me|us) (?:to (?:pick|choose|select)|about|for)\b.*|(?:问我|让我选|向我确认).*/iu)?.[0];
+    if (!request || /\b(?:without|not|except)\b|不要|不用|无需/iu.test(request)) continue;
+    if (/(?:\blayout\b|布局)/iu.test(request) && /(?:\bsubtitle\b|副标题)/iu.test(request)) {
+      return { theme: /\b(?:theme|visual style|design style)\b|主题|设计风格/iu.test(request) };
+    }
+  }
+}
+
+export function fallbackStudioPlanQuestions(message: string, _language: "Chinese" | "English"): { intro: string; questions: StudioPlanGateQuestion[] } {
+  const requested = requestedPresentationFields(message);
+  if (requested) {
+    const questions: StudioPlanGateQuestion[] = [
+      { id: "layout", q: "Which layout should I use?", type: "choice", options: ["Compact list", "Card grid", "Split view"] },
+    ];
+    if (requested.theme) questions.push({ id: "style", q: "Which visual theme do you prefer?", type: "choice", options: ["Light and minimal", "Dark and bold", "Warm and natural"] });
+    questions.push({ id: "subtitle", q: "What exact subtitle should appear below the title?", type: "text" });
+    return { intro: "Let's confirm the layout and wording before planning.", questions };
+  }
   return {
     intro: "I will confirm scope, style, and audience before drafting a plan. You can skip and I will continue with defaults.",
     questions: [
@@ -122,6 +146,20 @@ export function parseStudioPlanQuestions(raw: Record<string, unknown> | null, fa
         .filter((question): question is StudioPlanGateQuestion => question !== null)
         .slice(0, 3)
     : [];
+  if (fallback.questions.some(q => q.id === "subtitle")) {
+    let filled = false;
+    const matched = fallback.questions.map(field => {
+      const topic = field.id === "style" ? /\b(?:style|theme|palette)\b/i : field.id === "layout" ? /\blayout\b/i : /\b(?:subtitle|tagline)\b/i;
+      const question = questions.find(q => q.type === field.type && topic.test(q.q)
+        && (field.id !== "style" || !/\blayout\b/i.test(q.q)));
+      if (!question) {
+        filled = true;
+        return field;
+      }
+      return { ...question, id: field.id };
+    });
+    return { intro: filled ? fallback.intro : intro, questions: matched };
+  }
   return questions.length >= 2 ? { intro, questions } : fallback;
 }
 
@@ -212,7 +250,7 @@ async function clarify(input: RunStudioPlanGateInput, generate: PlanGateGenerate
   try {
     const raw = await generate({
       system:
-        'You are Mike, openAtom team lead. Ask three concise, project-specific questions in English. Prioritize the topics and input types explicitly requested by the user, including exact text as free input. Only when unspecified, use these defaults: scope (choice, three short options formatted "Title: description"), style (choice, six distinct, short visual themes suitable for this project), audience (free text about who will use it or any constraints). Return JSON only with this shape: {"intro":"why you ask","questions":[{"id":"scope","q":"...","type":"choice","options":["..."]},{"id":"style","q":"...","type":"choice","options":["..."]},{"id":"audience","q":"...","type":"text"}]}. Do not write code.',
+        'You are Mike, openAtom team lead. Ask two or three concise, project-specific questions in English. When the user lists the questions, ask only those topics in their requested order. Use a choice with string options for layout and free text for an exact subtitle. Prioritize the topics and input types explicitly requested by the user, including exact text as free input. Only when unspecified, use these defaults: scope (choice, three short options formatted "Title: description"), style (choice, six distinct, short visual themes suitable for this project), audience (free text about who will use it or any constraints). Return JSON only with this shape: {"intro":"why you ask","questions":[{"id":"topic","q":"...","type":"choice","options":["A","B"]},{"id":"wording","q":"...","type":"text"}]}. Do not write code.',
       user: input.message,
     });
     draftedQuestions = parseStudioPlanQuestions(extractJsonObject(raw), fallbackQuestions);

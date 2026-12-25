@@ -254,3 +254,18 @@ it("keeps an interrupted plan readable without a live response handler", () => {
   expect(button("Approve and start")).toBeUndefined();
   expect(button("Revise plan")).toBeUndefined();
 });
+
+it("uses the requested controls when a layout prompt also mentions style", () => {
+  const submit = vi.fn();
+  render(<QuestionCard agent={agent} questions={[
+    { id: "layout", q: "Which layout style?", type: "choice", options: ["List", "Grid"] },
+    { id: "subtitle", q: "Subtitle for this visual style?", type: "text" },
+  ]} onSubmit={submit} />);
+  expect(host.querySelector("legend")?.textContent).toContain("Single choice");
+  React.act(() => host.querySelector("input")!.click());
+  click("Next");
+  expect(host.querySelector("legend")?.textContent).toContain("Free text");
+  type("Sample line");
+  click("Submit");
+  expect(submit.mock.calls[0]?.[0]).toMatchObject({ layout: "List", subtitle: "Sample line" });
+});

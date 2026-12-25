@@ -155,6 +155,7 @@ export async function status(resources: PreviewResources, id: string, opts: { us
     previewReadiness = await verifyStudioPreviewReadiness(sandbox, {
       // A starter page is normal during generation, but is never a user preview.
       // Classify it first; only a completed build needs snapshot recovery.
+      waitForFirstApi: turnEnvelope.activeTurn === true && session.turnCount === 0 && !buildSessionHasPersistedBuild && !session.originSid,
       rejectDefaultScaffold: true,
     });
   } catch (error) {

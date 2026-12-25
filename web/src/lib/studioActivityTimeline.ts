@@ -97,6 +97,14 @@ export function withoutStudioLivePhaseActivity(events: StudioActivityEvent[] | u
   return (events ?? []).filter((event) => !isStudioLivePhaseActivity(event));
 }
 
+// Match complete sentences only after joining stream chunks. Filtering a delta
+// ending in "go" would corrupt a following "od" or an unrelated qualification.
+function visibleProgress(text: string) {
+  return sanitizeStudioActivityNarration(text)
+    .replace(/(^\s*|[.!?]\s+)(?:\*\*)?all systems (?:are )?(?:good(?: to go)?|go|green)(?:\*\*)?(?:[.!](?:\*\*)?(?=\s|$)|(?=\s*$))/gi, "$1")
+    .trim();
+}
+
 export function completeStudioActivity(
   events: StudioActivityEvent[] | undefined,
   fallbackContent: string,
@@ -126,8 +134,8 @@ export function completeStudioActivity(
   const safeDoneSummary = sanitizeStudioNarration(doneSummary ?? "").trim();
   const safeTrailingText = isCumulativeStudioProcessText(trailingText, timelineWithoutTrailingAnswer)
     ? ""
-    : sanitizeStudioActivityNarration(trailingText).trim();
-  const safeFallbackContent = isCumulativeStudioProcessText(fallbackContent, current) ? "" : sanitizeStudioActivityNarration(fallbackContent).trim();
+    : visibleProgress(trailingText);
+  const safeFallbackContent = isCumulativeStudioProcessText(fallbackContent, current) ? "" : visibleProgress(fallbackContent);
   const finalContent = safeDoneSummary || safeFallbackContent || safeTrailingText || emptySummary?.trim() || "";
   // Failed, cancelled, completed and in-flight turns all keep the ordered SSE
   // record. The answer lane may still use trailing text, but the timeline is
@@ -166,6 +174,6 @@ export type { StudioActivityGroup } from "./activity/group-tools";
 export { isStudioBackgroundPersistProgress } from "./activity/group-tools";
 export { isStudioBackgroundPersistActivity } from "./activity/group-tools";
 export function projectStudioActivityTimeline(events: StudioActivityEvent[]) {
-  return groupPublicActivity(withoutStudioLivePhaseActivity(events), sanitizeStudioActivityNarration);
+  return groupPublicActivity(withoutStudioLivePhaseActivity(events), visibleProgress);
 }
 export { summarizeStudioToolGroup } from "./activity/group-tools";
