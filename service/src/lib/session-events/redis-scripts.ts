@@ -1,6 +1,7 @@
 import { EMPTY_FILE_DIFF_SENTINEL } from "./event-codec";
 
 export const publishScript = `
+local payload = cjson.decode(ARGV[2])
 if ARGV[4] ~= "" then
   local rawTurn = redis.call("GET", KEYS[3])
   if not rawTurn then
@@ -10,9 +11,14 @@ if ARGV[4] ~= "" then
   if not ok or turn.active ~= true or turn.turnId ~= ARGV[4] then
     return 0
   end
+  -- Persist the adjusted timer alongside the first post-answer event so
+  -- reconnect and status polling cannot revert it to the wall clock.
+  if type(payload.turnStartedAt) == "number" and payload.turnStartedAt > (turn.workStartedAt or turn.startedAt or 0) then
+    turn.workStartedAt = payload.turnStartedAt
+    redis.call("SET", KEYS[3], cjson.encode(turn), "KEEPTTL")
+  end
 end
 local seq = redis.call("INCR", KEYS[1])
-local payload = cjson.decode(ARGV[2])
 if ARGV[4] ~= "" then
   local projectedFiles = nil
   local projectedEmpty = false
@@ -222,10 +228,10 @@ if turn then
       summary = summary,
       turnId = expectedTurnId,
       lifecycleId = ARGV[5],
-      turnStartedAt = turn.startedAt
+      turnStartedAt = turn.workStartedAt or turn.startedAt
     }
     if turn.startedAt then
-      completion.durationMs = math.max(0, tonumber(ARGV[4]) - tonumber(turn.startedAt))
+      completion.durationMs = math.max(0, tonumber(ARGV[4]) - tonumber(turn.workStartedAt or turn.startedAt))
     end
     if payload.fileDiff then
       completion.fileDiff = payload.fileDiff

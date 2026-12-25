@@ -138,7 +138,7 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
                       : undefined
                 }
                 onEditUserMessage={editUserMessage}
-                onSubmitAnswers={onSubmitAnswers}
+                onSubmitAnswers={studio.pendingQuestion ? onSubmitAnswers : undefined}
                 onOpenCode={studio.openCode}
                 showStreamingCursor
                 activeTurnStartedAt={activeTurnStartedAt ?? undefined}
@@ -199,6 +199,7 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
             }}
             placeholder={isRestoring && !composerBusy ? "Source is restoring. You can send now; it will run after restore." : composerHint(displayHistory)}
             disabled={composerBusy}
+            stopLabel={studio.awaitingInput || pendingDecisions.length ? "Stop waiting" : "Stop generating"}
             generating={composerBusy && !turnCancellationPending}
             onStop={() => {
               void stopBuildTurn();

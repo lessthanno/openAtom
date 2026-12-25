@@ -79,7 +79,8 @@ export function recoverInteraction(sid: string, history: ChatMessage[], saved: S
   const next = receipt && !restored[0]?.answers ? recordAcceptedStudioAnswer(restored, pending.agentKey, pending.requestId, receipt) : restored;
   return {
     history: owner ? history.map(m => m === owner ? next[0]! : m) : [...history, ...next],
-    runtime: receipt ? { ...runtime, pendingQuestion: null } : runtime,
+    // A saved prompt is still readable after its listening turn has exited.
+    runtime: receipt || !activeId ? { ...runtime, pendingQuestion: null } : runtime,
   };
 }
 

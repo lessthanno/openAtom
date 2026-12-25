@@ -26,6 +26,7 @@ export interface TurnInfo {
   /** Set if the turn exited with an error — terminal failure. */
   error?: string;
   startedAt: number;
+  workStartedAt?: number;
   endedAt?: number;
   ownerInstanceId?: string;
   heartbeatAt?: number;

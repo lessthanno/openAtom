@@ -107,6 +107,7 @@ export async function endTurn(
     error?: string;
     turnId?: string;
     status?: TurnTerminalStatus;
+    durationMs?: number;
     summary?: string;
     fileDiff?: TurnFileDiff[];
     diagnosticId?: string;
@@ -152,8 +153,8 @@ export async function endTurn(
       ...(opts.reqId ? { reqId: opts.reqId } : {}),
       ...(opts.fileDiff !== undefined ? { fileDiff: opts.fileDiff.map((file) => ({ ...file })) } : {}),
       turnId: opts.turnId ?? turn?.turnId,
-      turnStartedAt: turn?.startedAt,
-      durationMs: turn?.startedAt ? Math.max(0, completedAt - turn.startedAt) : undefined,
+      turnStartedAt: turn.workStartedAt ?? turn.startedAt,
+      durationMs: opts.durationMs ?? Math.max(0, completedAt - (turn.workStartedAt ?? turn.startedAt)),
     });
   } finally {
     // A terminal Redis outage must not leave a finished producer renewing the
@@ -215,7 +216,7 @@ export async function getTurnStatusEnvelope(sessionId: string): Promise<TurnStat
     return {
       activeTurn: true,
       activeTurnId: activeTurn.turnId,
-      activeTurnStartedAt: activeTurn.startedAt,
+      activeTurnStartedAt: activeTurn.workStartedAt ?? activeTurn.startedAt,
       cancelling,
       cancellingTurnId: cancelling ? activeTurn.turnId : null,
     };
@@ -229,7 +230,7 @@ export async function getTurnStatusEnvelope(sessionId: string): Promise<TurnStat
   return {
     activeTurn: true,
     activeTurnId: latestTurn.turnId,
-    activeTurnStartedAt: latestTurn.startedAt,
+    activeTurnStartedAt: latestTurn.workStartedAt ?? latestTurn.startedAt,
     cancelling: false,
     cancellingTurnId: null,
   };

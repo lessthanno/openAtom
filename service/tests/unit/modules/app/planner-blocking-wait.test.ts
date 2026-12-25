@@ -55,3 +55,25 @@ describe("Planner blocking answer waits", () => {
     expect(redis.disconnect).toHaveBeenCalledTimes(1);
   });
 });
+
+it("excludes multiple waits, including cancellation, but counts time spent drafting", async () => {
+  const clock = { waitingMs: 0 };
+  const redis = blockingRedisStub();
+  const wait = () => waitForPlannerListAnswer({
+    key: "turn", direction: "left", timeoutSeconds: 300, clock,
+    isCancellationRequested: async () => false, createBlockingRedis: () => redis,
+  });
+  vi.useFakeTimers();
+  try {
+    const start = Date.now();
+    redis.blpop.mockImplementationOnce(async () => { vi.advanceTimersByTime(120000); return ["turn", "answer"]; });
+    await wait();
+    vi.advanceTimersByTime(5000);
+    redis.blpop.mockImplementationOnce(async () => { vi.advanceTimersByTime(7000); throw new StudioTurnCancelledError(); });
+    await expect(wait()).rejects.toBeInstanceOf(StudioTurnCancelledError);
+    expect(clock.waitingMs).toBe(127000);
+    expect(Date.now() - start - clock.waitingMs).toBe(5000);
+  } finally {
+    vi.useRealTimers();
+  }
+});

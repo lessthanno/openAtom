@@ -19,7 +19,14 @@ const LOW_VALUE_ACTIVITY_PATTERNS = [
   /^let me read (?:the )?relevant files first[.!…]*$/iu,
 ];
 
-const PREMATURE_COMPLETION_IN_ACTIVITY = [/所有检查通过/, /以下是构建完成的总结/, /已成功构建并上线/, /successfully built and (?:is )?(?:live|online)/i];
+// Only applies to process notes. Final delivery is confirmed separately.
+export const INTERNAL_ACTIVITY_REFERENCE = /(?:\.atoms-delivery\.json|\b(?:SKILL|CLAUDE|AGENTS)\.md\b|\bdelivery (?:evidence|probe) file\b|\{\{\s*probeToken\s*\}\}|__[A-Z_]*PROBE[A-Z_]*__)/i;
+const PREMATURE_COMPLETION_IN_ACTIVITY = [
+  INTERNAL_ACTIVITY_REFERENCE,
+  /\bis (?:now )?live and fully wired\b/i,
+  /\b(?:app|application|project|implementation|build) (?:is |has been )(?:now |fully |successfully )?(?:completed?|ready(?: to use)?|finished|delivered|built)\b/i,
+  /(?:应用|项目)(?:已经|已)(?:全部|成功)?(?:完成|构建完成|交付|就绪)/,
+  /所有检查通过/, /以下是构建完成的总结/, /已成功构建并上线/, /successfully built and (?:is )?(?:live|online)/i];
 
 const LOW_VALUE_ACTIVITY_PREFIX_PATTERNS = [
   /^\s*(?:(?:good|great|perfect|nice)\s*[,!.:—–-]?\s+)?(?:the\s+)?preview\s+(?:is\s+)?(?:(?:now\s+)?(?:live|ready|working|loaded)|(?:live|ready|working|loaded)\s+now)[.!?…]+\s*/iu,

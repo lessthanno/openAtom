@@ -19,7 +19,7 @@ export function Inspirations({ choose, all = false }: { choose: (text: string) =
   return (
     <>
       <div className="fh-gallery">
-        {inspirations.map(({ art, title, prompt }) => (
+        {(all ? inspirations : inspirations.slice(0, 3)).map(({ art, title, prompt }) => (
           <button type="button" className="fh-sample" key={title} onClick={() => choose(prompt)}>
             <img src={art} width={360} height={200} alt="" />
             <span>

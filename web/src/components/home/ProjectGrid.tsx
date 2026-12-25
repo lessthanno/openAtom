@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/apiUrl";
 import { resolveStudioAppTitle } from "@/lib/studioAppTitle";
 import { announceProjectDeletion } from "@/lib/studioProjectDeletion";
 import { studioEditorPath } from "@/lib/studioUrl";
+import { LiveActions } from "./LiveActions";
 import { Icon } from "./home-icons";
 import type { Project } from "./ProjectRail";
 
@@ -32,22 +33,7 @@ function ProjectCover({ project }: { project: Project }) {
   );
 }
 
-export function ProjectGridSkeleton({ compact }: { compact: boolean }) {
-  return (
-    <div role="status" aria-label="Loading projects">
-      <div className="fh-project-grid" aria-hidden="true">
-        {Array.from({ length: compact ? 3 : 6 }, (_, index) => (
-          <div className="fh-project-placeholder" key={index}>
-            <span className="fh-project-cover" />
-            <span className="fh-project-caption" />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function ProjectGrid({ projects, onDeleted }: { projects: Project[]; onDeleted: (id: string) => void }) {
+export function ProjectGrid({ projects, onDeleted, loadingSlots }: { loadingSlots: number; projects: Project[]; onDeleted: (id: string) => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [target, setTarget] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -87,7 +73,7 @@ export function ProjectGrid({ projects, onDeleted }: { projects: Project[]; onDe
 
   return (
     <>
-      <ul className="fh-project-grid">
+      <ul className="fh-project-grid" aria-busy={loadingSlots > 0}>
         {projects.map((project) => {
           const title = projectTitle(project);
           const expanded = open === project.id;
@@ -100,6 +86,10 @@ export function ProjectGrid({ projects, onDeleted }: { projects: Project[]; onDe
                   <time dateTime={project.updatedAt}>{new Date(project.updatedAt).toLocaleDateString("en-US")}</time>
                 </span>
               </a>
+              <div className="oa-project-actions">
+                <a href={studioEditorPath(project.id)}>Edit</a>
+                {project.published && <LiveActions id={project.id} />}
+              </div>
               <div
                 className="fh-project-tools"
                 ref={expanded ? menu : undefined}
@@ -133,6 +123,12 @@ export function ProjectGrid({ projects, onDeleted }: { projects: Project[]; onDe
             </li>
           );
         })}
+        {Array.from({ length: Math.max(0, loadingSlots - projects.length) }, (_, i) => (
+          <li key={`pending-${i}`} aria-hidden="true" className="fh-project-placeholder">
+            <span className="fh-project-cover" />
+            <span className="fh-project-caption" />
+          </li>
+        ))}
       </ul>
       <dialog
         ref={dialog}
@@ -142,7 +138,7 @@ export function ProjectGrid({ projects, onDeleted }: { projects: Project[]; onDe
         onCancel={(event) => { if (deleting) event.preventDefault(); }}
       >
         <h2 id="delete-project-title">Delete project?</h2>
-        <p id="delete-project-detail">This will permanently delete <strong>{target && projectTitle(target)}</strong>. This action cannot be undone.</p>
+        <p id="delete-project-detail">This will permanently delete <strong>{target && projectTitle(target)}</strong>. {target?.published && "The published app will also go offline. "}This action cannot be undone.</p>
         {failed && <p role="alert">Could not delete the project. Please try again.</p>}
         <div>
           <button type="button" disabled={deleting} onClick={() => dialog.current?.close()}>Cancel</button>

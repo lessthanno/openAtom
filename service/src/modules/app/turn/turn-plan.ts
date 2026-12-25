@@ -20,6 +20,7 @@ export function requestTurnPlan(ctx: TurnContext, approvalOnly = false) {
     },
     waitForAnswers: async requestId => {
       const response = await waitForPlannerListAnswer({
+        clock: ctx.clock,
         key: services.builderAnswerKey(runtimeSessionId, requestId),
         direction: "left",
         timeoutSeconds: 30 * 60,

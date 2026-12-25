@@ -8,6 +8,7 @@ import { HomePage } from "@/components/home/HomePage";
 import { apiFetch } from "@/lib/apiUrl";
 import { deletionKey } from "@/lib/studioProjectDeletion";
 
+vi.mock("@/components/home/LiveActions", () => ({ LiveActions: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/apiUrl", () => ({ apiFetch: vi.fn() }));
 
@@ -61,7 +62,7 @@ it("opens projects as editor links and shows only real publication and cover dat
   expect(cards[1].textContent).toContain("Published");
 });
 
-it("shows every project on home immediately and keeps the sidebar navigation", async () => {
+it("switches templates and recent projects without losing the full library", async () => {
   history.replaceState(null, "", "/");
   const sessions = Array.from({ length: 26 }, (_, index) => ({
     ...first, id: String(index).padStart(12, "0"), builtAgentName: "Project " + index,
@@ -70,16 +71,20 @@ it("shows every project on home immediately and keeps the sidebar navigation", a
   request.mockResolvedValueOnce(Response.json({ sessions }));
   await act(async () => root.render(<HomePage />));
   expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/session?covers=1"]);
-  expect(host.querySelector("main .fh-switch,main .fh-heading,main .fh-gallery")).toBeNull();
-  expect(host.querySelector("main")?.textContent).not.toContain("View all");
+  expect(host.querySelectorAll(".fh-discover .fh-sample")).toHaveLength(3);
+  expect(host.querySelector(".fh-browse a")?.getAttribute("href")).toBe("#ideas");
+  await click(".fh-views button:last-child");
+  expect(host.querySelector(".fh-browse a")?.getAttribute("href")).toBe("#projects");
+  expect(host.querySelector(".fh-views [aria-pressed=true]")?.textContent).toBe("My projects");
   expect(Array.from(host.querySelectorAll(".fh-chips button"), button => button.textContent)).toEqual([
     "Event signup", "Pomodoro timer", "Flower shop",
   ]);
+  expect(host.querySelectorAll(".fh-project")).toHaveLength(3);
+  await click(".fh-rail nav button:nth-child(2)");
   expect(host.querySelectorAll(".fh-project")).toHaveLength(26);
   expect(host.querySelectorAll(".fh-project-cover img")).toHaveLength(1);
   expect(host.querySelector(".fh-project:last-child strong")?.textContent).toBe("Project 25");
   expect(host.querySelector(".fh-rail nav")?.textContent).toContain("Explore ideas");
-  await click(".fh-rail nav button:nth-child(2)");
   expect(host.querySelector(".fh-library h1")?.textContent).toBe("My projects");
   expect(request).toHaveBeenCalledTimes(1);
 });
@@ -89,6 +94,7 @@ it("retries one temporary error, then allows a manual retry", async () => {
   history.replaceState(null, "", "/");
   request.mockResolvedValueOnce(new Response(null, { status: 503 })).mockRejectedValueOnce(new TypeError());
   await act(async () => root.render(<HomePage />));
+  await click(".fh-views button:last-child");
   expect(host.querySelector(".home-error")).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(601); });
   expect(request).toHaveBeenCalledTimes(2);
@@ -123,8 +129,10 @@ it("closes the options with Escape and requires explicit confirmation to delete"
   expect(notify).not.toHaveBeenCalledWith(deletionKey, first.id);
   expect(host.querySelectorAll(".fh-project")).toHaveLength(2);
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  request.mockResolvedValueOnce(Response.json({ sessions: [second] }));
   await click(confirm);
-  expect(request).toHaveBeenLastCalledWith("/api/app/0123456789ab", { method: "DELETE" });
+  expect(request).toHaveBeenNthCalledWith(3, "/api/app/0123456789ab", { method: "DELETE" });
+  expect(request.mock.calls.at(-1)?.[0]).toBe("/api/session?covers=1");
   expect(notify).toHaveBeenCalledWith(deletionKey, first.id);
   expect(modal.open).toBe(false);
   expect(host.querySelectorAll(".fh-project")).toHaveLength(1);
@@ -141,6 +149,7 @@ it("ignores a late sidebar response after loading the project grid", async () =>
   await click(".fh-rail nav button:first-child");
   expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await act(async () => { finish(Response.json({ sessions: [first] })); });
+  await click(".fh-views button:last-child");
   expect(host.querySelector(".fh-project strong")?.textContent).toBe("Reading list");
   expect(host.querySelector(".fh-project-cover img")).not.toBeNull();
 });
@@ -157,7 +166,7 @@ it.each([
   expect(host.querySelector("[data-home-pending]")).not.toBeNull();
   if (view !== "home") document.documentElement.dataset.homeView = view;
   const panel = host.querySelector(`[data-panel="${view}"]`)!;
-  expect(panel.querySelectorAll(".fh-project-placeholder")).toHaveLength(view === "projects" ? 6 : view === "home" ? 3 : 0);
+  expect(panel.querySelectorAll(".fh-project-placeholder")).toHaveLength(view === "projects" ? 6 : 0);
   if (view === "ideas") expect(panel.querySelector(".fh-gallery")).not.toBeNull();
   const recover = vi.fn();
   request.mockResolvedValueOnce(Response.json({ sessions: [] }));
@@ -170,7 +179,8 @@ it.each([
   expect(host.querySelector("main")).toBe(panel);
   expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-nav")).toBe(view);
   expect(request.mock.calls.map(([path]) => path)).toEqual([url]);
-  if (view !== "ideas") expect(panel.textContent).toContain("No projects yet");
+  if (view === "home") expect(panel.querySelectorAll(".fh-sample")).toHaveLength(3);
+  if (view === "projects") expect(panel.textContent).toContain("No projects yet");
 });
 
 it("keeps the active sidebar item and panel aligned after history navigation", async () => {
@@ -193,4 +203,20 @@ it("mounts the page on client navigation without rendering a script", async () =
   expect(host.querySelector("script")).toBeNull();
   expect(host.querySelector("main")?.dataset.panel).toBe("projects");
   expect(errors.mock.calls.flat().join(" ")).not.toMatch(/script tag/i);
+});
+
+it("bounds a stalled response body and ignores it after retry", async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, "", "/#projects");
+  const late = Promise.withResolvers<{ sessions: typeof first[] }>();
+  const response = Response.json({});
+  vi.spyOn(response, "json").mockReturnValue(late.promise);
+  request.mockResolvedValueOnce(response);
+  await act(async () => root.render(<HomePage />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(12001); });
+  expect(host.querySelector(".home-error")?.textContent).toContain("timed out");
+  request.mockResolvedValueOnce(Response.json({ sessions: [second] }));
+  await click(".home-error button");
+  await act(async () => late.resolve({ sessions: [first] }));
+  expect(host.querySelector(".fh-project")?.textContent).toContain("Reading list");
 });

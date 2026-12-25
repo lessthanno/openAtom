@@ -22,6 +22,7 @@ export interface ComposerProps {
   maxRows?: number;
   /** When true, swap Send for a Stop button. */
   generating?: boolean;
+  stopLabel?: string;
   /** Required when `generating` is true. */
   onStop?: () => void;
   /** Attachments rendered above the textarea row. */
@@ -43,6 +44,7 @@ export function Composer({
   rightSlot,
   maxRows = 6,
   generating,
+  stopLabel = "Stop generating",
   onStop,
   attachments,
   hint,
@@ -73,7 +75,8 @@ export function Composer({
           <button
             type="button"
             onClick={onStop}
-            aria-label="Stop generating"
+            aria-label={stopLabel}
+            title={stopLabel}
             className="inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-[#252523] text-white"
           >
             <span aria-hidden className="size-2.5 rounded-sm bg-current" />

@@ -90,6 +90,9 @@ export async function createTurnContext(params: TurnRequest, services: TurnServi
   };
   const activeTurn = await getActiveTurn(runtimeSessionId);
   const turnStartedAt = activeTurn?.turnId === turnId ? activeTurn.startedAt : Date.now();
+  // Shared by the shallow checkpoint copies. Keep the real start for audit,
+  // and shift only the UI timer origin by the time spent waiting for input.
+  const clock = { waitingMs: 0 };
   const send: SseSend = (data) => {
     const originalError =
       typeof data.error === "string" && data.error.trim()
@@ -114,7 +117,7 @@ export async function createTurnContext(params: TurnRequest, services: TurnServi
       publishEvent(runtimeSessionId, {
         ...sanitizeStudioPublicEvent(data, responseLanguage),
         turnId,
-        turnStartedAt,
+        turnStartedAt: turnStartedAt + clock.waitingMs,
       });
     } catch (error) {
       services.log.error({ err: error, diagnosticId, sid: runtimeSessionId, turnId }, "failed to publish Studio SSE event");
@@ -175,6 +178,7 @@ export async function createTurnContext(params: TurnRequest, services: TurnServi
     current,
     recordTurnIncrement,
     turnStartedAt,
+    clock,
     send,
     rememberTurnFileDiff,
     emit,

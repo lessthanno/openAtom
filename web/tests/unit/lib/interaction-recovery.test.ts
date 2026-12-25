@@ -62,7 +62,9 @@ describe("planning recovery", () => {
     } });
     const result = recoverInteraction("a", [user], plan, null);
     expect(result.history.at(-1)?.planDraft).toEqual({ requestId: "p", status: "awaiting_approval", summary: "Plan" });
-    expect(result.runtime.pendingQuestion).toBeTruthy();
+    expect(result.runtime.pendingQuestion).toBeNull();
+    expect(hasUnfinishedDiscussion(result.history)).toBe(true);
+    expect(recoverInteraction("a", [user], plan, "turn").runtime.pendingQuestion).toEqual(plan.pendingQuestion);
     expect(hasUnfinishedDiscussion([{ ...result.history.at(-1)!, turnStatus: "failed" }])).toBe(false);
   });
 

@@ -41,7 +41,8 @@ describe("pre-write approval for a follow-up turn", () => {
   ];
   const questionnaire = { message: { content: [{ type: "text", text: JSON.stringify({ questions }) }] } };
 
-  it("requires answers before drafting and a distinct approval before writing", async () => {
+  it.each([combined, "Show interactive Questions for layout and subtitle, then show the plan for approval."])(
+    "requires answers and distinct approval before writing for %s", async (combined) => {
     generate.mockResolvedValueOnce(questionnaire);
     const clarification = Promise.withResolvers<string[]>();
     const approval = Promise.withResolvers<string[]>();

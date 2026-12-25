@@ -36,6 +36,12 @@ describe("explicit plan approval", () => {
 describe("clarification before planning", () => {
   it.each([
     "Before coding, ask me for a layout and an exact subtitle. Show a plan with my answers and wait for approval.",
+    "First show interactive Questions for layout and subtitle, then show the plan for approval.",
+    "先出交互 Questions 让我选布局和填写副标题，然后展示计划等批准。",
+    "Before coding, ask me to pick a layout and a short subtitle using interactive Questions, then show a plan for approval.",
+    "Ask me to pick a layout.",
+    "Do not ask for approval, just ask me to pick a layout using interactive Questions.",
+    "Start by using interactive Questions.",
     "Ask me three questions first, then give me a plan.",
     "Ask about the layout before you edit.",
     "First ask a few clarifying questions. Wait for my approval.",
@@ -45,7 +51,10 @@ describe("clarification before planning", () => {
 
   it.each([
     "Please show me a plan for approval before coding.",
+    "不要展示问卷，只给我计划。",
     "Ask me for approval before editing.",
+    "Do not ask me to pick a layout using interactive Questions, just show a plan.",
+    "Don't use interactive Questions.",
     "Do not ask me any questions. Show me a plan first.",
     "Build a form to ask visitors for a title.",
     "Change the Ask me anything button.", "先给计划，等我确认后再改。", "不要先问我问题，直接给方案。",

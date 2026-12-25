@@ -298,7 +298,7 @@ export function AssistantMsg({
               color: questionAgent.color,
             }}
             questions={publicQuestions}
-            historyOnly={!isLast || Boolean(planDraft || turnStatus)}
+            historyOnly={!isLast || !onSubmitAnswers || Boolean(planDraft || turnStatus)}
             loading={planLoading}
             {...(answers || skippedQuestions ? { submittedAnswers: answers ?? {} } : {})}
             skipped={skippedQuestions === true}
@@ -312,7 +312,7 @@ export function AssistantMsg({
             key={planDraft.requestId ?? planDraft.summary}
             summary={planDraft.summary}
             status={planDraft.status}
-            historyOnly={!isLast || !!turnStatus}
+            historyOnly={!isLast || !onSubmitAnswers || !!turnStatus}
             loading={planLoading}
             onApprove={() => onSubmitAnswers?.(displayAgent.key, { __plan_action: "approve" }, planDraft.requestId)}
             onRevise={(feedback) => onSubmitAnswers?.(displayAgent.key, { __plan_action: "revise", __plan_feedback: feedback }, planDraft.requestId)}

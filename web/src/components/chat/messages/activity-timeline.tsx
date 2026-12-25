@@ -1,5 +1,6 @@
 import type { CodeTarget } from "@/components/chat/workspace/code-target";
 import { useId, useState, type ReactNode } from "react";
+import { INTERNAL_ACTIVITY_REFERENCE } from "@/lib/activity/narration";
 import { MarkdownRenderer } from "@/components/shared/MarkdownRenderer";
 import {
   classifyStudioToolKind,
@@ -109,8 +110,11 @@ function StudioToolActivityItem({
   onOpenCode?: (target: CodeTarget) => void;
 }) {
   const kind = classifyStudioToolKind(tool.name);
-  const target = toolTarget(tool, kind);
-  const item = studioToolPresentation(tool, kind, target, language);
+  const source = toolTarget(tool, kind);
+  const display = studioToolPresentation(tool, kind, source, language);
+  const internal = INTERNAL_ACTIVITY_REFERENCE.test(display.detail);
+  const target = internal ? null : source;
+  const item = internal ? { ...display, action: language === "zh" ? "检查" : "Check", detail: language === "zh" ? "交付要求" : "Delivery requirements" } : display;
   const showDetail = item.detail && item.detail !== "Done" && item.detail !== "Running…" && item.detail !== "Error";
   const filePath = target?.path;
   const rowContent = (

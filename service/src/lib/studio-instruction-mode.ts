@@ -40,12 +40,16 @@ export function requestsStudioClarification(message: string): boolean {
   const text = message.replace(/\s+/g, " ").trim();
   if (!text || isReadOnlyStudioInstruction(text)) return false;
   const positive = text.replaceAll("’", "'")
+    .replace(/\b(?:do not|don't|never|no need to)\s+(?:ask|show|use|present|display)\b[^,.!?;]*?\binteractive questions?\b/gi, "")
     .replace(/\b(?:do not|don't|don't need to|don't have to|never|no need to|don't bother to|don't want you to)\s+ask\b/gi, "")
+    .replace(/(?:不要|不必|不用|无需|别|请勿)(?:先)?(?:展示|显示|打开|给我|使用|弹出|出)?[^，。？！；,.!?;]{0,12}?(?:问卷|提问卡|问题卡|问题表单|Questions\b)/giu, "")
     .replace(/(?:不要|不必|不用|无需|别|请勿)(?:先)?(?:问我|问|提问|提)/gu, "");
   return (
+    /\b(?<!do not |don't |never )(?:show|give|present|open|display|use|send|ask|using|start with) (?:me |us )?(?:the |an? )?(?:interactive questions?|questions? (?:step|card|form|panel))\b/i.test(positive) ||
+    /(?<!不要|不用|无需|别|请勿)(?:先|请|展示|打开|使用|给我|弹出)(?:给我|显示|展示|出|用|一个|一份|可填写的|交互式?的?|\s)*(?:Questions\b|问题表单|问卷)/iu.test(positive) ||
     /\b(?:show|give|present|open|display|use|send) (?:me |us )?(?:(?:a|the|an) )?(?:interactive )?(?:questionnaire|clarification questions|question cards?)\b/i.test(positive) ||
     /(?:展示|显示|打开|弹出|给我|用)(?:一下|交互式?|真正的|实际的|一个|一份|的)*(?:问卷|提问卡|问题卡)/u.test(positive) ||
-    /\bask (?:me|us) (?:about|for|what|how|which|to choose|to select)\b(?! (?:my |our |the |an )?(?:approval|confirmation|permission|go-ahead)\b)/i.test(positive) ||
+    /\bask (?:me|us) (?:about|for|what|how|which|to choose|to pick|to select)\b(?! (?:my |our |the |an )?(?:approval|confirmation|permission|go-ahead)\b)/i.test(positive) ||
     /\bask (?:(?:me|us) )?(?:(?:one|two|three|some|a few|a|any|\d+) )?(?:clarifying |clarification )?questions?\b/i.test(positive) ||
     /(?:^|\bfirst |\bplease |\bbefore [^.!?]{1,32}[, ]+)ask about\b/i.test(positive) ||
     /(?:先|请|再|之前|前|^)(?:向我)?(?:问我|提问|提(?:出)?[一二三两几\d]+个问题)|(?:向我|跟我)确认需求/u.test(positive)

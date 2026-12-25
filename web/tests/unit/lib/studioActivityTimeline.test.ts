@@ -23,6 +23,12 @@ import {
 } from "@/lib/studioActivityTimeline";
 
 describe("Studio activity timeline", () => {
+  it.each(["Example is live and fully wired.", "The delivery probes use {{probeToken}}.", "The application is now complete!", "Checking .atoms-delivery.json", "Read CLAUDE.md", "Use __PROBE_ID__"])(
+    "keeps unverified completion and internal material out of progress: %s", text => {
+      expect(sanitizeStudioActivityNarration(text)).toBe("");
+      expect(sanitizeStudioActivityNarration("Checking the saved title.")).toBe("Checking the saved title.");
+    }
+  );
   it("hydrates only allowlisted durable progress facts", () => {
     expect(parseStudioProgressActivity({ kind: "progress", progressId: "planning", stage: "planning-requested", state: "running" })).toEqual({
       id: "progress:planning",

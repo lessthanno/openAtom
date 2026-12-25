@@ -34,7 +34,7 @@ function storeToken(token: string | null): void {
 }
 
 async function requestToken(): Promise<string> {
-  const response = await fetch("/api/visitor", { method: "POST", credentials: "omit" });
+  const response = await fetch("/api/visitor", { method: "POST", credentials: "omit", signal: AbortSignal.timeout(10_000) });
   if (!response.ok) {
     throw new Error(response.status === 429 ? "Too many requests. Try again in a moment." : "Could not reach the service. Try again later.");
   }

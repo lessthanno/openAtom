@@ -144,6 +144,7 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
             throw new Error("plan-mode requires buildSessionId");
           }
           const result = await waitForPlannerListAnswer({
+            clock: ctx.clock,
             key: `decision:answer:${buildSessionId}:${decisionId}`,
             direction: "right",
             timeoutSeconds: 300,

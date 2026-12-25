@@ -31,7 +31,7 @@ export async function settleTurn(ctx: TurnContext) {
       await recordTurnIncrement(session);
     }
     const classifiedFailure = terminalOutcome.status === "failed" ? classifyStudioFailure(result.errorCode ?? result.error) : null;
-    const durationMs = Math.max(0, Date.now() - turnStartedAt);
+    const durationMs = Math.max(0, Date.now() - turnStartedAt - (ctx.clock?.waitingMs ?? 0));
     const endedAt = new Date().toISOString();
     const settlementBuildSessionId = buildSessionId ?? session?.buildSessionId ?? null;
     const settlementExecutionId = settlementBuildSessionId ? `studio:${settlementBuildSessionId}:${turnId}` : undefined;
@@ -135,6 +135,7 @@ export async function settleTurn(ctx: TurnContext) {
       publishTerminal: async (event) => {
         await endTurn(runtimeSessionId, {
           turnId: event.turnId,
+          durationMs,
           status: event.terminalStatus,
           ...(event.terminalStatus === "failed" ? { error: result.errorCode ?? "STUDIO_RUN_FAILED" } : {}),
           ...(event.summary ? { summary: event.summary } : {}),

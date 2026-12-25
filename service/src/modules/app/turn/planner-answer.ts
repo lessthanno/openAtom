@@ -27,6 +27,7 @@ export async function waitForPlannerListAnswer(args: {
   direction: "left" | "right";
   timeoutSeconds: number;
   isCancellationRequested: () => Promise<boolean>;
+  clock?: { waitingMs: number };
   createBlockingRedis?: () => PlannerBlockingRedis;
 }): Promise<string[] | null> {
   if (await args.isCancellationRequested()) {
@@ -34,7 +35,8 @@ export async function waitForPlannerListAnswer(args: {
   }
 
   const redis = args.createBlockingRedis?.() ?? (getRuntimeBlockingRedis().duplicate() as PlannerBlockingRedis);
-  const deadline = Date.now() + args.timeoutSeconds * 1000;
+  const waitingSince = Date.now();
+  const deadline = waitingSince + args.timeoutSeconds * 1000;
   try {
     while (Date.now() < deadline) {
       const answer =
@@ -51,6 +53,7 @@ export async function waitForPlannerListAnswer(args: {
     }
     return null;
   } finally {
+    if (args.clock) args.clock.waitingMs += Math.max(0, Date.now() - waitingSince);
     redis.disconnect();
   }
 }

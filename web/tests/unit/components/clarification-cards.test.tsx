@@ -244,3 +244,13 @@ it("anchors an answered question and returns to the tail on collapse when opened
   React.act(() => toggle.click());
   expect(host.scrollTop).toBe(390);
 });
+
+
+it("keeps an interrupted plan readable without a live response handler", () => {
+  render(<AssistantMsg agent={{ ...agent, role: "Lead" }} content="" isLast loading={false}
+    planDraft={{ summary: "Saved plan", status: "awaiting_approval", requestId: "ended" }} />);
+  click("Plan");
+  expect(host.textContent).toContain("Saved plan");
+  expect(button("Approve and start")).toBeUndefined();
+  expect(button("Revise plan")).toBeUndefined();
+});

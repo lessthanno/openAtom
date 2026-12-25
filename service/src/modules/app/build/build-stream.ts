@@ -146,7 +146,7 @@ export function openStream(
         currentSeq,
         active: log?.currentTurn?.active === true,
         activeTurnId: log?.currentTurn?.turnId,
-        activeTurnStartedAt: log?.currentTurn?.startedAt,
+        activeTurnStartedAt: log?.currentTurn?.workStartedAt ?? log?.currentTurn?.startedAt,
       })}\n\n`
     );
 
@@ -154,7 +154,7 @@ export function openStream(
     // "turn_active" frame BEFORE replaying history so the frontend can lock the
     // Composer immediately (otherwise loading=false and the user can double-send).
     if (log?.currentTurn?.active) {
-      out.push(`data: ${JSON.stringify({ type: "turn_active", turnId: log.currentTurn.turnId, turnStartedAt: log.currentTurn.startedAt })}\n\n`);
+      out.push(`data: ${JSON.stringify({ type: "turn_active", turnId: log.currentTurn.turnId, turnStartedAt: log.currentTurn.workStartedAt ?? log.currentTurn.startedAt })}\n\n`);
     }
 
     if (sess) {

@@ -925,3 +925,12 @@ describe("turn boundaries", () => {
     await expect(isTurnCancellationRequested("s_turn", "t_new")).resolves.toBe(false);
   });
 });
+
+it("preserves the adjusted timer on status polling and terminal replay", async () => {
+  const turn = { active: true, turnId: "t_pause", startedAt: 10_000, workStartedAt: 95_000, heartbeatAt: 99_000 };
+  redis.get.mockResolvedValue(JSON.stringify(turn));
+  redis.eval.mockResolvedValueOnce([1, 0]).mockResolvedValue(1);
+  await expect(getTurnStatusEnvelope("s_pause")).resolves.toMatchObject({ activeTurnStartedAt: 95_000 });
+  await endTurn("s_pause", { turnId: turn.turnId });
+  expect(JSON.parse(String(findFinalizeCall(turn.turnId)?.[9]))).toMatchObject({ turnStartedAt: 95_000, durationMs: 5000 });
+});
