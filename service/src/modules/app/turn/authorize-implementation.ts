@@ -24,7 +24,7 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
     studioBuildGraphRef,
   } = ctx;
   let { awaitingStudioCheckpoint } = ctx;
-  const { database: persistenceRequired, restoreAfterReload } = studioStorageRequirements({
+  const { database: persistenceRequired, restoreAfterReload, restoreBoard } = studioStorageRequirements({
     deliveryManifestText: existingDeliveryManifestText,
     firstBuild: !directPatchMode,
     userRequest: [ctx.params.message, ctx.approvedPlan?.clarifications].filter(Boolean).join("\n"),
@@ -146,6 +146,7 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
     ...ctx,
     persistenceRequired,
     restoreAfterReload,
+    restoreBoard,
     studioBuildGraph,
     shouldRunStudioImplementation,
     failStudioBuild,

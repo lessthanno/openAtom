@@ -184,5 +184,6 @@ it.each([true, false])("plans durable player progress before approval, including
   });
   expect(events.find(e => e.plan)?.plan?.summary).toContain("verify it resumes after reload");
   expect(plan.brief).toContain("separately for each player on the server");
+  expect(plan.summary).toContain("complete board, current score and best score");
   expect(plan.summary).not.toContain("no backend");
 });

@@ -317,7 +317,9 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
       buildSpec: [draft.summary, draft.brief].join("\n"),
     });
     if (!storage.database && !storage.restoreAfterReload) return draft;
-    const rule = storage.database
+    const rule = storage.restoreBoard
+      ? "Save the complete board, current score and best score separately for each player on the server after each move. Restore the same game and verify it resumes after reload."
+      : storage.database
       ? storage.restoreAfterReload
         ? "Save progress separately for each player on the server and verify it resumes after reload."
         : "Save user data on the server and verify it survives a reload."
@@ -326,6 +328,7 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
       const text = storage.database
         ? value.replace(/(?:,\s*)?\b(?:no (?:backend|database|persistence)(?: (?:needed|required))?|(?:client[- ]side|frontend|in-memory) only)\b|(?:无需|不需要)(?:后端|数据库)/gi, "").trim()
         : value;
+      if (storage.restoreBoard) return [text, rule].filter(Boolean).join("\n");
       return /(?:save|store|persist|保存|持久化).*(?:server|database|PGlite|服务端|数据库).*(?:reload|refresh|刷新)/is.test(text)
         ? text : [text, rule].filter(Boolean).join("\n");
     };

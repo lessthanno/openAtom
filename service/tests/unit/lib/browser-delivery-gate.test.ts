@@ -277,6 +277,16 @@ it("requires fresh browser interactions even when a previous persistence probe i
   expect((await test(true, false)).ok).toBe(false);
 });
 
+it("rejects a high-score-only proof even with valid database and reload checks", () => {
+  const requirements = { interaction: true, persistence: true, restoreAfterReload: true, restoreBoard: true, download: false };
+  const result = (restoredBoard?: boolean) => assessBrowserDeliveryEvidence(passingEvidence({
+    manifestFound: true, interactions: [{ name: "score", ok: true, restoredAfterReload: true, restoredBoard }],
+    persistence: [{ name: "save", ok: true }],
+  }), requirements);
+  expect(result().issues.join(" ")).toContain("restoreBoard");
+  expect(result(true).ok).toBe(true);
+});
+
 it("requires changed progress to survive a reload independently of ordinary interactions and database checks", () => {
   const required = { interaction: true, persistence: true, restoreAfterReload: true, download: false };
   const proof = { manifestFound: true, persistence: [{ name: "write-read", ok: true }] };

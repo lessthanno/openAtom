@@ -143,6 +143,56 @@ async function readProgress(page, selector) {
     ])));
 }
 
+// Read the whole position independently of the single selector the model picked.
+// Nothing from this snapshot or the anonymous player key is sent back in evidence.
+async function readBoard(page) {
+  const snapshot = await page.evaluate(() => {
+    const visible = selector => [...document.querySelectorAll(selector)]
+      .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden")
+      .map(el => el.innerText.trim());
+    return {
+      cells: visible("[data-resume-cell]"),
+      current: visible("[data-resume-score]")[0],
+      best: visible("[data-resume-best]")[0],
+    };
+  });
+  const { cells, current, best } = snapshot;
+  if (cells.length < 4 || !Number.isInteger(Math.sqrt(cells.length)) ||
+      !cells.every(value => /^\d*$/.test(value)) || !/^\d+$/.test(current) || !/^\d+$/.test(best)) {
+    throw new Error("Mark every visible cell in grid order with data-resume-cell and the numeric scores with data-resume-score and data-resume-best.");
+  }
+  return snapshot;
+}
+
+async function verifyBoardReadback(page, origin, expected) {
+  const player = await page.evaluate(() => localStorage.getItem("playerId"));
+  if (!player) throw new Error("A stable random playerId in localStorage is required to resume a saved game.");
+  // A separate read-only client cannot see local saves, pending writes or IndexedDB.
+  const reader = await page.context().browser().newContext({
+    serviceWorkers: "block",
+    storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: "playerId", value: player }] }] },
+  });
+  try {
+    const fresh = await reader.newPage();
+    let read = false;
+    await fresh.route("**/*", route => {
+      const request = route.request();
+      return new URL(request.url()).origin === origin && ["GET", "HEAD"].includes(request.method())
+        ? route.continue() : route.abort();
+    });
+    fresh.on("response", response => {
+      if (response.ok() && new URL(response.url()).pathname.startsWith("/api/") &&
+          ["fetch", "xhr"].includes(response.request().resourceType())) read = true;
+    });
+    await resetPage(fresh, origin);
+    if (!read || JSON.stringify(await readBoard(fresh)) !== JSON.stringify(expected)) {
+      throw new Error("Fresh server read did not restore the exact board and both scores with just playerId. Save every move and finish pending writes.");
+    }
+  } finally {
+    await reader.close();
+  }
+}
+
 async function runInteractionStep(page, rawStep, token) {
   const step = replaceToken(rawStep, token);
   if (!step?.action || !step?.selector) throw new Error("each interaction step requires action and selector");
@@ -338,9 +388,13 @@ try {
         await resetPage(page, origin);
         const verifyProgress = probe?.restoreAfterReload === true;
         const selector = verifyProgress ? replaceToken(probe.expect?.selector, token) : undefined;
-        const initial = verifyProgress ? await readProgress(page, selector) : null;
+        const verifyBoard = verifyProgress && probe.restoreBoard === true;
+        const initial = verifyBoard ? await readBoard(page) : verifyProgress ? await readProgress(page, selector) : null;
         if (Array.isArray(probe?.steps) && probe.steps.length > 0) {
-          for (const step of probe.steps) await runInteractionStep(page, step, token);
+          for (const step of probe.steps) {
+            await runInteractionStep(page, step, token);
+            if (verifyBoard) await waitForWrites();
+          }
         } else {
           if (!probe?.selector) throw new Error("selector or non-empty steps are required");
           await runInteractionStep(page, { action: "click", selector: probe.selector }, token);
@@ -348,12 +402,22 @@ try {
         await assertInteractionExpectation(page, probe.expect, token);
         await waitForWrites();
         if (verifyProgress) {
-          const changed = await readProgress(page, selector);
+          const changed = verifyBoard ? await readBoard(page) : await readProgress(page, selector);
+          if (verifyBoard && (JSON.stringify(initial.cells) === JSON.stringify(changed.cells) ||
+              Number(changed.current) <= 0 || Number(changed.best) < Number(changed.current))) {
+            throw new Error("Move tiles and score before reload. Use multiple arrow directions, not just a best score change.");
+          }
           if (initial === changed) throw new Error("No visible progress changed. Choose a stable region showing the new state, not a static heading.");
           await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
           await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
           await assertInteractionExpectation(page, probe.expect, token);
-          if (await readProgress(page, selector) !== changed) throw new Error("Visible progress reset after reload. Restore stored state before writing defaults.");
+          if (verifyBoard) {
+            if (JSON.stringify(await readBoard(page)) !== JSON.stringify(changed)) throw new Error("Board or scores reset on reload.");
+            await verifyBoardReadback(page, origin, changed);
+            result.restoredBoard = true;
+          } else if (await readProgress(page, selector) !== changed) {
+            throw new Error("Visible progress reset after reload. Restore stored state before writing defaults.");
+          }
           result.restoredAfterReload = true;
         }
         result.ok = true;

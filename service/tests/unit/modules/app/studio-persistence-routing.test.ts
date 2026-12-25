@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildStudioImplementationPrompt, buildStudioRepairPrompt } from "@/modules/app/studio-implementation-prompts";
+import { buildStudioImplementationPrompt, buildStudioRepairPrompt, nextStudioImplementationPrompt } from "@/modules/app/studio-implementation-prompts";
 import { deliveryManifestRequiresPersistence, requiresStudioPersistence, studioStorageRequirements } from "@/modules/app/studio-persistence-routing";
 
 describe("Studio persistence capability routing", () => {
@@ -110,6 +110,25 @@ describe("first build defaults", () => {
   it.each(["A static website", "做个静态官网", "做个涂鸦板，不要保存数据", "Make a landing page"])("does not invent records for %s", userRequest => {
     expect(studioStorageRequirements({ firstBuild: true, userRequest, buildSpec: "" }).database).toBe(false);
   });
+  it.each(["生成一个可玩的 React 数字合并游戏，支持方向键、合并计分和重新开始", "做一个 2048", "生成一个可玩的 React 2048 游戏，支持方向键、合并计分和重新开始", "Make a number merging game"])("requires a real saved board on the first turn: %s", userRequest => {
+    const storage = studioStorageRequirements({ firstBuild: true, userRequest, buildSpec: "Single page, no backend needed." });
+    expect(storage).toEqual({ database: true, restoreAfterReload: true, restoreBoard: true });
+    for (const issues of [["No workspace progress"], ["Score missing"]]) {
+      expect(nextStudioImplementationPrompt({ issues, userRequest, restoreBoard: storage.restoreBoard })).toContain('"restoreBoard":true');
+    }
+    expect(buildStudioImplementationPrompt({
+      ...storage, persistenceRequired: storage.database, userMessage: userRequest, lastImplSummary: "",
+      messageForClaude: userRequest, directPatchMode: false, isBugFixIteration: false, implementationContext: "",
+    })).toContain("data-resume-cell");
+  });
+  it("carries the board proof to later edits without upgrading unrelated games", () => {
+    const deliveryManifestText = JSON.stringify({ interactions: [{ restoreBoard: true, restoreAfterReload: true }] });
+    expect(studioStorageRequirements({ userRequest: "Change title", buildSpec: "", deliveryManifestText }).restoreBoard).toBe(true);
+    for (const userRequest of ["做个2048，不要保存进度", "Make a static page for 2048", "Build local-only 2048", "Make a calculator"]) {
+      expect(studioStorageRequirements({ firstBuild: true, userRequest, buildSpec: "" }).restoreBoard).toBeFalsy();
+    }
+    expect(studioStorageRequirements({ firstBuild: true, userRequest: "Create a landing page for my shop, save orders in a database", buildSpec: "" }).database).toBe(true);
+  });
   it("does not treat a short follow-up as an app creation", () => {
     expect(studioStorageRequirements({ firstBuild: false, userRequest: "Change a label", buildSpec: "" }).database).toBe(false);
   });
@@ -123,7 +142,6 @@ describe("same-device progress", () => {
     "Build a single-player puzzle game. Persist the board and score.",
     "创建一个学习应用，保存答题进度",
     "Make a quiz with ten questions",
-    "生成一个可玩的 React 数字合并游戏，支持方向键、合并计分和重新开始",
   ])("requires server persistence and a real reload check for %s", userRequest => {
     expect(studioStorageRequirements({ userRequest, buildSpec: "Single-page, no backend needed." })).toEqual({ database: true, restoreAfterReload: true });
   });

@@ -12,6 +12,12 @@ const PROGRESS_CONTRACT =
   "Save user work by default unless explicitly opted out. Save player progress through the app API, scoped to each player, with explicit local-only storage as an exception. Restore validated state before the first save. Never PUT on mount or after a read alone. Persist actual player actions, keep a local pending save before network I/O and retry after reconnect. Keep anonymous player IDs stable and random. A versioned app-specific localStorage entry can keep the ID and pending writes. Never overwrite a saved game with initial state when a read fails. Handle blocked storage and malformed values safely. " +
   "For single-player games save the board, current score and high score after moves. New Game preserves the high score unless explicitly cleared. Keep shared records on the server.";
 
+const BOARD_CONTRACT = [
+  "MANDATORY first delivery: save every valid move to PGlite through the API. Restore the full board, current and best scores, and game-over state before enabling moves. Saving only a high score fails. Use a stable random playerId in localStorage under key playerId. Keep pending writes separate, drain the latest on acknowledgement, and reject stale updates. Never save on initial load or compute random moves in React state updaters.",
+  "Mark each visible grid cell (including empty cells) in fixed row-major order with data-resume-cell. Put data-resume-score and data-resume-best on the two visible numeric values without labels. Render numeric text for tiles.",
+  'In .atoms-delivery.json mark ONE interaction "restoreAfterReload":true,"restoreBoard":true. Use steps to press ArrowLeft, ArrowUp, ArrowRight, ArrowDown twice in sequence on main to score, then expect.selector targeting the board. The verifier checks every cell and both scores, and reloads with only playerId left in browser storage. Also include the real API persistence probe.',
+].join(" ");
+
 const BROWSER_CONTRACT = [
   "Wrap the visible app content in <main>. Hydrate with identical initial markup on server and client. Read browser storage after mount and wait for that read before saving.",
   'For interactive apps, write .atoms-delivery.json in the workspace root during implementation, before your summary. Use numeric version 1. Example shape only: {"version":1,"interactions":[{"name":"add","steps":[{"action":"click","selector":"[data-testid=add]"}],"expect":{"selector":"[data-testid=count]","textIncludes":"1"}}]}.',
@@ -112,10 +118,11 @@ export function buildStudioRepairPrompt(args: { issues: readonly string[]; userR
     "### User target", target].join("\n");
 }
 
-export function nextStudioImplementationPrompt(args: { issues: readonly string[]; userRequest: string }): string {
-  return isStudioMutationOnlyFailure(args.issues)
+export function nextStudioImplementationPrompt(args: { issues: readonly string[]; userRequest: string; restoreBoard?: boolean }): string {
+  const prompt = isStudioMutationOnlyFailure(args.issues)
     ? buildStudioApplyUserChangePrompt({ userRequest: args.userRequest })
     : buildStudioRepairPrompt({ issues: args.issues, userRequest: args.userRequest });
+  return args.restoreBoard ? BOARD_CONTRACT + "\n" + prompt : prompt;
 }
 
 export function buildStudioImplementationPrompt(args: {
@@ -123,6 +130,7 @@ export function buildStudioImplementationPrompt(args: {
   lastImplSummary: string;
   persistenceRequired: boolean;
   restoreAfterReload?: boolean;
+  restoreBoard?: boolean;
   directPatchMode: boolean;
   isBugFixIteration: boolean;
   messageForClaude: string;
@@ -143,7 +151,7 @@ export function buildStudioImplementationPrompt(args: {
       "The platform validates the edit. After Edit succeeds, briefly report the change in the user's language. Request: " + request,
     ].join("\n");
   }
-  const progress = (args.restoreAfterReload ? "REQUIRED: Preserve user progress and prove it with restoreAfterReload. " : "") + PROGRESS_CONTRACT;
+  const progress = (args.restoreAfterReload ? "REQUIRED: Preserve user progress and prove it with restoreAfterReload. " : "") + PROGRESS_CONTRACT + (args.restoreBoard ? "\n" + BOARD_CONTRACT : "");
   if (args.legacyNext) {
     return [
       "Patch the existing Next.js App Router project in /home/user/app in place. Inspect the affected files, then apply the requested change with Edit. Do not scaffold or migrate the project.",

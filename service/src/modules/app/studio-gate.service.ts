@@ -21,6 +21,7 @@ function describePassedProbes(kind: string, probes: ReadonlyArray<{ name: string
 export type ProbePair = {
   collectCover?: boolean;
   restoreAfterReload?: boolean;
+  restoreBoard?: boolean;
   previousPersistence?: BrowserDeliveryEvidence["persistence"];
   proof?: {
     persistenceOnly?: boolean;
@@ -236,6 +237,7 @@ export class StudioGateService {
       );
       const requirements = detectBrowserDeliveryRequirements(sourceByPath);
       if (pair?.restoreAfterReload) requirements.restoreAfterReload = true;
+      if (pair?.restoreBoard) requirements.restoreBoard = true;
       let delivery: Awaited<ReturnType<typeof runBrowserDeliveryGate>> | null = null;
       const proof = pair?.proof;
       if (pair) delete pair.proof;

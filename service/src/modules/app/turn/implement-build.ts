@@ -81,6 +81,7 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
     lastImplSummary,
     persistenceRequired,
     restoreAfterReload: ctx.restoreAfterReload,
+    restoreBoard: ctx.restoreBoard,
     directPatchMode,
     isBugFixIteration,
     messageForClaude,

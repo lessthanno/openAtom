@@ -82,7 +82,7 @@ export function createRepairLoop(
       const afterSnapshot = await measure("verify-snapshot", () => captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir));
       const fileDiff = diffWorkspaceSnapshots(repairBeforeSnapshot, afterSnapshot);
       let candidate: VerifiedDatabase | undefined;
-      const probes: ProbePair | undefined = repairCheckpoint.gates.some(g => g.required && g.gate === "browser") ? { collectCover: true, restoreAfterReload: ctx.restoreAfterReload } : undefined;
+      const probes: ProbePair | undefined = repairCheckpoint.gates.some(g => g.required && g.gate === "browser") ? { collectCover: true, restoreAfterReload: ctx.restoreAfterReload, restoreBoard: ctx.restoreBoard } : undefined;
       if (synced && probes && activeSession.buildSessionId === durableStudioBuildSessionId) {
         const prior = await priorPersistence(activeSession, studioExecutionId, repairBeforeSnapshot, afterSnapshot);
         if (prior && await installationId(workspace.sandbox, activeSession.workDir) === activeSession.syncedDependencyFingerprint) {
@@ -214,7 +214,7 @@ export function createRepairLoop(
         occurredAt: Date.now(),
       });
       lastIssues = verification.issues;
-      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: ctx.implementationRequest });
+      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: ctx.implementationRequest, restoreBoard: ctx.restoreBoard });
       emit.log(
         "⚠ Restored source still has deterministic verification issues. Starting a focused repair.\n" +
           verification.issues.map((issue) => `- ${issue}`).join("\n") +
@@ -402,7 +402,7 @@ export function createRepairLoop(
           "\n"
       );
 
-      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: ctx.implementationRequest });
+      currentPrompt = nextStudioImplementationPrompt({ issues: verification.issues, userRequest: ctx.implementationRequest, restoreBoard: ctx.restoreBoard });
     }
 
     const reason = attempt >= STUDIO_IMPL_MAX_ATTEMPTS ? `after ${attempt} implementation attempts` : "before the build deadline";

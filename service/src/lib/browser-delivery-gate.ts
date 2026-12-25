@@ -4,6 +4,7 @@ export const BROWSER_DELIVERY_RUNNER_PATH = "/home/user/.atoms/browser-delivery-
 export type BrowserDeliveryRequirements = {
   interaction: boolean;
   restoreAfterReload?: boolean;
+  restoreBoard?: boolean;
   persistence: boolean;
   download: boolean;
 };
@@ -13,6 +14,7 @@ export type BrowserDeliveryProbeResult = {
   ok: boolean;
   detail?: string;
   restoredAfterReload?: boolean;
+  restoredBoard?: boolean;
   filename?: string;
   bytes?: number;
 };
@@ -116,6 +118,9 @@ export function assessBrowserDeliveryEvidence(evidence: BrowserDeliveryEvidence,
   }
   if (requirements.restoreAfterReload && !evidence.interactions.some(p => p.ok && p.restoredAfterReload === true)) {
     issues.push("Missing proof of saved progress. Set restoreAfterReload:true on an interaction that changes a visible state, then restores that same state on reload.");
+  }
+  if (requirements.restoreBoard && !evidence.interactions.some(p => p.ok && p.restoredAfterReload && p.restoredBoard)) {
+    issues.push("Missing full board recovery. Set restoreBoard:true and restoreAfterReload:true on the same scoring interaction. Restore all cells and both scores from the server, not only a high score.");
   }
   if (requirements.persistence && !evidence.persistence.some((probe) => probe.ok)) {
     issues.push("The generated app mutates user data but has no passing persistence probe covering write, refresh, read, and cleanup.");
