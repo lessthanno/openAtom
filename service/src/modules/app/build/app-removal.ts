@@ -2,7 +2,7 @@ import type { AuthUser } from "@/common/guards/auth.guard";
 import { AppRuntimeError, loadAppRuntimeEnv } from "@/lib/app-runtime";
 import { deleteSession, getSession, markSessionStateIfCurrent } from "@/lib/e2b-sessions";
 import { getRuntimeRedis } from "@/lib/runtime-redis";
-import { getActiveTurn } from "@/lib/session-events";
+import { getActiveTurn, requestTurnCancellation } from "@/lib/session-events";
 import { BadRequestException, HttpException, NotFoundException } from "@nestjs/common";
 import { Sandbox } from "e2b";
 import { type AppBuildResources } from "./resources";
@@ -85,6 +85,10 @@ export async function killRuntimeForAppDelete(
   skipped?: boolean;
   error?: string;
 }> {
+  // Planning can hold a build slot before the sandbox session exists.
+  // Signal only this turn. The producer releases its own lease in finally.
+  const active = await getActiveTurn(sessionId);
+  if (active) await requestTurnCancellation(sessionId, active.turnId);
   const session = await getSession(sessionId).catch(() => null);
   if (!session) return { sessionId, killed: false, skipped: true };
 

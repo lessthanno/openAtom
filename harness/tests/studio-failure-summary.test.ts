@@ -9,6 +9,14 @@ import {
 } from "../src/studio/failure-summary";
 
 describe("buildStudioFailureSummary", () => {
+  it("distinguishes compiler diagnostics from failed interactions without echoing source", () => {
+    const reason = "Render verification did not pass. TypeScript check failed: backend/src/routes.ts(11,3): error TS2339: private-field";
+    const summary = buildStudioFailureSummary(reason);
+    expect(summary).toContain("TypeScript check failed (TS2339)");
+    expect(summary).toContain("backend");
+    expect(summary).not.toMatch(/routes|private-field|interaction/);
+    expect(isStudioVerificationIssue(summary)).toBe(true);
+  });
   it("classifies an E2B interruption without exposing internal diagnostics", () => {
     const summary = buildStudioFailureSummary("E2B sandbox exited at internal-host with token=secret", "English");
     expect(summary).toContain("build environment stopped");

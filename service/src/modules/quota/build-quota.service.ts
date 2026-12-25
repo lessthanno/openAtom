@@ -53,7 +53,8 @@ export class BuildQuotaService {
 
   constructor(@Inject(RedisClient) private readonly redis: Redis) {}
 
-  async usage(userId: string): Promise<BuildQuotaUsage> {
+  async usage(userId: string): Promise<BuildQuotaUsage | null> {
+    if (!this.limits.generationLimitsEnabled) return null;
     const day = quotaDay(new Date());
     const [mine, all] = await this.redis.mget(this.visitorKey(day, userId), this.globalKey(day));
     const usedToday = Number(mine ?? 0);
@@ -62,7 +63,8 @@ export class BuildQuotaService {
     return { usedToday, dailyLimit, remainingToday };
   }
 
-  async reserve(userId: string): Promise<BuildQuotaReservation> {
+  async reserve(userId: string): Promise<BuildQuotaReservation | null> {
+    if (!this.limits.generationLimitsEnabled) return null;
     const day = quotaDay(new Date());
     const visitorKey = this.visitorKey(day, userId);
     const globalKey = this.globalKey(day);

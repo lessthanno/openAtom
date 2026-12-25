@@ -349,6 +349,22 @@ async function collectPostWriteDiagnostics(sandbox: Sandbox, session: SessionRec
   if (!/\.(?:[cm]?[jt]sx?|json|css)$/.test(filePath)) return "";
 
   const relativePath = filePath.slice(session.workDir.length + 1);
+  // The dev server transpiles routes without checking types. Return diagnostics
+  // to the current edit, even on the last repair pass. The final gate still runs.
+  if (/^backend\/src\/.*\.tsx?$/.test(relativePath)) {
+    try {
+      const check = await sandbox.commands.run(
+        "if [ -x node_modules/.bin/tsc ]; then node_modules/.bin/tsc --noEmit --pretty false 2>&1 || true; fi",
+        { cwd: session.workDir, timeoutMs: 10_000, requestTimeoutMs: 12_000 }
+      );
+      const errors = (check.stdout || "").split("\n")
+        .filter(line => line.startsWith(relativePath + "(") && /error TS\d+:/.test(line))
+        .slice(0, 4).map(line => line.slice(0, 300));
+      if (errors.length) return "\nFix these TypeScript errors before finishing:\n" + errors.join("\n");
+    } catch {
+      // Fall through to the existing runtime check if the compiler is unavailable.
+    }
+  }
   const shouldProbeHome =
     /^app\/(?:page|layout)\.tsx$/.test(relativePath) ||
     /^app\/.*\/page\.tsx$/.test(relativePath) ||

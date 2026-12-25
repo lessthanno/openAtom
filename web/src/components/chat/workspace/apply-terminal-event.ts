@@ -94,8 +94,10 @@ export function applyTerminalEvent(
     }
     dispatchLifecycle({ type: "turn-terminal", turnId: terminalTurnId, status });
     const hadVerifiedPreviewBeforeTurn = turnHadVerifiedPreviewRef.current.get(terminalTurnId);
+    const displayedApp = verificationIssue && previewReadyRef.current && isHttpUrl(iframeUrlRef.current) &&
+      state.displayedPreviewUrlRef.current === iframeUrlRef.current;
     if (verificationIssue) {
-      const retained = hadVerifiedPreviewBeforeTurn && state.displayedPreviewUrlRef.current === iframeUrlRef.current;
+      const retained = displayedApp || (hadVerifiedPreviewBeforeTurn && state.displayedPreviewUrlRef.current === iframeUrlRef.current);
       raiseStudioProblem(
         createLocalStudioProblem({
           code: "PREVIEW_VERIFICATION_INCOMPLETE",
@@ -189,7 +191,7 @@ export function applyTerminalEvent(
     if (hadVerifiedPreviewBeforeTurn === false && status === "completed" && source?.kind === "snapshot" && iframeUrlRef.current !== "/") {
       state.setPreviewVersion((version) => version + 1);
     }
-    if (hadVerifiedPreviewBeforeTurn !== undefined && shouldHidePreviewAfterTerminalFailure({ failed: terminalFailed, hadVerifiedPreviewBeforeTurn })) {
+    if (!displayedApp && hadVerifiedPreviewBeforeTurn !== undefined && shouldHidePreviewAfterTerminalFailure({ failed: terminalFailed, hadVerifiedPreviewBeforeTurn })) {
       // A fresh E2B runtime starts with a neutral scaffold. If the model
       // fails before writing user source, never promote that scaffold into
       // the product Preview after the terminal event.

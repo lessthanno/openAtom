@@ -201,7 +201,7 @@ export function useSendPrompt(
             ...studioProblem,
             owner: "transport",
             surface: "composer",
-            action: "retry-turn",
+            action: studioProblem.action === "none" ? "none" : "retry-turn",
           });
           return;
         }

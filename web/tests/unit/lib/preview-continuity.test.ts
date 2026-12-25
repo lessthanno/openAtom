@@ -49,6 +49,14 @@ function fixture(previous: boolean) {
 }
 
 describe("preview continuity", () => {
+  it("keeps a first build already on screen when verification fails", () => {
+    const { state, fail } = fixture(true);
+    state.turnHadVerifiedPreviewRef.current.set("t", false);
+    fail();
+    expect(state.setIframeUrl).not.toHaveBeenCalled();
+    expect(state.raiseStudioProblem.mock.calls[0]![0].message).toContain("unverified");
+    expect(state.lastBuildTerminalRef.current).toBe("failed");
+  });
   it("waits for the initial status probe without flashing Preview unavailable after success", () => {
     const { state, complete } = fixture(false);
     state.iframeUrlRef.current = "/";

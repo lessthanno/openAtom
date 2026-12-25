@@ -98,7 +98,7 @@ export function useSessionState(state: WebStudioProps & { initialTab: StudioEdit
   const retryableProblem =
     pageProblem?.action === "reload" || pageProblem?.action === "retry-turn"
       ? pageProblem
-      : lifecycleView.conversationProblem?.action === "retry-turn"
+      : !pageProblem && lifecycleView.conversationProblem?.action === "retry-turn"
         ? lifecycleView.conversationProblem
         : undefined;
   const error = pageProblem?.message ? localizeLegacyStudioChromeCopy(pageProblem.message) : null;

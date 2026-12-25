@@ -6,7 +6,7 @@
 export const BASE_PATH = "";
 export const VISITOR_TOKEN_STORAGE = "atoms_visitor_token";
 
-export type VisitorQuota = { usedToday: number; dailyLimit: number; remainingToday: number };
+export type VisitorQuota = { usedToday: number; dailyLimit: number; remainingToday: number } | null;
 
 export function withBasePath(path: string): string {
   return path.startsWith("/") || /^https?:\/\//i.test(path) ? path : `/${path}`;

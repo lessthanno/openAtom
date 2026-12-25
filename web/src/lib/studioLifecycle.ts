@@ -282,7 +282,7 @@ export function studioProblemFromApiFailure(input: ApiFailureInput): StudioProbl
     owner: "agent",
     surface: "conversation",
     state: "active",
-    action: "retry-turn",
+    action: code === "DAILY_LIMIT_REACHED" || code === "SITE_DAILY_LIMIT_REACHED" ? "none" : "retry-turn",
     title: "Request interrupted",
     message: input.message,
     attemptId: input.attemptId,

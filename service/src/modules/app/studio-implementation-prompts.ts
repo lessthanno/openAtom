@@ -11,6 +11,8 @@ const COPY_EDIT_SCOPE =
 const BROWSER_CONTRACT = [
   "Wrap the visible app content in <main>. Hydrate with identical initial markup on server and client. Read browser storage after mount and wait for that read before saving.",
   'For interactive apps, write .atoms-delivery.json in the workspace root during implementation, before your summary. Use numeric version 1. Example shape only: {"version":1,"interactions":[{"name":"add","steps":[{"action":"click","selector":"[data-testid=add]"}],"expect":{"selector":"[data-testid=count]","textIncludes":"1"}}]}.',
+  'For persistent apps include top-level "persistence":[{"write":{"method":"POST","url":"/api/items","body":{"name":"{{probeToken}}"}},"read":{"url":"/api/items"},"cleanup":{"method":"DELETE","url":"/api/items/{{probeToken}}"}}]. Adapt all fields and paths to real routes. Only the exact token is substituted, never a returned ID. Never delete unrelated rows.',
+  "Validate request bodies before accessing properties. Avoid a bare {} fallback union on JSON parse failure. Return 400 for invalid input. After backend changes fix all tsc --noEmit errors before finishing.",
   "Page reloads do not clear database rows from earlier probes. For deletion, create a unique row with {{probeToken}}, target only that row, and assert both expect.selector (a visible persistent UI anchor) and expect.hiddenSelector (the exact removed row containing {{probeToken}}). Never assume the entire list becomes empty.",
   "Use the app’s actual selectors and expected changed state. Preserve required persistence and download probes. Do not substitute test plans, scripts or a different JSON schema.",
 ].join("\n");
@@ -97,9 +99,9 @@ export function buildStudioRepairPrompt(args: { issues: readonly string[]; userR
     "The delivery schema supports an ordered non-empty `steps` list with click, fill, select, check, and press actions. If a control requires prior state, establish that state inside the same probe before using the control.",
     "Never remove disabled guards, validation, accessibility, or requested product behavior merely to make a probe pass; fix the probe evidence instead.",
     "",
-    BROWSER_CONTRACT,
     "### Blocking verification failures",
     ...args.issues.slice(0, 12).map((issue) => `- ${compactStudioPromptText(issue, 240)}`),
+    BROWSER_CONTRACT,
     "",
     COPY_EDIT_SCOPE,
     "### User target",

@@ -28,7 +28,7 @@ const STUDIO_SID_CREATE_ATTEMPTS = 8;
 
 @Injectable()
 export class SessionService {
-  private readonly sessionLimit = loadStudioLimits().sessionsPerVisitor;
+  private readonly limits = loadStudioLimits();
 
   constructor(private readonly repo: SessionRepository) {}
 
@@ -49,12 +49,14 @@ export class SessionService {
   }
 
   private async assertCanCreateBuildSession(user: AuthUser): Promise<void> {
+    if (!this.limits.generationLimitsEnabled) return;
     const current = await this.repo.countActiveAppSlotsForUser(user.id);
-    if (current < this.sessionLimit) return;
+    const limit = this.limits.sessionsPerVisitor;
+    if (current < limit) return;
     throw new BadRequestException({
       code: "SESSION_LIMIT_REACHED",
-      message: `You can keep at most ${this.sessionLimit} projects. Delete one before creating another.`,
-      limit: this.sessionLimit,
+      message: `You can keep at most ${limit} projects. Delete one before creating another.`,
+      limit,
       current,
     });
   }

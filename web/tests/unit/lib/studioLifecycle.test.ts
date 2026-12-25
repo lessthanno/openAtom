@@ -12,6 +12,9 @@ import {
 import type { ChatMessage } from "@/lib/types";
 
 describe("Studio lifecycle state", () => {
+  it.each(["DAILY_LIMIT_REACHED", "SITE_DAILY_LIMIT_REACHED", "BUILD_QUEUE_FULL"])("handles admission retry for %s", code => {
+    expect(studioProblemFromApiFailure({ code, message: "Limit" }).action).toBe(code === "BUILD_QUEUE_FULL" ? "retry-turn" : "none");
+  });
   it("keeps Preview recovery failures off the Agent conversation", () => {
     const initial = reduceStudioLifecycle(createStudioLifecycleState(), {
       type: "attempt-accepted",

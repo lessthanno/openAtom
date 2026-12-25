@@ -3,7 +3,7 @@ export type StudioFailureLanguage = "Chinese" | "English" | "zh" | "en";
 const SOURCE_RECOVERY_FAILED = /source snapshot restore failed|no snapshot or valid owner-bound checkpoint|no durable source snapshot|failed to restore source/i;
 
 const STUDIO_VERIFICATION_INCOMPLETE_RE =
-  /verification|checkpoint|gate failed|verified renderable app|render verification|completion gate|deterministic|completion verification failed|database gate failed|failed to produce a verified renderable app|preview not ready|未通过交互与页面渲染验证|应用检查未通过/i;
+  /typeScript check failed|verification|checkpoint|gate failed|verified renderable app|render verification|completion gate|deterministic|completion verification failed|database gate failed|failed to produce a verified renderable app|preview not ready|未通过交互与页面渲染验证|应用检查未通过/i;
 
 const STUDIO_NO_SOURCE_CHANGE_RE = /no current-turn source changes|no workspace progress|did not apply the requested source change|没有应用用户要求的源码修改/i;
 
@@ -68,6 +68,11 @@ export function buildStudioFailureSummary(error: string | undefined, _language: 
   }
   if (/^QUOTA_INSUFFICIENT$|out of credit/i.test(normalized)) {
     return "The model service is out of credit. Your saved work is preserved.";
+  }
+  if (/TypeScript check failed/i.test(normalized)) {
+    const code = normalized.match(/error (TS\d{4,5}):/i)?.[1];
+    const location = /backend\/src\//.test(normalized) ? "backend " : /frontend\/src\//.test(normalized) ? "frontend " : "";
+    return `TypeScript check failed${code ? " (" + code + ")" : ""}. The preview can run even with type errors. Retry to fix the ${location}code and verify the app.`;
   }
   if (/Scaffold marker on <html>/i.test(normalized)) {
     return "Render verification failed because the starter marker remains in app/layout.tsx. Retry to repair the layout and verify the app before saving the app.";

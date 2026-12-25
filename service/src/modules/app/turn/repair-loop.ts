@@ -382,6 +382,7 @@ export function createRepairLoop(
         occurredAt: Date.now(),
       });
       lastIssues = verification.issues;
+      if (attempt >= STUDIO_IMPL_MAX_ATTEMPTS || Date.now() >= verificationDeadlineMs) break;
       const issueSignature = [...verification.issues].sort().join("\n");
       const failedWorkspaceId = await captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir)
         .then((snapshot) => snapshot.id)

@@ -76,3 +76,16 @@ it("keeps read-only preview checks and compilation available", () => {
   checkPreviewCommand("curl -sS -o /tmp/p.html -w '%{http_code}' http://localhost:3000/");
   checkPreviewCommand("npx tsc --noEmit");
 });
+
+it("returns route type errors during the edit before consuming another repair attempt", async () => {
+  const sandbox = {
+    files: { read: async () => "before", write: async () => {} },
+    commands: { run: async (cmd: string) => ({ stdout: cmd.includes("tsc --noEmit")
+      ? "backend/src/routes.ts(33,24): error TS2339: missing field\nfrontend/src/App.tsx(1,1): error TS2322: unrelated" : "" }) },
+  };
+  const output = await dispatchStudioSandboxTool(sandbox as never, {workDir: "/home/user/app"} as never, "Edit", {
+    file_path: "/home/user/app/backend/src/routes.ts", old_string: "before", new_string: "after",
+  });
+  expect(output).toContain("TS2339");
+  expect(output).not.toContain("unrelated");
+});

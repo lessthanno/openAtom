@@ -117,6 +117,7 @@ function publicReason(message: string) {
 }
 
 function failureLabel(message: string, title: string) {
+  if (/^TypeScript check failed/i.test(message)) return "TypeScript check failed";
   if (/^Browser (?:verification|check) failed/i.test(message)) return "Browser check failed";
   if (/^Render verification failed/i.test(message)) return "Render check failed";
   if (/^The execution connection timed out/i.test(message)) return "Connection interrupted";
