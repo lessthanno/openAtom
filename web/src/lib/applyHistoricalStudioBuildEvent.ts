@@ -5,7 +5,6 @@ import {
   normalizeStudioToolOutput,
   parseStudioProgressActivity,
   resolveStudioUiLanguage,
-  sanitizeStudioActivityNarration,
 } from "@/lib/studioActivityTimeline";
 import { shouldRenderStudioAgentActivity } from "@/lib/studioSendState";
 import {
@@ -99,9 +98,9 @@ export function applyHistoricalStudioBuildEvent(
     }
     const historicalContent =
       eventType === "agent_speak" && shouldRenderStudioAgentActivity(j.agentKey) && typeof j.content === "string"
-        ? sanitizeStudioActivityNarration(sanitizeAgentSpeakChunk(j.content))
+        ? sanitizeAgentSpeakChunk(j.content)
         : j.content && !eventType
-          ? sanitizeStudioActivityNarration(j.content)
+          ? j.content
           : "";
     if (historicalContent) {
       patchAgentMsg(

@@ -155,6 +155,7 @@ export interface ChatMessage {
         content: string;
         /** Last SSE sequence merged into this paragraph. Its id stays stable. */
         throughEventId?: number;
+        suppressUntilParagraph?: boolean;
       }
     | {
         id: string;

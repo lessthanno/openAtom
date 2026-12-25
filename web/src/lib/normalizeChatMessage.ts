@@ -57,12 +57,13 @@ export function normalizeChatMessage(message: unknown): ChatMsg | null {
           if (!event || typeof event !== "object") return null;
           const item = event as Record<string, unknown>;
           if (typeof item.id !== "string" || !item.id) return null;
-          if (item.kind === "text" && typeof item.content === "string" && item.content.trim()) {
+          if (item.kind === "text" && typeof item.content === "string" && (item.content.trim() || item.suppressUntilParagraph === true)) {
             const content = sanitizeStudioActivityNarration(repairLegacyStudioNarration(item.content));
-            if (!content) return null;
+            if (!content && item.suppressUntilParagraph !== true) return null;
             const through = item.throughEventId;
             return {
               id: item.id, kind: "text", content,
+              ...(item.suppressUntilParagraph === true && { suppressUntilParagraph: true }),
               ...(typeof through === "number" && Number.isSafeInteger(through) && through >= 0 ? { throughEventId: through } : {}),
             };
           }

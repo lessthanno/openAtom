@@ -23,7 +23,7 @@ function finiteRevision(value: unknown): number | null {
  * content field remains available to older persisted histories. */
 
 export function projectStudioTextChunk(message: ChatMessage, chunk: StudioProjectedTextChunk): ChatMessage {
-  const text = sanitizeStudioActivityNarration(chunk.content);
+  const text = chunk.content;
   if (!text || /<\/?(?:function_calls|tool_call|thinking|think|reasoning)\b/i.test(text)) return message;
   const sequence = Number(/^text:event-(\d+)$/.exec(chunk.activityId)?.[1]);
   const ordered = Number.isSafeInteger(sequence);
@@ -40,6 +40,27 @@ export function projectStudioTextChunk(message: ChatMessage, chunk: StudioProjec
   })) return message;
 
   const isReplay = chunk.isReplay && !ordered;
+  // Decide on the assembled paragraph, not each token. Keep only the public
+  // prefix and a continuation flag, never the rejected text in saved history.
+  const tail = previous.at(-1);
+  const row = tail?.kind === "text" ? tail : undefined;
+  const prefix = row?.content ?? "";
+  const paragraphs = (row?.suppressUntilParagraph ? text : prefix + text).split(/\r?\n[ \t]*\r?\n/);
+  const visible = paragraphs.map((part, index) =>
+    index === 0 && row?.suppressUntilParagraph ? "" : sanitizeStudioActivityNarration(part));
+  const suppressed = !!row?.suppressUntilParagraph || paragraphs.some((part, i) => !visible[i] && /\b(?:delivery|probes?|probeToken)\b/i.test(part));
+  if (suppressed) {
+    const safe = [row?.suppressUntilParagraph ? prefix : "", ...visible].filter(Boolean).join("\n\n");
+    const hidden = !visible.at(-1) && !!paragraphs.at(-1)?.trim();
+    const entry = { kind: "text" as const, id: row?.id ?? chunk.activityId, content: safe,
+      ...(hidden && { suppressUntilParagraph: true }),
+      ...(ordered && { throughEventId: sequence }) };
+    const base = row ? previous.slice(0, -1) : previous;
+    const content = message.contentFinalized || message.turnStatus ? message.content
+      : prefix && message.content.endsWith(prefix) ? message.content.slice(0, -prefix.length) + safe
+      : appendStudioStreamChunk(message.content, safe, isReplay);
+    return { ...message, content, activityEvents: [...base, entry] };
+  }
   const activityEvents = appendStudioTextActivity(previous, { id: chunk.activityId, content: text, isReplay });
   if (activityEvents === previous) return message;
   const last = activityEvents.at(-1);

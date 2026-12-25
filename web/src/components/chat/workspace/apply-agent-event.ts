@@ -1,7 +1,6 @@
 import { flushSync } from "react-dom";
 import type { WebBuildEvent } from "@atoms-demo/harness";
 import { shouldAppendStudioAgentTurnMessage, shouldRenderStudioAgentActivity } from "@/lib/studioSendState";
-import { sanitizeStudioActivityNarration } from "@/lib/studioActivityTimeline";
 import { projectStudioTextChunk } from "@/lib/studioTurnProjection";
 import { isStudioRuntimeBootPhase } from "@/lib/studioLivePhase";
 import { canonicalizeProductIdentity } from "@/lib/agentIdentity";
@@ -185,7 +184,7 @@ export function applyAgentEvent(
       const normalized = normalizeSkillMd(engSkillBufRef.current);
       if (normalized) setSkillMd(normalized);
     } else if (shouldRenderStudioAgentActivity(agentKey)) {
-      const chunk = sanitizeStudioActivityNarration(sanitizeAgentSpeakChunk(j.content));
+      const chunk = sanitizeAgentSpeakChunk(j.content);
       if (chunk) {
         const activityId =
           options.eventId !== null && options.eventId !== undefined ? `text:event-${options.eventId}` : `text:local-${++activityEventSeqRef.current}`;

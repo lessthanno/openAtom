@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 import type { WebBuildEvent } from "@atoms-demo/harness";
 import { shouldRenderStudioAgentActivity } from "@/lib/studioSendState";
-import { normalizeStudioToolOutput, sanitizeStudioActivityNarration } from "@/lib/studioActivityTimeline";
+import { normalizeStudioToolOutput } from "@/lib/studioActivityTimeline";
 import { projectStudioFileDiff, projectStudioTextChunk } from "@/lib/studioTurnProjection";
 import { type BuildEventState } from "./use-build-events";
 import { type ApplyWebBuildEventOptions, normalizePreviewFilePath } from "./studio-runtime";
@@ -15,7 +15,7 @@ export function applyToolEvent(
 ) {
   const { setLogLines, activityEventSeqRef, upsertPreviewFile, patchAgentMsg, upsertToolCall } = state;
   if (j.content && !j.type) {
-    const visibleContent = sanitizeStudioActivityNarration(j.content);
+    const visibleContent = j.content;
     if (visibleContent) {
       const activityId =
         options.eventId !== null && options.eventId !== undefined ? `text:event-${options.eventId}` : `text:local-${++activityEventSeqRef.current}`;

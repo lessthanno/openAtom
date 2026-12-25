@@ -3,6 +3,23 @@ import { projectStudioTextChunk, projectStudioTaskProgress, projectStudioToolCal
 import type { ChatMessage } from "@/lib/types";
 
 describe("StudioTurnProjection", () => {
+  it.each([false, true])("keeps public paragraphs around split internal notes, replay=%s", isReplay => {
+    for (const start of ["", "I will check the form.\n\n"]) {
+      let msg: ChatMessage = { role: "assistant", content: "" };
+      let id = 0;
+      const send = (content: string) => {
+        msg = projectStudioTextChunk(msg, { activityId: "text:event-" + ++id, content, isReplay });
+      };
+      if (start) send(start);
+      send("Fix the delivery ");
+      send("JSON: add a proper ");
+      send("`persistence` section with `selector` and `value`.");
+      expect(msg.content).toBe(start.trim());
+      expect(JSON.stringify(msg.activityEvents)).not.toMatch(/delivery|persistence|selector/);
+      send("\n\nChecking a selector and value.");
+      expect(msg.content).toBe(start + "Checking a selector and value.");
+    }
+  });
   it("ignores an older bounded output snapshot", () => {
     const base: ChatMessage = { role: "assistant", content: "" };
     const newer = projectStudioToolCall(
