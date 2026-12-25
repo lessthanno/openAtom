@@ -109,6 +109,47 @@ describe("public deployment readiness", () => {
     expect(paths).toEqual(["/", "/api/interviews"]);
   });
 
+  it("checks the storage route as a fresh player without sending arbitrary manifest headers or writing", async () => {
+    const playerPaths = new Set<string>();
+    const paths = extractPublicReadinessPathsFromDeliveryManifest(JSON.stringify({
+      persistence: [
+        { read: { url: "/api/progress", headers: { "x-player": "{{probeToken}}", Authorization: "ignored" } } },
+        { read: { url: "/api/other", headers: { "X-Player": "not-a-placeholder" } } },
+        { read: { url: "/", headers: { "X-Player": "{{probeToken}}" } } },
+        { read: { url: "//elsewhere.test/api", headers: { "X-Player": "{{probeToken}}" } } },
+      ],
+    }), playerPaths);
+    expect([...playerPaths]).toEqual(["/api/progress"]);
+    const ids: string[] = [];
+    const verify = () => waitForPublicDeploymentReady("https://example.test", {
+      paths, playerPaths, stabilityWindowMs: 0, timeoutMs: 50,
+      fetchImpl: async (input, init) => {
+        const headers = new Headers(init?.headers);
+        const id = headers.get("X-Player");
+        expect(init?.method ?? "GET").toBe("GET");
+        expect(headers.has("Authorization")).toBe(false);
+        if (String(input).endsWith("/api/progress")) {
+          if (!id || !/^[a-zA-Z0-9_-]{20,80}$/.test(id)) return new Response(null, { status: 400 });
+          ids.push(id);
+        } else expect(id).toBeNull();
+        return new Response(null);
+      },
+    });
+    await verify();
+    await verify();
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("rejects a failing read endpoint even with a player ID and a healthy homepage", async () => {
+    let clock = 0;
+    await expect(waitForPublicDeploymentReady("https://example.test", {
+      paths: ["/", "/api/progress"], playerPaths: new Set(["/api/progress"]),
+      now: () => clock, sleep: async ms => { clock += ms; },
+      intervalMs: 5, timeoutMs: 10, stabilityWindowMs: 0,
+      fetchImpl: async input => new Response(null, { status: String(input).endsWith("/api/progress") ? 400 : 200 }),
+    })).rejects.toThrow("read endpoint #1 HTTP 400");
+  });
+
   it("adds a Fly HTTP health check for rolling deployments", () => {
     const config = generateFlyToml("atoms-test", "hkg");
 

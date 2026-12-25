@@ -33,6 +33,7 @@ export async function releaseToFly({
   signal: AbortSignal;
 }) {
   let publicReadinessPaths = ["/"];
+  const playerPaths = new Set<string>();
   let buildContext: string | null = null;
   let createdHere = false;
   const cleanup = async () => {
@@ -46,7 +47,7 @@ export async function releaseToFly({
   try {
     send({ phase: "packaging", message: "Packaging the app…" });
     const deliveryManifest = await sandbox.files.read(`${publishDir}/.atoms-delivery.json`, { format: "text" }).catch(() => null);
-    publicReadinessPaths = extractPublicReadinessPathsFromDeliveryManifest(deliveryManifest);
+    publicReadinessPaths = extractPublicReadinessPathsFromDeliveryManifest(deliveryManifest, playerPaths);
     buildContext = await createFlyBuildContext(sandbox, publishDir, flyAppName, deployEnv.FLY_REGION, () => send({ phase: "bundle-transfer", message: "Transferring the build…" }));
 
     const fly = createFlyCli(deployEnv.FLY_API_TOKEN);
@@ -89,6 +90,7 @@ export async function releaseToFly({
   try {
     const probe = await waitForPublicDeploymentReady(deployedUrl, {
       paths: publicReadinessPaths,
+      playerPaths,
       signal,
       onFailure: reason => {
         deployLog("public check retry", { reason });

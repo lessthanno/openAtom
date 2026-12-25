@@ -1,4 +1,5 @@
 /** Builds the generated app inside its sandbox and describes how it runs on Fly.io. */
+import { randomUUID } from "node:crypto";
 import type { Sandbox } from "e2b";
 import { runCaptured, type SseSend } from "./app-runtime";
 
@@ -18,13 +19,17 @@ export type PublicDeploymentProbe = {
 type DeliveryManifestReadProbe = {
   method?: unknown;
   url?: unknown;
+  headers?: unknown;
 };
 
 /**
  * Derive safe, read-only public readiness endpoints from the delivery contract.
  * Publish verification must never replay mutation probes against production.
  */
-export function extractPublicReadinessPathsFromDeliveryManifest(raw: string | null | undefined): string[] {
+export function extractPublicReadinessPathsFromDeliveryManifest(
+  raw: string | null | undefined,
+  playerPaths?: Set<string>
+): string[] {
   const paths = new Set<string>(["/"]);
   if (!raw?.trim()) return [...paths];
 
@@ -48,7 +53,14 @@ export function extractPublicReadinessPathsFromDeliveryManifest(raw: string | nu
     if ((method !== "GET" && method !== "HEAD") || !path.startsWith("/") || path.startsWith("//") || path.includes("{{")) continue;
     try {
       const parsed = new URL(path, "https://atoms.invalid");
-      if (parsed.origin === "https://atoms.invalid") paths.add(`${parsed.pathname}${parsed.search}`);
+      if (parsed.origin !== "https://atoms.invalid") continue;
+      const endpoint = `${parsed.pathname}${parsed.search}`;
+      paths.add(endpoint);
+      // Only honor the explicit anonymous player placeholder. Never copy manifest headers or user IDs.
+      if (parsed.pathname !== "/" && read.headers && typeof read.headers === "object" &&
+          Object.entries(read.headers).some(([name, value]) => name.toLowerCase() === "x-player" && value === "{{probeToken}}")) {
+        playerPaths?.add(endpoint);
+      }
     } catch {
       // Ignore malformed optional probes; the browser delivery gate validates
       // the full manifest before publish.
@@ -68,6 +80,7 @@ export async function waitForPublicDeploymentReady(
     intervalMs?: number;
     stabilityWindowMs?: number;
     paths?: string[];
+    playerPaths?: ReadonlySet<string>;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
   } = {}
@@ -80,6 +93,7 @@ export async function waitForPublicDeploymentReady(
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? Date.now;
   const origin = new URL(url).origin;
+  const probePlayer = randomUUID();
   const targets = paths.map(path => {
     const target = new URL(path, url);
     if (target.origin !== origin) throw new Error("Invalid deployment readiness path");
@@ -99,6 +113,7 @@ export async function waitForPublicDeploymentReady(
         headers: {
           accept: paths[index] === "/" ? "text/html,application/xhtml+xml" : "application/json,*/*",
           "cache-control": "no-cache",
+          ...(options.playerPaths?.has(paths[index]) ? { "X-Player": probePlayer } : {}),
         },
         redirect: "manual",
         signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
