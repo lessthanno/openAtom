@@ -107,13 +107,20 @@ it.each([true, false])("packages runtime files safely (installed lock: %s)", asy
       await mkdir(path.join(cwd, name), { recursive: true });
       await writeFile(path.join(cwd, name, "main.js"), "ok");
     }
+    for (const dir of ["node_modules/db/dist", "frontend/dist", "backend/dist", "pgdata"]) {
+      await mkdir(path.join(cwd, dir), { recursive: true });
+      await writeFile(path.join(cwd, dir, "entry"), "test");
+    }
     if (locked) await writeFile(path.join(cwd, "node_modules/.package-lock.json"), JSON.stringify({ packages }));
     for (const name of [".env.local", ".env", ".npmrc"]) await writeFile(path.join(cwd, name), "");
     execFileSync("sh", ["-c", runtimeArchiveCommand("../out.tgz")], { cwd });
     const files = execFileSync("tar", ["-tzf", "../out.tgz"], { cwd, encoding: "utf8" });
     expect(files.includes("@tools/compiler/main.js")).toBe(!locked);
     expect(files).toContain("db/main.js");
-    expect(files).not.toMatch(/\.env|\.npmrc/);
+    expect(files).toContain("node_modules/db/dist/entry");
+    expect(files).toContain("frontend/dist/entry");
+    expect(files).toContain("backend/dist/entry");
+    expect(files).not.toMatch(/pgdata|\.env|\.npmrc/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

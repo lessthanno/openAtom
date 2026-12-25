@@ -34,6 +34,16 @@ interface PublishMenuProps {
   progressLines: string[];
 }
 
+function publicMessage(text: string) {
+  if (/publishing capacity is full|machines?.{0,100}(limit|quota|billing)|(limit|quota|maximum|more than|up to).{0,100}machines?/is.test(text))
+    return "Publishing capacity is full. You can still preview and export your app. Please try again later.";
+  return /flyctl|fly deploy|https?:|organization|\borg\b|trace.?id|request.?id|token|bearer|secret|billing|\[deploy\]/i.test(text)
+    ? "Publishing failed. Please try again later." : text;
+}
+
+// Historical streams can contain arbitrary CLI chunks, including partial credentials.
+const publicLog = /^(?:compiling|ready|Publishing the app…|Publish checks passed|Publish started\.|Pre-publish checks passed|Packaging the app…|Transferring the build…|Saving the live URL…)$/i;
+
 const triggerBase =
   "inline-flex h-[30px] min-h-[30px] items-center rounded-[9px] px-3.5 text-[13px] font-semibold focus-visible:outline-2 focus-visible:outline-[var(--brand)] focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 max-[640px]:px-[9px]";
 const primaryBtn =
@@ -50,6 +60,7 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
   const wrapRef = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLPreElement>(null);
   const busyLabel = BUSY_LABEL[state.phase];
+  const safeLines = progressLines.filter(line => publicLog.test(line.trim()));
   const missingConfiguration = (state.phase === "error" || state.phase === "blocked") && isPublishUnconfigured(state.message);
   const url = state.phase === "published" ? state.url : undefined;
 
@@ -106,9 +117,9 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
             <>
               <strong>{busyLabel}</strong>
               <p className="m-0 text-[var(--text-secondary)]" aria-live="polite">
-                {progressText || "This usually takes 1 to 3 minutes. You can close this panel and keep browsing."}
+                {(progressText && publicMessage(progressText)) || "This usually takes 1 to 3 minutes. You can close this panel and keep browsing."}
               </p>
-              {progressLines.length > 0 && (
+              {safeLines.length > 0 && (
                 <details
                   open
                   className="min-w-0"
@@ -121,7 +132,7 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
                     ref={logRef}
                     className="publish-log mt-2 mb-0 max-h-[180px] overflow-auto rounded-lg bg-[#1c1917] px-3 py-2.5 font-mono text-xs leading-[1.6] break-words whitespace-pre-wrap text-[#e7e5e2]"
                   >
-                    {progressLines.join("\n")}
+                    {safeLines.join("\n")}
                   </pre>
                 </details>
               )}
@@ -179,7 +190,7 @@ export function PublishMenu({ blockedReason, state, onPublish, onCancel, onUnpub
               <p className="m-0 text-[var(--text-secondary)]">Deploying creates a public URL anyone can open. Data lives on the app's own disk. Data entered in Preview is not copied over.</p>
               {(state.phase === "error" || state.phase === "blocked") && (
                 <div className="publish-error grid gap-2.5 rounded-lg bg-[var(--danger-subtle)] px-3 py-2.5 break-words text-[#912018]" role="alert">
-                  {state.message}
+                  {publicMessage(state.message)}
                 </div>
               )}
               <button type="button" className={`${primaryBtn} justify-self-start`} disabled={Boolean(blockedReason)} onClick={onPublish}>

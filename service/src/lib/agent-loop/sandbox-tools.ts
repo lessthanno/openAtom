@@ -184,6 +184,18 @@ export function pickTools(names?: ToolName[]): Anthropic.Tool[] {
 // Tool dispatchers — every one of these executes IN THE SANDBOX via e2b.
 // ─────────────────────────────────────────────────────────────────────────
 
+// Prevent accidental API mutations during model-driven smoke checks.
+// Real mutation probes run in browser-probe-workspace with their own database.
+export function checkPreviewCommand(command: string): void {
+  const curlWrite = /\bcurl\b/.test(command) &&
+    /(?:^|\s)(?:--(?:data(?:-[\w-]+)?|json|form(?:-string)?|upload-file|request-target|config)\b|-[a-zA-Z]*[dFTK]|(?:--request[=\s]+|-[a-zA-Z]*X\s*)["']?(?:POST|PUT|PATCH|DELETE)\b)/m.test(command);
+  const scriptedWrite = /\b(?:fetch|axios|requests|wget|httpx|http|https)\b/i.test(command) &&
+    /(?:\b(?:post|put|patch|delete)\b|--(?:body|post)-(?:data|file)\b)/i.test(command);
+  if (curlWrite || scriptedWrite) {
+    throw new Error("Use read-only checks in Preview. Describe writes in the delivery manifest for isolated verification.");
+  }
+}
+
 export async function dispatchStudioSandboxTool(
   sandbox: Sandbox,
   session: SessionRecord,
@@ -248,6 +260,7 @@ export async function dispatchStudioSandboxTool(
     case "Bash": {
       const command = asString(input.command);
       if (!command) throw new Error("Bash: missing command");
+      checkPreviewCommand(command);
       const timeoutMs = clamp(typeof input.timeout_ms === "number" ? input.timeout_ms : 30_000, 1_000, E2B_MAX_TIMEOUT_MS);
       let res: { exitCode?: number; stdout?: string; stderr?: string };
       try {

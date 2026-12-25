@@ -132,6 +132,7 @@ export function buildPartialBuildResumeSkillMd(args: {
     "",
     "## Implementation Requirements",
     "- Replace the starter scaffold in `frontend/src/App.tsx` with the real app UI.",
+    "- Override any starter instructions asking you to test each endpoint. Only GET the home page for a smoke check. Never write test data into Preview. Leave mutation tests to isolated delivery probes.",
     "- For interactive, persistence, or download behavior, read the workspace `CLAUDE.md` delivery-evidence contract and create the required real `.atoms-delivery.json` probes.",
     "- Write every user-facing string in the generated app in the language of the user's request (a Chinese request gets a Chinese UI), unless the user asks for another language.",
     "- Build for both mobile and desktop; avoid horizontal overflow at 360px width.",

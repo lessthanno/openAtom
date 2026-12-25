@@ -49,7 +49,7 @@ Before making ANY guess or code change, you MUST run ALL of these first:
 
 1. `tail -n 80 /tmp/preview-dev.log` → Vite / backend compile errors
 2. `curl -sS http://localhost:3000/ | head -80` → What the page actually serves
-3. `curl -sS http://localhost:3000/api/<each-route> | head -40` → Every API route you created
+3. Inspect route source. Never insert test data into Preview.
 4. Read the suspect files you wrote last turn
 
 Only after gathering all four signals, form a hypothesis and fix. Do NOT patch blindly.
@@ -63,9 +63,7 @@ After writing/editing any code, before ending your turn, you MUST run these in o
 1. `cd /home/user/app && npx tsc --noEmit --skipLibCheck 2>&1 | head -40`
    → If it returns type errors, FIX them and re-run.
 
-2. For each new API route you created, run:
-   `curl -sS -w "\nHTTP %{http_code}\n" http://localhost:3000/api/FOO | head -40`
-   → HTTP code MUST be 2xx. Body MUST be valid JSON.
+2. Describe API mutations in the delivery manifest. The platform tests them in a separate database.
 
 3. Test the main page:
    `curl -sS -o /tmp/pagecheck.html -w "HTTP %{http_code}\n" http://localhost:3000/`

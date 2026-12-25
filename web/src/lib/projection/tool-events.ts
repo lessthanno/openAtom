@@ -55,7 +55,7 @@ export function projectStudioTextChunk(message: ChatMessage, chunk: StudioProjec
   const paragraphs = (row?.suppressUntilParagraph ? delta : prefix + text).split(/\r?\n[ \t]*\r?\n/);
   const visible = paragraphs.map((part, index) =>
     index === 0 && row?.suppressUntilParagraph ? "" : sanitizeStudioActivityNarration(part));
-  const suppressed = !!row?.suppressUntilParagraph || paragraphs.some((part, i) => !visible[i] && /\b(?:delivery|probes?|probeToken)\b/i.test(part));
+  const suppressed = !!row?.suppressUntilParagraph || paragraphs.some((part, i) => !visible[i] && /\b(?:delivery|probes?|probeToken|all (?:the )?checks|live and fully functional)\b/i.test(part.replace(/[`*]/g, "")));
   if (suppressed) {
     const safe = [row?.suppressUntilParagraph ? prefix : "", ...visible].filter(Boolean).join("\n\n");
     const hidden = (row?.suppressUntilParagraph && paragraphs.length === 1) || (!visible.at(-1) && !!paragraphs.at(-1)?.trim());

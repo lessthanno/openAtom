@@ -3,6 +3,17 @@ import { projectStudioTextChunk, projectStudioTaskProgress, projectStudioToolCal
 import type { ChatMessage } from "@/lib/types";
 
 describe("StudioTurnProjection", () => {
+  it.each([false, true])("filters premature summaries and internal notes across chunks, replay=%s", isReplay => {
+    const parts = ["Checking the form.\n\nAll checks ", "pass. Here's a summary of what was built:",
+      "\n\n**Sample** is live and fully ", "functional. The app features:",
+      "\n\nThe delivery JSON already ", "exists and is well-formed. The fix is complete —", " `value`", "\n\nReading the export JSON."];
+    let msg: ChatMessage = { role: "assistant", content: "" };
+    parts.forEach((content, i) => {
+      msg = projectStudioTextChunk(msg, { activityId: "text:event-" + (i+1), content, isReplay });
+    });
+    expect(msg.content).toBe("Checking the form.\n\nReading the export JSON.");
+    expect(msg.activityEvents?.at(-1)).toMatchObject({ content: msg.content });
+  });
   it.each([false, true])("keeps public paragraphs around split internal notes, replay=%s", isReplay => {
     for (const start of ["", "I will check the form.\n\n"]) {
       let msg: ChatMessage = { role: "assistant", content: "" };

@@ -273,6 +273,7 @@ export function buildStudioImplementationPrompt(args: {
     "that owns user-authored data, prove it actually persists by " +
     "declaring a write, read-after-refresh, and exact cleanup in the isolated persistence probe. " +
     "Use the same {{probeToken}} in the write payload, read expectation, and cleanup URL or body. " +
+    "Override any starter instructions asking you to test each endpoint. Only GET the home page for a smoke check. Never write test data into Preview. Leave mutation tests to isolated delivery probes. " +
     "Test mutations only in the isolated probe database, never by inserting sample rows into the live preview. " +
     "Use read-only checks for the running preview and never delete existing user data. " +
     "If the handler returns a hardcoded array, or the GET doesn't echo the POSTed payload, the persistence layer is broken — fix `backend/src/db.ts` MIGRATIONS or the route handler before declaring done.\n" +

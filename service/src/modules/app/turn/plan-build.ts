@@ -1,3 +1,4 @@
+import { checkPreviewCommand } from "@/lib/agent-loop/sandbox-tools";
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import {
   orchestrate,
@@ -182,6 +183,7 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
               if (!command) {
                 return { result: "ERROR: run_bash needs {command}", isError: true };
               }
+              checkPreviewCommand(command);
               const res = await workspace.sandbox.commands.run(command, {
                 cwd: cwd ?? workDir,
                 timeoutMs: 60_000,

@@ -159,3 +159,15 @@ it("ignores interrupted presses and inside clicks, and resets confirmation on ou
     host.remove();
   }
 });
+
+it("keeps provider quota diagnostics out of restored messages", () => {
+  const panel = open({ phase: "error", message: "Fly deploy failed: organization sample is limited to 3 machines. Request ID test" });
+  expect(panel.textContent).toContain("Publishing capacity is full");
+  expect(panel.textContent).not.toMatch(/sample|Request ID|Fly deploy/);
+});
+
+it("never renders raw fragments in expanded build logs", () => {
+  studio.logLines = ["[deploy] compiling", "[deploy] organization sample", "[deploy] private-fragment"];
+  const panel = open({ phase: "publishing" });
+  expect(panel.querySelector("pre")?.textContent).toBe("compiling");
+});

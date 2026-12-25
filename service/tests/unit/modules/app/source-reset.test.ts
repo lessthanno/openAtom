@@ -7,7 +7,7 @@ import { excludeStudioData, resetStudioSource } from "@/modules/app/snapshots/so
 import { confirmSandboxLoss, isConfirmedSandboxLoss } from "@/modules/app/studio-sandbox-recovery";
 import { redisLogTerminalStatus } from "@/modules/app/turn/turn-lifecycle";
 import { validateStudioCheckpointSnapshot } from "@/modules/app/studio-checkpoint-recovery";
-import { dispatchStudioSandboxTool } from "@/lib/agent-loop/sandbox-tools";
+import { checkPreviewCommand, dispatchStudioSandboxTool } from "@/lib/agent-loop/sandbox-tools";
 import { SessionService } from "@/modules/session/session.service";
 
 it("restores code while keeping current data even with a legacy archive containing pgdata", () => {
@@ -67,4 +67,12 @@ it("checks the sandbox before replacing its data-bearing runtime", async () => {
   expect(await confirmSandboxLoss(async () => ({ state: "paused" }))).toBe(false);
   expect(await confirmSandboxLoss(async () => Promise.reject(new Error("network timeout")))).toBe(false);
   expect(await confirmSandboxLoss(async () => Promise.reject(new Error("SandboxNotFoundError")))).toBe(true);
+});
+
+it.each(["curl -X POST http://localhost:3000/api/items", "curl -sS -d '{}' localhost:3000", "curl --json '{}' localhost:3000", "node -e 'fetch(url,{method: \"POST\"})'", "python -c 'requests.delete(url)'", "wget --post-data=x localhost:3000"])("blocks mutation smoke checks before running Bash: %s", async command => {
+  await expect(dispatchStudioSandboxTool({} as never, { workDir: "/home/user/app" } as never, "Bash", {command})).rejects.toThrow(/isolated verification/);
+});
+it("keeps read-only preview checks and compilation available", () => {
+  checkPreviewCommand("curl -sS -o /tmp/p.html -w '%{http_code}' http://localhost:3000/");
+  checkPreviewCommand("npx tsc --noEmit");
 });

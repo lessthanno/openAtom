@@ -6,7 +6,7 @@ export const WEB_APP_DATA_VOLUME = "app_data";
 export const WEB_APP_DATA_VOLUME_SIZE_GB = 1;
 export const WEB_APP_DATABASE_URL = "pglite:///data/pgdata";
 export const WEB_APP_MEMORY_MB = 1024;
-export const PUBLIC_DEPLOYMENT_STABILITY_WINDOW_MS = 30_000;
+export const PUBLIC_DEPLOYMENT_STABILITY_WINDOW_MS = 6_000;
 // E2B caps sandbox lifetime / per-RPC timeout at 1h. See app-runtime.ts.
 const E2B_MAX_TIMEOUT_MS = 60 * 60 * 1000;
 

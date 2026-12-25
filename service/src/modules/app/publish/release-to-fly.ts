@@ -1,3 +1,4 @@
+import { capacityMessage, capacityDenied } from "./capacity";
 import { createFlyBuildContext, createFlyCli, deployToFly, ensureDataVolume, ensureFlyApp, ensurePublicAddresses } from "@/lib/fly-cli";
 import { rm } from "node:fs/promises";
 import { buildFlyAppPublicUrl, type SseSend } from "@/lib/app-runtime";
@@ -50,7 +51,7 @@ export async function releaseToFly({
 
     const fly = createFlyCli(deployEnv.FLY_API_TOKEN);
     send({ phase: "fly-launching", message: "Preparing the production environment…" });
-    deployLog("preparing fly app", { flyAppName, org: deployEnv.FLY_ORG_SLUG });
+    deployLog("preparing fly app");
     createdHere = await ensureFlyApp(fly, flyAppName, deployEnv.FLY_ORG_SLUG, signal) === "created";
     // Both require the app, but neither depends on the other. Drain both
     // before cleanup so a failed allocation cannot race app destruction.
@@ -71,8 +72,9 @@ export async function releaseToFly({
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
-    deployLog("fly deploy failed", { error: message });
-    send({ error: message + warning });
+    const full = capacityDenied(message);
+    deployLog("fly deploy failed", { reason: full ? "machine-capacity" : "release", cleanupPending: Boolean(warning) });
+    send({ error: (full ? capacityMessage : "Publishing failed. Please try again later.") + warning });
     return;
   } finally {
     if (buildContext) await rm(buildContext, { recursive: true, force: true }).catch(() => {});

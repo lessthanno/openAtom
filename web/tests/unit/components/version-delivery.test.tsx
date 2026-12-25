@@ -46,5 +46,5 @@ it("keeps normal prose intact while cleaning file lists from older generated sum
   const title = "The requested changes are complete and the page passed render verification.";
   const list = "Updated `.atoms-delivery.json`, `SKILL.md`, `app/page.tsx` and 2 more.";
   expect(visibleCompletionSummary(list)).toBe(list);
-  expect(visibleCompletionSummary(title + "\n\n" + list)).toBe(title + "\n\nUpdated `app/page.tsx`.");
+  expect(visibleCompletionSummary(title + "\n\n" + list)).toBe("The requested changes are complete.\n\nUpdated `app/page.tsx`.");
 });

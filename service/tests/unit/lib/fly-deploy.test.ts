@@ -13,8 +13,16 @@ import {
 } from "@/lib/fly-deploy";
 
 describe("public deployment readiness", () => {
-  it("uses a 30 second production stability window", () => {
-    expect(PUBLIC_DEPLOYMENT_STABILITY_WINDOW_MS).toBe(30_000);
+  it("uses a six-second window after the last failure", async () => {
+    expect(PUBLIC_DEPLOYMENT_STABILITY_WINDOW_MS).toBe(6_000);
+    let clock = 0;
+    const result = await waitForPublicDeploymentReady("https://example.test", {
+      now: () => clock,
+      sleep: async ms => { clock += ms; },
+      fetchImpl: async () => new Response(null, { status: clock === 4000 ? 502 : 200 }),
+    });
+    expect(clock).toBe(12_000);
+    expect(result.attempts).toBe(7);
   });
 
   it("waits through an edge 502 before reporting the app ready", async () => {

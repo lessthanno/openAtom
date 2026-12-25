@@ -23,6 +23,9 @@ const LOW_VALUE_ACTIVITY_PATTERNS = [
 export const INTERNAL_ACTIVITY_REFERENCE = /(?:\.atoms-delivery\.json|\b(?:SKILL|CLAUDE|AGENTS)\.md\b|\bdelivery (?:evidence|probe) file\b|\{\{\s*probeToken\s*\}\}|__[A-Z_]*PROBE[A-Z_]*__)/i;
 const PREMATURE_COMPLETION_IN_ACTIVITY = [
   INTERNAL_ACTIVITY_REFERENCE,
+  /\ball (?:the )?checks (?:have )?pass(?:ed)?(?=[.!,:;\s]|$)/i,
+  /\bis (?:now )?live and fully functional\b/i,
+  /\bthe delivery (?:json|manifest) (?:already )?(?:exists|is well-formed)\b/i,
   /^all clean[. !:]*$/i,
   /\b(?:fix|fixing|repair|repairing|write|writing|prepare|preparing|update|updating|generate|generating|validate|validating)\s+(?:the\s+)?delivery\s+(?:json|manifest)\b/i,
   /\bis (?:now )?live and fully wired\b/i,
@@ -117,6 +120,11 @@ export function sanitizeStudioNarration(input: string): string {
  * summary is authoritative even when its wording matches a template. */
 
 export function sanitizeStudioActivityNarration(input: string): string {
+  const parts = input.split(/\r?\n[ \t]*\r?\n/);
+  if (parts.length > 1) {
+    const safe = parts.map(sanitizeStudioActivityNarration);
+    if (safe.some((note, i) => !note && parts[i]?.trim())) return safe.filter(Boolean).join("\n\n");
+  }
   const sanitized = sanitizeStudioNarration(input);
   const naturalized = LOW_VALUE_ACTIVITY_PREFIX_PATTERNS.reduce((value, pattern) => value.replace(pattern, ""), sanitized);
   const comparable = naturalized.trim();
@@ -193,7 +201,7 @@ export function isAppChange(path: string): boolean {
 // Clean only the file list from older generated summaries. Leave user and model prose alone.
 export function visibleCompletionSummary(text: string): string {
   if (!text.startsWith("The requested changes are complete and the page passed render verification.")) return text;
-  return text.replace(/^Updated (.+)\.$/m, (line, list: string) => {
+  return text.replace(" and the page passed render verification.", ".").replace(/^Updated (.+)\.$/m, (line, list: string) => {
     const paths = Array.from(list.matchAll(/`([^`]+)`/g), match => match[1]!);
     const visible = paths.filter(isAppChange);
     if (visible.length === paths.length) return line;

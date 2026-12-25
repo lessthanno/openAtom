@@ -1,3 +1,4 @@
+import { capacityDenied, capacityMessage } from "@/modules/app/publish/capacity";
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -167,13 +168,12 @@ export async function ensureDataVolume(fly: FlyCli, appName: string, region: str
 }
 
 export async function deployToFly(fly: FlyCli, appName: string, context: string, send: SseSend, signal?: AbortSignal): Promise<void> {
+  send({ log: "[deploy] Publishing the app…\n" });
   const result = await fly.run(["deploy", "--remote-only", "--app", appName, "--ha=false", "--now", "--strategy", "rolling"], {
     cwd: context,
     timeoutMs: DEPLOY_TIMEOUT_MS,
     signal,
-    onOutput: (chunk) => {
-      for (const line of chunk.split("\n")) if (line.trim()) send({ log: `[deploy] ${line.trimEnd()}\n` });
-    },
   });
+  if (result.exitCode !== 0 && capacityDenied(result.output)) throw new Error(capacityMessage);
   if (result.exitCode !== 0) throw new Error(`Fly deploy failed: ${result.output.trim().slice(-600)}`);
 }
