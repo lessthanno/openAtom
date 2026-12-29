@@ -1,3 +1,4 @@
+import { requestHash } from "./recovery-scope";
 import { transportVerdict } from "@/lib/confirmed-transport";
 import { checkPreviewCommand } from "@/lib/agent-loop/sandbox-tools";
 import { isTurnCancellationRequested } from "@/lib/session-events";
@@ -81,11 +82,16 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
   const implementationStarted = persistedStudioResume.runtimeState?.toolArtifacts?.some(
     artifact => artifact.agentKey === "impl" && artifact.state === "done" && isStudioImplMutationToolName(artifact.toolName)
   );
+  const mayResume = !persistedStudioResume.runtimeState?.pendingQuestion && !ctx.approvedPlan && !params.planningRetry;
+  const savedScope = mayResume ? ctx.previousScope : undefined;
+  // An approved turn may have stopped before its first tool event. Only restore
+  // an exact original request from that project, never a different chat.
+  const match = savedScope ? persistedResumeHistory.map(m => m.role === "user" ? requestHash(m.content) : "").lastIndexOf(savedScope.requestHash) : -1;
   const resumeSkillMd =
-    implementationStarted && !persistedStudioResume.runtimeState?.pendingQuestion && !ctx.approvedPlan && !params.planningRetry && !existingSkillMd && !directPatchMode
+    (implementationStarted || match >= 0) && mayResume && !existingSkillMd && !directPatchMode
       ? buildPartialBuildResumeSkillMd({
           message: params.message,
-          history: resumeHistory,
+          history: match >= 0 ? persistedResumeHistory.slice(match) : resumeHistory,
           runtimeState: persistedStudioResume.runtimeState,
         })
       : null;
@@ -370,6 +376,7 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
   return {
     ...ctx,
     approvedPlan,
+    recoveredScope: !approvedPlan && (directPatchMode || resumeSkillMd) ? savedScope : undefined,
     implementationRequest: params.message + (approvedPlan ? approvedScope(approvedPlan) : ""),
     engineerSkillMd,
     derivedAppName,

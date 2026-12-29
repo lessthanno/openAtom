@@ -251,8 +251,27 @@ function emitPlanDraft(emit: PlanGateEmitter, summary: string, requestId: string
 async function clarify(input: RunStudioPlanGateInput, generate: PlanGateGenerate, createRequestId: () => string) {
   const retry = input.planningRetry;
   if (retry && (retry.skipped || retry.pairs.length)) {
-    const questions = retry.pairs.map(({ question }, i) => ({ id: String(i), q: question, type: "text" as const }));
+    const questions: StudioPlanGateQuestion[] = retry.pairs.map(({ question, options }, i) => ({
+      id: String(i), q: question, type: options ? "choice" : "text", ...(options ? { options } : {}),
+    }));
     const answers = Object.fromEntries(retry.pairs.map(({ answer }, i) => [String(i), answer]));
+    // A legacy retry may contain only "Planner: Organized features plus ...".
+    // Recover missing definitions from the user, never by silently inventing a tier.
+    const unresolved = retry.pairs.filter(pair => !pair.options &&
+      /[:：\n]\s*(?:(?:包含|包括).{1,36}的(?:全部|所有)?功能|(?:everything in|all features of)\s+|[a-z][a-z -]{0,30} features? plus\b)/i.test(pair.answer));
+    if (!retry.skipped && unresolved.length) {
+      const id = "missing_scope";
+      const requestId = createRequestId();
+      const refs = unresolved.map(pair => pair.answer.slice(0, 160)).join(" / ");
+      const q = input.language === "Chinese"
+        ? "旧问卷只保留了以下选项，请补充其中引用的功能和技术要求。\n" + refs
+        : "The previous questionnaire retained only these selections. Which features and technical requirements did they refer to?\n" + refs;
+      input.emit.agentQuestion("lead", [{ id, q, type: "text" }], requestId);
+      const reply = await input.waitForAnswers(requestId);
+      if (!reply[id]?.trim()) throw new Error("The original scope could not be recovered.");
+      questions.push({id, q: "Recovered requirements", type: "text"});
+      answers[id] = reply[id].trim();
+    }
     return { answers, skipped: retry.skipped, answersText: formatAnswers(questions, answers, retry.skipped, input.language) };
   }
   const fallbackQuestions = fallbackStudioPlanQuestions(input.message, input.language);
@@ -308,8 +327,12 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
       : fallbackStudioPlanDraft({ message: request, answersText, language: input.language });
     let draft = fallback;
     // Only user-supplied answers and explicit revisions may change the target.
+    const inherited = answersText.split("\n").filter(line => line.startsWith("Included by the selected option: "));
     const sources = [input.message, ...(skipped ? [] : Object.values(answers)), ...revisions];
     stackSelection = sources.map(s=>selectStack(s)).reverse().find(c=>!c.ok || c.explicit);
+    // An inherited preset can fill a gap but must never override the explicit request.
+    if (!skipped && !stackSelection) stackSelection = inherited.map(line => selectStack(line.split(" — ").slice(1).join(" — ")))
+      .reverse().find(c => !c.ok || c.explicit);
     let constraint = stackSelection?.ok ? "Required frontend: " + webStacks[stackSelection.stack].title : "";
     try {
       const raw = await generate({
@@ -333,9 +356,9 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
       return {summary, brief:summary};
     }
     if (constraint) draft = {summary: constraint+"\n"+draft.summary,brief:constraint+"\n"+draft.brief};
-    taskActions = taskScope(input.message, skipped ? "" : [...Object.values(answers), ...answersText.split("\n").filter(line => line.startsWith("Included by the selected option: "))].join("\n"), revisions);
+    taskActions = taskScope(input.message, skipped ? "" : [...inherited, ...Object.values(answers)].join("\n"), revisions);
     const taskRule = taskScopeText(taskActions);
-    const includes = revisions.length ? [] : answersText.split("\n").filter(line => line.startsWith("Included by the selected option: "));
+    const includes = revisions.length ? [] : inherited;
     const constraints = [...includes, taskRule].filter(Boolean).join("\n");
     if (constraints) draft = {summary: draft.summary + "\n" + constraints, brief: draft.brief + "\n" + constraints};
     const storage = studioStorageRequirements({

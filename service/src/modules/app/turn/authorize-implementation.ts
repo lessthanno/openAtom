@@ -1,3 +1,4 @@
+import { requestHash, type ScopedCheckpoint } from "./recovery-scope";
 import { selectStack, stackNotice, webStacks } from "./stack-selection";
 import { mountedStack, environmentFiles } from "./web-environment";
 import { isLegacyNextWorkspace } from "../legacy-next";
@@ -27,13 +28,18 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
     studioBuildGraphRef,
   } = ctx;
   let { awaitingStudioCheckpoint } = ctx;
-  const { database: persistenceRequired, restoreAfterReload, restoreBoard } = studioStorageRequirements({
+  const recovered = ctx.recoveredScope;
+  const taskActions = ctx.approvedPlan?.taskActions ?? recovered?.taskActions;
+  const storage = studioStorageRequirements({
     deliveryManifestText: existingDeliveryManifestText,
     firstBuild: !directPatchMode,
     userRequest: [ctx.params.message, ctx.approvedPlan?.clarifications].filter(Boolean).join("\n"),
     approvedPlan: ctx.approvedPlan?.summary,
     buildSpec: directPatchMode ? "" : [ctx.approvedPlan?.brief, engineerSkillMd].filter(Boolean).join("\n"),
   });
+  const persistenceRequired = recovered?.database ?? storage.database;
+  const restoreAfterReload = storage.restoreAfterReload || Boolean(recovered?.restoreAfterReload);
+  const restoreBoard = Boolean(storage.restoreBoard || recovered?.restoreBoard);
   let studioBuildGraph = studioBuildGraphRef.current;
   let graphRequiresNewCheckpoint = false;
   const hasRuntimeCapability = studioBuildGraph?.nodes.some((node) => node.capabilityId !== "planner" && node.capabilityId !== "designer") ?? false;
@@ -91,7 +97,9 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
   }
   const files = beforeWorkspaceSnapshot.files;
   const existing = directPatchMode ? mountedStack(files) : undefined;
-  const selected = ctx.approvedPlan?.stackSelection ?? selectStack(ctx.params.message,existing);
+  const selected = ctx.approvedPlan?.stackSelection ?? (recovered?.stack
+    ? { ok: true as const, explicit: true, stack: recovered.stack }
+    : selectStack(ctx.params.message,existing));
   const stop = (reason:string):undefined => {
     result.unsupportedStack = result.error = stackNotice(reason, ctx.responseLanguage);
     ctx.emit.agentSpeak("lead", result.error);
@@ -105,7 +113,15 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
   if (initialize && !frontend.length) return stop(webStacks[target].title);
   const enforceStack = !!target && (selected.explicit || target !== "react");
   try {
-    awaitingStudioCheckpoint = await services.studioBuildRuntime.prepare(durableStudioBuildSessionId, awaitingStudioCheckpoint, beforeWorkspaceSnapshot);
+    const scoped: ScopedCheckpoint = ctx.approvedPlan || recovered ? {
+      ...awaitingStudioCheckpoint,
+      studioScope: {
+        requestHash: recovered?.requestHash ?? requestHash(ctx.params.message),
+        ...(target ? { stack: target } : {}), ...(taskActions ? { taskActions } : {}),
+        database: persistenceRequired, restoreAfterReload, restoreBoard,
+      },
+    } : awaitingStudioCheckpoint;
+    awaitingStudioCheckpoint = await services.studioBuildRuntime.prepare(durableStudioBuildSessionId, scoped, beforeWorkspaceSnapshot);
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
     await recordTurnIncrement(session);
@@ -162,7 +178,7 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
 
   return {
     ...ctx,
-    target, frontend, enforceStack, legacyVue: directPatchMode && existing === "vue" && files.some(f => f.path==="frontend/src/main.tsx") && !files.some(f=>f.path==="frontend/src/main.ts"),
+    taskActions, target, frontend, enforceStack, legacyVue: directPatchMode && existing === "vue" && files.some(f => f.path==="frontend/src/main.tsx") && !files.some(f=>f.path==="frontend/src/main.ts"),
     persistenceRequired,
     restoreAfterReload,
     restoreBoard,

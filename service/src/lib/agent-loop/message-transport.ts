@@ -141,7 +141,10 @@ export async function createClaudeMessageWithRetry(params: ClaudeMessageRetryPar
 }
 
 function isRetryableClaudeRequestError(err: { name?: string; message?: string; status?: number; code?: string }): boolean {
-  if (!err || transportVerdict(err) === "stop") return false;
+  if (!err) return false;
+  const verdict = transportVerdict(err);
+  if (verdict === "stop") return false;
+  if (verdict === "retry") return true;
   if (err.status && [408, 425, 502, 503, 504].includes(err.status)) {
     return true;
   }

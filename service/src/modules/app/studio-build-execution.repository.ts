@@ -90,7 +90,8 @@ export class StudioBuildExecutionRepository {
       throw new Error(`Stale Studio build checkpoint revision ${checkpoint.revision}; stored revision is ${existing.revision}`);
     }
     const updated = await this.prisma.studioBuildExecution.updateMany({
-      where: { executionId: checkpoint.executionId, revision: existing.revision, status: { notIn: ["CANCELLED", "FINALIZING", "DELIVERED"] } },
+      where: { executionId: checkpoint.executionId, revision: existing.revision,
+        status: checkpoint.status === "awaiting_runtime" ? "AWAITING_RUNTIME" : { notIn: ["CANCELLED", "FINALIZING", "DELIVERED"] } },
       data: {
         status: checkpoint.status.toUpperCase(),
         revision: checkpoint.revision,

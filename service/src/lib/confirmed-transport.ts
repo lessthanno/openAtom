@@ -19,6 +19,7 @@ export function transportVerdict(value: unknown, seen = new Set<unknown>()): "st
   if (seen.size >= 16) return "stop";
   seen.add(value);
   const v = value as Record<string, unknown>;
+  if (v.generationStarted === true) return "stop";
   const text = [v.name, v.code, v.reason, v.message, v.status, v.statusCode, v.type].filter(x => typeof x === "string" || typeof x === "number").join(" ");
   if (hardStop.test(text)) return "stop";
   const rawStatus = v.status ?? v.statusCode;
