@@ -13,7 +13,7 @@ const TRANSIENT_STUDIO_VERIFICATION_ISSUES = [
   /Public Preview client assets are not browser-loadable/i,
   /Public Preview could not be verified/i,
   /Browser rendered (?:an empty|a zero-sized|only an application shell)/i,
-  /(?:React did not hydrate|Browser remained in a loading state)/i,
+  /(?:(?:React|The frontend) did not hydrate|Browser remained in a loading state)/i,
 ] as const;
 
 function gateLabel(gate: RepairableStudioGate): string {

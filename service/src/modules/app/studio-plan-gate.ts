@@ -1,3 +1,5 @@
+import { resolveScope, taskScope, taskScopeText } from "./selected-scope";
+import { plannerStack, selectStack, stackNotice, webStacks, type Selection } from "./turn/stack-selection";
 import { generateStudioModelMessage, type AnthropicLikeMessage } from "@atoms-demo/harness";
 import { studioStorageRequirements } from "./studio-persistence-routing";
 import { requestsStudioClarification } from "@/lib/studio-instruction-mode";
@@ -33,6 +35,8 @@ export type StudioPlanGateQuestion = {
 };
 
 export type StudioPlanGateResult = {
+  taskActions?: { edit: boolean; clearCompleted: boolean };
+  stackSelection?: Selection;
   brief: string;
   summary: string;
   clarifications?: string;
@@ -176,7 +180,11 @@ function defaultAnswers(questions: StudioPlanGateQuestion[], _language: "Chinese
 
 function formatAnswers(questions: StudioPlanGateQuestion[], answers: Record<string, string>, skipped: boolean, _language: "Chinese" | "English"): string {
   if (skipped) return "The user skipped clarification; use defaults.";
-  return questions.map((question) => `${question.q} ${answers[question.id] ?? ""}`.trim()).join("\n");
+  return questions.map((question) => {
+    const answer = answers[question.id] ?? "";
+    const inherited = resolveScope(question, answer);
+    return [`${question.q} ${answer}`.trim(), ...inherited.map(text => "Included by the selected option: " + text)].join("\n");
+  }).join("\n");
 }
 
 export function fallbackStudioPlanDraft(input: {
@@ -252,7 +260,7 @@ async function clarify(input: RunStudioPlanGateInput, generate: PlanGateGenerate
   try {
     const raw = await generate({
       system:
-        'You are Mike, openAtom team lead. Ask two or three concise, project-specific questions in English. When the user lists the questions, ask only those topics in their requested order. Use a choice with string options for layout and free text for an exact subtitle. Prioritize the topics and input types explicitly requested by the user, including exact text as free input. Only when unspecified, use these defaults: scope (choice, three short options formatted "Title: description"), style (choice, six distinct, short visual themes suitable for this project), audience (free text about who will use it or any constraints). Return JSON only with this shape: {"intro":"why you ask","questions":[{"id":"topic","q":"...","type":"choice","options":["A","B"]},{"id":"wording","q":"...","type":"text"}]}. Do not write code.',
+        'You are Mike, openAtom team lead. Ask two or three concise, project-specific questions in English. When the user lists the questions, ask only those topics in their requested order. Use a choice with string options for layout and free text for an exact subtitle. Describe each scope option completely, including inherited features, without requiring a reader to infer earlier tiers. Prioritize the topics and input types explicitly requested by the user, including exact text as free input. Only when unspecified, use these defaults: scope (choice, three short options formatted "Title: description"), style (choice, six distinct, short visual themes suitable for this project), audience (free text about who will use it or any constraints). Return JSON only with this shape: {"intro":"why you ask","questions":[{"id":"topic","q":"...","type":"choice","options":["A","B"]},{"id":"wording","q":"...","type":"text"}]}. Do not write code.',
       user: input.message,
     });
     draftedQuestions = parseStudioPlanQuestions(extractJsonObject(raw), fallbackQuestions);
@@ -290,6 +298,8 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
   }
 
   const revisions: string[] = [];
+  let stackSelection: Selection | undefined;
+  let taskActions: StudioPlanGateResult["taskActions"];
   const draftPlan = async (feedback?: string) => {
     if (feedback) revisions.push(feedback);
     const request = [input.message, ...revisions.map(text => "Revision: " + text)].join("\n");
@@ -297,20 +307,37 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
       ? { summary: "Apply only the requested changes and verify the result.\n" + request, brief: request }
       : fallbackStudioPlanDraft({ message: request, answersText, language: input.language });
     let draft = fallback;
+    // Only user-supplied answers and explicit revisions may change the target.
+    const sources = [input.message, ...(skipped ? [] : Object.values(answers)), ...revisions];
+    stackSelection = sources.map(s=>selectStack(s)).reverse().find(c=>!c.ok || c.explicit);
+    let constraint = stackSelection?.ok ? "Required frontend: " + webStacks[stackSelection.stack].title : "";
     try {
       const raw = await generate({
-        system: approvalOnly
+        system: (approvalOnly
           ? 'Use up to four short lines separated by JSON newline escapes, one action per line. Draft an actionable plan as JSON {"summary":"the complete plan for approval"}. Cover only the requested change, preserve existing behavior, and include verification. Apply revisions in order. No code or claims of completed work.'
           : "You are Mike. Write a plan as JSON only: {\"summary\":\"short user-facing plan\",\"brief\":\"bullet requirements for the engineer\"}. Do not write code. Write in English. " +
-          "Clarification is complete. Do not propose asking questions. Reflect the supplied answers in the plan, preserve exact user text and apply later revisions in order. Use up to four short lines separated by JSON newline escapes, one action per line. " +
-          "Save user work by default unless the user opts out. For business records and shared data, specify a Hono API with server-side PGlite via getDb() in backend/src/db.ts, never browser storage or IndexedDB. " +
-          "For every app identify user work worth keeping, including a single-player game or quiz. Plan per-user storage on the server and a real action followed by a reload. Name the saved fields in the brief. Respect explicit local-only requests. Static content and transient UI need no storage.",
-        user: [`Request: ${request}`, answersText ? `Clarification: ${answersText}` : ""].filter(Boolean).join("\n\n"),
+          "Clarification is complete. Preserve any explicit language, framework and version as binding requirements. In the engineering brief translate each requested action into a testable state transition with edge cases, unchanged states, persistence and restart behavior when applicable. Never replace an explicit stack with a default. Do not propose asking questions. Reflect the supplied answers in the plan, preserve exact user text and apply later revisions in order. Use up to four short lines separated by JSON newline escapes, one action per line. " +
+          "Save user work by default unless the user opts out. For business records and shared data, specify a Hono API with server-side PGlite via getDb() in backend/src/db.ts, never browser storage or IndexedDB. For anonymous personal apps, store only an opaque random playerId in localStorage as the record selector, not the business data. Avoid third-party cookies in embedded previews. " +
+          "For every app identify user work worth keeping, including a single-player game or quiz. Plan per-user storage on the server and a real action followed by a reload. Name the saved fields in the brief. Respect explicit local-only requests. Static content and transient UI need no storage.") +
+          " If the user explicitly requires a specific frontend framework or runtime, add JSON field requiredFrontend with its exact literal name and version copied from the user. Omit it for topic mentions, comparisons, exclusions or unspecified stacks. Do not invent a dependency.",
+        user: [`Request: ${request}`, constraint, answersText ? `Clarification: ${answersText}` : ""].filter(Boolean).join("\n\n"),
       });
       draft = parseStudioPlanDraftText(raw, fallback);
+      stackSelection ??= plannerStack(sources, extractJsonObject(raw)?.requiredFrontend);
+      if (stackSelection?.ok) constraint = "Required frontend: " + webStacks[stackSelection.stack].title;
     } catch {
       // Apply the same storage contract to the fallback plan.
     }
+    if (stackSelection && !stackSelection.ok) {
+      const summary = stackNotice(stackSelection.reason, input.language);
+      return {summary, brief:summary};
+    }
+    if (constraint) draft = {summary: constraint+"\n"+draft.summary,brief:constraint+"\n"+draft.brief};
+    taskActions = taskScope(input.message, skipped ? "" : [...Object.values(answers), ...answersText.split("\n").filter(line => line.startsWith("Included by the selected option: "))].join("\n"), revisions);
+    const taskRule = taskScopeText(taskActions);
+    const includes = revisions.length ? [] : answersText.split("\n").filter(line => line.startsWith("Included by the selected option: "));
+    const constraints = [...includes, taskRule].filter(Boolean).join("\n");
+    if (constraints) draft = {summary: draft.summary + "\n" + constraints, brief: draft.brief + "\n" + constraints};
     const storage = studioStorageRequirements({
       firstBuild: input.firstBuild,
       userRequest: [request, answersText].join("\n"),
@@ -337,6 +364,10 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
 
   let draft = await draftPlan();
   for (let revision = 0; ; revision += 1) {
+    if (stackSelection && !stackSelection.ok) {
+      input.emit.agentSpeak("lead",draft.summary);
+      return {stackSelection, summary:draft.summary,brief:draft.brief,skipped,answers,clarifications:answersText};
+    }
     const planRequestId = createRequestId();
     emitPlanDraft(input.emit, draft.summary, planRequestId, "awaiting_approval");
     const decision = await input.waitForAnswers(planRequestId);
@@ -366,6 +397,6 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
     emitPlanDraft(input.emit, draft.summary, planRequestId, "approved");
     input.emit.agentSpeak("lead", "Plan confirmed. I am handing the approved brief to @Alex.");
     input.emit.agentDone("lead", draft.summary);
-    return { brief: approvalOnly ? draft.summary : draft.brief, summary: draft.summary, skipped, answers, clarifications: answersText };
+    return { ...(taskActions ? { taskActions } : {}), ...(stackSelection ? {stackSelection} : {}), brief: approvalOnly ? draft.summary : draft.brief, summary: draft.summary, skipped, answers, clarifications: answersText };
   }
 }

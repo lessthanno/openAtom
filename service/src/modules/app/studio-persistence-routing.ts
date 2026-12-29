@@ -14,7 +14,7 @@ const LOCAL_ONLY = /\b(?:no|without|do not use)\s+(?:a\s+)?(?:backend|database)\
 const SERVER_DATA = /\b(?:database|server-side PGlite|shared leaderboard|cross-device sync|CRUD)\b|数据库|增删改查|跨设备同步|全局排行榜/i;
 const DURABLE = /\b(?:persist(?:ed|ence|ent)?|(?:save|store) (?:the )?(?:data|items?|settings?)|(?:surviv(?:e|es|ing)|after|across) (?:a )?(?:page )?(?:refresh|reload))\b|持久化|刷新(?:页面)?后(?:仍|也)?(?:保留|存在|还在)|保存(?:数据|设置)|存储数据/i;
 const CREATE = /\b(?:generate|build|make|create|develop|implement|want|need)\b|(?:生成|做|开发|搭建|创建|实现|写)(?:一?个|一?款)?/i;
-const RECORD_APP = /\b(?:(?:expense|budget|habit|spending) tracker|ledger|to-?do (?:app|list)|notes? app|journal)\b|记账|账本|收支管理|待办(?:清单|事项)?|习惯打卡|笔记本|日记本/i;
+const RECORD_APP = /任务清单|\b(?:(?:expense|budget|habit|spending) tracker|ledger|to-?do (?:app|list)|notes? app|journal)\b|记账|账本|收支管理|待办(?:清单|事项)?|习惯打卡|笔记本|日记本/i;
 const PROGRESS = /\b(?:games?|puzzles?|quiz(?:zes)?|flashcards?|high score|(?:same-device|learning|reading|lesson|my|save) progress)\b|游戏|棋盘|最高分|(?:答题|阅读|学习|闯关|保存)进度/i;
 // A high score is a statistic, not a resumable tile game.
 const TILE_GAME = /(?:^|[^0-9])2048(?![0-9])|(?:数字|方块|数块)合并|合并计分|\b(?:tile|number)[ -]merg(?:e|ing)\b/i;
@@ -39,7 +39,8 @@ export function deliveryManifestRequiresPersistence(raw: string | null | undefin
 
 export function studioStorageRequirements(signals: StudioPersistenceSignals) {
   const interactions = readManifest(signals.deliveryManifestText)?.interactions;
-  const restoreAfterReload = Array.isArray(interactions) && interactions.some(step => step?.restoreAfterReload === true);
+  const explicitReload = signals.firstBuild === true && /(?:刷新|重新打开|重开页面).{0,18}(?:保留|恢复|不丢失)|(?:persist|keep|retain|restore).{0,60}(?:refresh|reload|reopen)/i.test(signals.userRequest);
+  const restoreAfterReload = explicitReload || Array.isArray(interactions) && interactions.some(step => step?.restoreAfterReload === true);
 
   // The plan can fill in details but cannot downgrade a user's records to
   // transient state. Ignore boilerplate included in every reconstructed brief.

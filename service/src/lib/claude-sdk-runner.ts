@@ -1,3 +1,4 @@
+import { transportVerdict } from "./confirmed-transport";
 import type Anthropic from "@anthropic-ai/sdk";
 import { generateStudioModelMessage } from "@atoms-demo/harness";
 import type { Sandbox } from "e2b";
@@ -207,7 +208,7 @@ export async function runLegacyClaudeMessagesLoop(
         code: e?.code,
         elapsedMs: turnElapsed,
       });
-      if (isClaudeProviderUnavailableError(e)) {
+      if (transportVerdict(e) !== "retry" || isClaudeProviderUnavailableError(e)) {
         throw new StudioAgentRuntimeError("MODEL_PROVIDER_UNAVAILABLE", "AI service is temporarily unavailable. Please retry.");
       }
       send({

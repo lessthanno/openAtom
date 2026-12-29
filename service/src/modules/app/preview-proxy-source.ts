@@ -58,6 +58,60 @@ export const PREVIEW_WRITE_BRIDGE = String.raw`(() => {
   };
 })();`;
 
+// A replacement VM has a new origin. Resolve the anonymous record owner
+// before the Vite entry reads localStorage or issues its first API request.
+const trustedEditors = (process.env.API_CORS_ORIGINS ?? "").split(",").map(s => s.trim())
+  .filter(s => /^https:\/\/[a-zA-Z0-9.-]+(?::[0-9]+)?$/.test(s));
+const previewEntry = String.raw`async function restoreIdentity() {
+  if (window.parent === window || !window.name.startsWith("oa-preview-")) return;
+  const editor = location.ancestorOrigins?.[0] || (document.referrer && new URL(document.referrer).origin);
+  if (!${JSON.stringify(trustedEditors)}.includes(editor)) return;
+  const nonce = crypto.randomUUID();
+  const fields = ["playerId", "vue-task-user-id"];
+  const prior = {};
+  for (const field of fields) {
+    const value = localStorage.getItem(field);
+    if (value && /^[a-zA-Z0-9_-]{16,80}$/.test(value)) prior[field] = value;
+  }
+  await new Promise((resolve, reject) => {
+    function send() {
+      parent.postMessage({type:"oa:identity-request", nonce, prior, scope:window.name}, editor);
+    }
+    const interval = setInterval(send, 250);
+    const timer = setTimeout(() => finish(false), 7000);
+    function finish(ok) {
+      clearInterval(interval);
+      clearTimeout(timer);
+      window.removeEventListener("message", receive);
+      if (ok) resolve(); else reject(new Error("Preview identity unavailable"));
+    }
+    function receive(event) {
+      if (event.source !== window.parent || event.origin !== editor ||
+          event.data?.type !== "oa:identity-result" || event.data.nonce !== nonce) return;
+      try {
+        for (const field of fields) {
+          const value = event.data.stored?.[field];
+          if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(value)) return finish(false);
+          if (prior[field] && prior[field] !== value) return finish(false);
+        }
+        for (const field of fields) if (!prior[field]) localStorage.setItem(field, event.data.stored[field]);
+        finish(true);
+      } catch { finish(false); }
+    }
+    window.addEventListener("message", receive);
+    send();
+  });
+}
+try {
+  await restoreIdentity();
+} catch (error) {
+  const message = document.createElement("p");
+  message.textContent = "Cannot load your preview identity. Check site storage and reopen Preview.";
+  document.body.replaceChildren(message);
+  throw error;
+}
+`;
+
 export const PREVIEW_PROXY_SOURCE = String.raw`import http from "node:http";
 import net from "node:net";
 import process from "node:process";
@@ -151,7 +205,10 @@ function forwardPreviewRequest(request, response, attempt = 0) {
         const html = stripCrossOriginAttributes(Buffer.concat(chunks).toString("utf8"));
         const bridge = ${JSON.stringify("<script>" + PREVIEW_WRITE_BRIDGE + "</script>")};
         const body = upstreamPort === vitePort && upstreamResponse.statusCode === 200
-          ? html.replace(/<head\b[^>]*>/i, (head) => head + bridge)
+          ? html.replace(/<script\s+type=["']module["']\s+src=["'](\/src\/main\.(?:tsx|ts|js))(?:\?t=\d+)?["']\s*>\s*<\/script>/,
+              (tag, entry) => request.headers["sec-fetch-dest"] === "iframe"
+                ? ${JSON.stringify('<script type="module">' + previewEntry)} + 'await import(' + JSON.stringify(entry) + ');</script>' : tag)
+            .replace(/<head\b[^>]*>/i, (head) => head + bridge)
           : html;
         const headers = { ...upstreamResponse.headers };
         delete headers["content-encoding"];

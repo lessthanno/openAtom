@@ -1,3 +1,4 @@
+import { transportVerdict } from "@/lib/confirmed-transport";
 import { checkPreviewCommand } from "@/lib/agent-loop/sandbox-tools";
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import {
@@ -27,6 +28,13 @@ import { type PrepareBuildCheckpointResult } from "./prepare-checkpoint";
 function approvedScope(plan: StudioPlanGateResult) {
   const answers = plan.clarifications ? "\n\nUser answers:\n" + plan.clarifications : "";
   return answers + "\n\nThe user has approved the following plan. Apply this scope, including any revisions:\n" + plan.summary;
+}
+
+// An optional planner transport failure after approval need not discard an
+// accepted brief. Never bypass a decision, quota, runtime error or tool failure.
+export function canUseApprovedBrief(reason: unknown, detail: unknown) {
+  return typeof reason === "string" && /^(?:generic|network|connection|transport)$/.test(reason) &&
+    typeof detail === "string" && transportVerdict(detail) === "retry";
 }
 
 export async function planBuild(ctx: PrepareBuildCheckpointResult) {
@@ -125,6 +133,10 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
       let planGateCompleted = false;
       if (!resumeSkillMd) {
         approvedPlan ??= await requestTurnPlan(ctx);
+        if (approvedPlan.stackSelection?.ok === false) {
+          result.unsupportedStack = result.error = approvedPlan.summary;
+          return;
+        }
         messageForClaude += approvedScope(approvedPlan) + "\n\nApproved implementation brief:\n" + approvedPlan.brief;
         planGateCompleted = true;
         emit.agentEnter(STUDIO_ENGINEER_AGENT);
@@ -224,6 +236,8 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
               },
               sharedOptions
             );
+      let plannerInterrupted = false;
+      let startedWork = false;
       for await (const ev of eventStream) {
         const e = ev as OrchestratorEvent & {
           meta?: Record<string, unknown>;
@@ -233,6 +247,17 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
             skillMd?: string;
           };
         };
+        if (e.type === "agent_tool" && e.agentKey === "planner" && e.tool === "cli.error") {
+          plannerInterrupted = canUseApprovedBrief(e.meta?.reason, e.meta?.message);
+        }
+        if ((e.type === "agent_enter" && e.agent?.key !== "planner") ||
+            (e.type === "agent_tool" && !e.tool?.startsWith("cli."))) startedWork = true;
+        if (e.type === "error" && plannerInterrupted && !startedWork && mode === "orchestrate" &&
+            approvedPlan?.brief.trim() && !directPatchMode && !persistedStudioResume.runtimeState?.pendingQuestion) {
+          if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioTurnCancelledError();
+          emit.log("The planner connection ended. Continuing from your approved brief with all delivery checks enabled.\n");
+          break;
+        }
         if (
           planGateCompleted &&
           ((e.type === "agent_enter" && e.agent?.key === "planner") || ("agentKey" in e && (e.agentKey === "planner" || e.agentKey === "designer")))

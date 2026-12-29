@@ -1,0 +1,63 @@
+import type { StudioPlanGateQuestion } from "./studio-plan-gate";
+
+type Option = { title: string; detail: string };
+
+function parseOption(raw: string): Option {
+  const [title, ...detail] = raw.split(/[:：\n]/u);
+  return { title: title.trim(), detail: detail.join(" ").trim() };
+}
+
+const canonical = (v: string) => v.replace(/[\s:：]+/gu, " ").trim().toLowerCase();
+
+// Only resolve an explicit reference to another option of this very question.
+// Preserve free text and the raw answers. Never infer all preceding options by index.
+export function resolveScope(question: StudioPlanGateQuestion, answer: string): string[] {
+  if (question.type !== "choice" || !question.options) return [];
+  const choices = question.options.map(parseOption);
+  const selected = choices.findIndex((c,i) => canonical(question.options![i]) === canonical(answer) ||
+    canonical(c.title) === canonical(answer));
+  if (selected < 0) return [];
+  const seen = new Set([selected]);
+  const inherited: string[] = [];
+  const visit = (option: Option) => {
+    const text = canonical(option.detail);
+    for (const [i,parent] of choices.entries()) {
+      if (seen.has(i) || !parent.detail || !parent.title) continue;
+      const key = canonical(parent.title);
+      const rest = text.startsWith(key) ? text.slice(key.length) : "";
+      const explicit = /^(?:\s+(?:features?\s+)?(?:plus|and|with)\b|\s*[+＋]|(?:的)?(?:功能)?(?:加上|再加|并增加))/iu.test(rest) ||
+        ["includes ", "everything in ", "all features of ", "包含", "包括"].some(prefix =>
+          text.startsWith(prefix + key) &&
+          /^(?:的(?:全部|所有)?功能)?(?:$|[ ,，、。+＋.；;])/.test(text.slice(prefix.length + key.length)));
+      if (explicit) {
+        seen.add(i);
+        visit(parent);
+        inherited.push(parent.title + " — " + parent.detail);
+      }
+    }
+  };
+  visit(choices[selected]);
+  return inherited;
+}
+
+export function taskScope(request: string, answers: string, revisions: string[]) {
+  if (!/任务清单|待办|任务列表|\b(?:to-?do|task)\s*(?:list|app|planner|manager)\b/i.test(request)) return;
+  let edit = false, clearCompleted = false;
+  for (const text of [answers, request, ...revisions]) {
+    for (const part of text.split(/[.,;，。；、\n]/u)) {
+      const enabled = !/不(?:用|要|需要|支持)|无需|去掉|取消功能|\b(?:omit|exclude|without|no|do not|don't)\b/i.test(part);
+      if (/\b(?:edit(?:ing)?|rename)\b|编辑|重命名|修改(?:标题|任务名)/i.test(part)) edit = enabled;
+      if (/\b(?:clear|remove|delete)\s+(?:all\s+)?(?:completed|done|finished)\b|(?:清空|清除|批量删除)(?:所有)?已完成/i.test(part)) clearCompleted = enabled;
+    }
+  }
+  if (edit || clearCompleted) return { edit, clearCompleted };
+}
+
+export function taskScopeText(actions: ReturnType<typeof taskScope>) {
+  if (!actions) return "";
+  return [
+    actions.edit && "Edit a task title, save it or cancel. Reject blank titles.",
+    actions.clearCompleted && "Confirm or cancel clearing all completed tasks. Keep open tasks and other users’ records.",
+    "Verify changes and cancellations after reloading.",
+  ].filter(Boolean).join(" ");
+}

@@ -61,10 +61,10 @@ source_files = [
     path
     for directory in (${uiRoots},)
     if directory.exists()
-    for path in directory.rglob("*.tsx")
+    for path in directory.rglob("*") if path.suffix in {".tsx", ".ts", ".vue", ".js", ".svelte"}
 ]
 
-for component in sorted(components_dir.glob("*.tsx")):
+for component in sorted(p for p in components_dir.glob("*") if p.suffix in {".tsx", ".vue", ".svelte"}):
     name = component.stem
     pattern = re.compile(rf"\\b{re.escape(name)}\\b")
     referenced = False
@@ -94,15 +94,15 @@ root = Path(".")
 source_files = []
 for directory in (${uiRoots},):
     if directory.exists():
-        source_files.extend(directory.rglob("*.tsx"))
+        source_files.extend(p for p in directory.rglob("*") if p.suffix in {".tsx", ".ts", ".vue", ".js", ".svelte"})
 
 visual_sources = []
 style_signal_count = 0
 for path in source_files:
-    if path.as_posix() in {"frontend/src/main.tsx"}:
+    if path.as_posix() in {"frontend/src/main.tsx", "frontend/src/main.ts", "frontend/src/main.js"}:
         continue
     text = path.read_text(errors="ignore")
-    signals = len(re.findall(r"\\bclassName\\s*=", text))
+    signals = len(re.findall(r"\\b(?:className|class)\\s*=", text))
     signals += len(re.findall(r"\\bstyle\\s*=\\s*\\{\\{", text))
     signals += len(re.findall(r"import\\s+['\\"][^'\\"]+\\.css['\\"]", text))
     if signals:
@@ -126,7 +126,7 @@ if style_signal_count < 6 and not custom_css:
 PY`)}`,
       { cwd: session.workDir, timeoutMs: 10_000, requestTimeoutMs: 15_000 }
     ),
-    runCaptured(sandbox, `bash -lc ${shellEscape(`find ${legacy ? "app components lib" : "frontend/src backend/src"} -type f \\( -name '*.ts' -o -name '*.tsx' \\) -print 2>/dev/null || true`)}`, {
+    runCaptured(sandbox, `bash -lc ${shellEscape(`find ${legacy ? "app components lib" : "frontend/src backend/src"} -type f \\( -name '*.ts' -o -name '*.tsx' -o -name '*.vue' -o -name '*.svelte' -o -name '*.js' \\) -print 2>/dev/null || true`)}`, {
       cwd: session.workDir,
       timeoutMs: 10_000,
       requestTimeoutMs: 15_000,
@@ -170,7 +170,7 @@ PY`)}`,
   }
 
   const blockingMountGateFiles: string[] = [];
-  const pagePath = legacy ? /^app\/(?:[A-Za-z0-9._@()\[\]-]+\/)*(?:page|layout)\.tsx$/ : /^frontend\/src\/(?:[A-Za-z0-9._@()\[\]-]+\/)*App\.tsx$/;
+  const pagePath = legacy ? /^app\/(?:[A-Za-z0-9._@()\[\]-]+\/)*(?:page|layout)\.tsx$/ : /^frontend\/src\/(?:[A-Za-z0-9._@()\[\]-]+\/)*(?:App\.(?:tsx|svelte|vue)|app\.component\.ts|render\.js)$/;
   for (const relativePath of (sourceFileList.stdout || "").split("\n")) {
     const cleanPath = relativePath.trim();
     if (!pagePath.test(cleanPath) || cleanPath.split("/").includes("..")) continue;

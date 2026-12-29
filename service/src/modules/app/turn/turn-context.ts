@@ -46,6 +46,7 @@ export type TurnRequest = {
   }>;
 };
 interface TurnResult {
+  unsupportedStack?: string;
   requiresSnapshot?: boolean;
   delivered?: boolean;
   source?: import("../studio-source-authority").StudioSourceIdentity;

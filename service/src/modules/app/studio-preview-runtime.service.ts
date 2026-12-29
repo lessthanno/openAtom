@@ -65,7 +65,7 @@ export class StudioPreviewRuntimeService {
     return paused;
   }
 
-  public async restartPreviewServerAfterPublishBuild(sandbox: Sandbox, sessionId: string, workDir: string): Promise<void> {
+  public async restartPreviewServerAfterPublishBuild(sandbox: Sandbox, sessionId: string, workDir: string, phase: "bootstrap" | "delivery" = "delivery"): Promise<void> {
     const { legacy, command } = await previewLaunch(sandbox, workDir);
     const cache = legacy ? ".next" : "frontend/dist backend/dist";
     await sandbox.commands.run(
@@ -100,7 +100,10 @@ export class StudioPreviewRuntimeService {
       retryDelayMs: 1_000,
       rejectDefaultScaffold: true,
     });
-    if (previewReadiness.status !== "ready") {
+    // During initial dependency installation there is no generated app yet.
+    // A healthy template proves transport only. All delivery probes stay strict.
+    const templateReady = phase === "bootstrap" && previewReadiness.status === "default-scaffold";
+    if (previewReadiness.status !== "ready" && !templateReady) {
       const log = await sandbox.commands
         .run(`tail -n 80 ${PREVIEW_LOG_PATH} 2>/dev/null || echo '(no log)'`, {
           cwd: workDir,
@@ -204,7 +207,7 @@ export class StudioPreviewRuntimeService {
     void localStage(session.buildSessionId ?? session.sessionId, "dependencies-cold-validated", 0);
   }
 
-  public async syncDependenciesForManifestChange(sandbox: Sandbox, session: SessionRecord, send: SseSend): Promise<void> {
+  public async syncDependenciesForManifestChange(sandbox: Sandbox, session: SessionRecord, send: SseSend, phase: "bootstrap" | "delivery" = "delivery"): Promise<void> {
     const workDir = session.workDir ?? "/home/user/app";
     const measure = async <T>(name: string, fn: () => Promise<T>) => {
       const start = performance.now();
@@ -248,7 +251,7 @@ export class StudioPreviewRuntimeService {
       throw new Error(`npm install failed after package.json changed (exit ${install.exitCode})\n${(install.stderr || install.stdout || "").slice(-1200)}`);
     }
     send({ phase: "starting-preview", message: "Restarting preview after dependency sync..." });
-    await measure("dependencies-restart", () => this.restartPreviewServerAfterPublishBuild(sandbox, session.sessionId, workDir));
+    await measure("dependencies-restart", () => this.restartPreviewServerAfterPublishBuild(sandbox, session.sessionId, workDir, phase));
     await this.refreshSessionDependencyFingerprint(sandbox, session);
   }
 

@@ -4,6 +4,7 @@ import { StudioPreviewLoadingState } from "../studio/StudioPreviewLoadingState";
 import { StudioPreviewInterruption } from "../studio/StudioPreviewInterruption";
 import { localizeLegacyStudioChromeCopy, localizeLegacyStudioProblemCopy } from "@/lib/studioLegacyChromeCopy";
 import { isStudioRuntimeBootPhase, studioPreviewLoadingCopy } from "@/lib/studioLivePhase";
+import { firstPreviewFailure } from "./preview-view";
 import { type StudioController } from "./use-studio-controller";
 import { UI_LANGUAGE, isHttpUrl } from "./studio-runtime";
 
@@ -173,6 +174,7 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
     retryPreviewRecovery,
   } = studio;
   const backupFailed = usePreviewBackup(studio);
+  const failure = firstPreviewFailure(previewView, studio.conversationProblem);
   const previewHasError = previewView === "reconnect-failed" || previewView === "unavailable";
   const previewProcessActive = showPreviewContinuityOverlay || ["building", "loading", "restoring", "reconnecting"].includes(previewView);
   const processPhase = previewHasError ? (lastPreviewBootPhase.current ?? "") : phase;
@@ -206,6 +208,9 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
     const plan = studio.pendingQuestion?.questions?.some((q) => q.id === "__plan__");
     const title = plan ? "Review the plan to start building" : "Answer the questions to continue";
     return <StudioPreviewLoadingState active={false} title={title} detail={title} />;
+  }
+  if (activeTab === "preview" && !studio.hasPreviewUrl && !studio.loading && failure) {
+    return <StudioPreviewLoadingState active={false} {...failure} />;
   }
   return (
     <>
@@ -248,7 +253,8 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
             >
               <iframe
                 ref={previewIframeRef}
-                key={`preview-${previewVersion}`}
+                key={`preview-${previewVersion}-${sid}-${studio.runtimeSid}-${iframeUrl}`}
+                name={sid && studio.runtimeSid ? "oa-preview-" + sid : undefined}
                 src={iframeUrl}
                 inert={previewInteractionBlocked}
                 aria-hidden={previewInteractionBlocked || undefined}

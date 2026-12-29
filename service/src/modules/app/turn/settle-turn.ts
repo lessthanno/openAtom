@@ -61,11 +61,11 @@ export async function settleTurn(ctx: TurnContext) {
         : classifiedFailure
           ? {
               kind: "failed",
-              stage: classifiedFailure.stage,
+              stage: result.unsupportedStack ? "planning" : classifiedFailure.stage,
               code: classifiedFailure.code,
               cause: result.error,
-              summary: buildStudioFailureSummary(result.error, responseLanguage),
-              retryable: classifiedFailure.retryable,
+              summary: result.unsupportedStack ?? buildStudioFailureSummary(result.error, responseLanguage),
+              retryable: !result.unsupportedStack && classifiedFailure.retryable,
               context: outcomeContext,
             }
           : {

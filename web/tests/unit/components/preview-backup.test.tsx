@@ -26,7 +26,7 @@ function notify(source: Window = frame, from = origin, requestId = crypto.random
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
-  vi.mocked(apiFetch).mockResolvedValue(new Response(null));
+  vi.mocked(apiFetch).mockReset().mockImplementation(async () => Response.json({ saved: true }));
   root = createRoot(host);
   act(() => root.render(<Pane />));
 });
@@ -47,12 +47,12 @@ it("requires exact frame and origin and passes only the project binding", async 
   expect(apiFetch).toHaveBeenCalledWith("/api/app/project/preview-data", expect.objectContaining({
     method: "POST", body: JSON.stringify({runtimeSessionId: "runtime", previewUrl: origin}),
   }));
-  expect(frame.postMessage).toHaveBeenCalledWith({type: "oa:preview-ack", requestId: id}, origin);
+  expect(frame.postMessage).toHaveBeenCalledWith({type: "oa:preview-ack", requestId: id, saved: true}, origin);
 });
 
 it("coalesces concurrent writes into a second backup and clears a failure after success", async () => {
   vi.useFakeTimers();
-  vi.mocked(apiFetch).mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ error: { message: "Preview changed." } }, { status: 409 }));
   await act(async () => { notify(); notify(); notify(); });
   expect(apiFetch).toHaveBeenCalledOnce();
   expect(host.textContent).toBe("warning");
@@ -73,4 +73,37 @@ it("does not apply an old request to a new editor", async () => {
   expect(frame.postMessage).not.toHaveBeenCalled();
   await act(async () => { notify(); });
   expect(apiFetch).toHaveBeenLastCalledWith("/api/app/another/preview-data", expect.anything());
+});
+
+it.each([null, {}, { saved: false }, { saved: "true" }])("never confirms an ambiguous or failed checkpoint %j", async result => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json(result));
+  let id="";
+  await act(async () => { id=notify(); });
+  expect(frame.postMessage).toHaveBeenCalledWith({type: "oa:preview-ack", requestId: id, saved: false}, origin);
+  expect(host.textContent).toBe("warning");
+});
+
+it("retries a busy checkpoint and a lost response without duplicating the app mutation", async () => {
+  vi.useFakeTimers();
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({error:{code:"PREVIEW_SYNC_BUSY"}},{status:409}))
+    .mockRejectedValueOnce(new Error("offline"));
+  let id="";
+  await act(async () => { id=notify(); });
+  expect(frame.postMessage).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+  expect(apiFetch).toHaveBeenCalledTimes(3);
+  expect(vi.mocked(apiFetch).mock.calls.map(c=>c[0])).toEqual(Array(3).fill("/api/app/project/preview-data"));
+  expect(frame.postMessage).toHaveBeenCalledOnce();
+  expect(frame.postMessage).toHaveBeenCalledWith({type: "oa:preview-ack", requestId: id, saved: true}, origin);
+});
+
+it("gives a single negative acknowledgement after three lost responses", async () => {
+  vi.useFakeTimers();
+  vi.mocked(apiFetch).mockRejectedValue(new Error("offline"));
+  await act(async () => { notify(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(35000); });
+  expect(apiFetch).toHaveBeenCalledTimes(3);
+  expect(frame.postMessage).toHaveBeenCalledOnce();
+  expect(frame.postMessage).toHaveBeenCalledWith(expect.objectContaining({saved:false}),origin);
+  expect(host.textContent).toBe("warning");
 });

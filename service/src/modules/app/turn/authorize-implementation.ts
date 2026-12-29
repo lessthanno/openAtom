@@ -1,3 +1,6 @@
+import { selectStack, stackNotice, webStacks } from "./stack-selection";
+import { mountedStack, environmentFiles } from "./web-environment";
+import { isLegacyNextWorkspace } from "../legacy-next";
 import { createAwaitingRuntimeCheckpoint, createStudioBuildGraph, ensureStudioBuildGraphCapabilities } from "@atoms-demo/harness";
 import { publicStudioBuildCheckpoint } from "../studio-build-checkpoint-projection";
 import { deliveryManifestRequiresPersistence, studioStorageRequirements } from "../studio-persistence-routing";
@@ -86,6 +89,21 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
     await recordTurnIncrement(session);
     return;
   }
+  const files = beforeWorkspaceSnapshot.files;
+  const existing = directPatchMode ? mountedStack(files) : undefined;
+  const selected = ctx.approvedPlan?.stackSelection ?? selectStack(ctx.params.message,existing);
+  const stop = (reason:string):undefined => {
+    result.unsupportedStack = result.error = stackNotice(reason, ctx.responseLanguage);
+    ctx.emit.agentSpeak("lead", result.error);
+    return undefined;
+  };
+  if (!selected.ok) return stop(selected.reason);
+  const target = isLegacyNextWorkspace(files) ? undefined : selected.stack;
+  if (selected.explicit && (!target || directPatchMode && target !== existing)) return stop(webStacks[selected.stack].title);
+  const initialize = !directPatchMode && !existingDeliveryManifestText && target && target!=="react" && mountedStack(files)!==target;
+  const frontend = initialize ? environmentFiles(target,files) : [];
+  if (initialize && !frontend.length) return stop(webStacks[target].title);
+  const enforceStack = !!target && (selected.explicit || target !== "react");
   try {
     awaitingStudioCheckpoint = await services.studioBuildRuntime.prepare(durableStudioBuildSessionId, awaitingStudioCheckpoint, beforeWorkspaceSnapshot);
   } catch (error) {
@@ -144,6 +162,7 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
 
   return {
     ...ctx,
+    target, frontend, enforceStack, legacyVue: directPatchMode && existing === "vue" && files.some(f => f.path==="frontend/src/main.tsx") && !files.some(f=>f.path==="frontend/src/main.ts"),
     persistenceRequired,
     restoreAfterReload,
     restoreBoard,

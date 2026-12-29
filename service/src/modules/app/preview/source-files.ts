@@ -37,7 +37,7 @@ export async function sessionFiles(resources: PreviewResources, sid: string, pat
 
   // Keep this dead simple — xargs + nested quotes blew up earlier.
   // Two separate runs: find paths, then stat for sizes. Max 200 files.
-  const extExpr = ["ts", "tsx", "js", "jsx", "mjs", "json", "md", "toml", "css", "html", "sql", "prisma", "yaml", "yml"].map((e) => `-name '*.${e}'`).join(" -o ");
+  const extExpr = ["ts", "tsx", "js", "jsx", "mjs", "vue", "svelte", "json", "md", "toml", "css", "html", "sql", "prisma", "yaml", "yml"].map((e) => `-name '*.${e}'`).join(" -o ");
   const findPaths =
     `cd ${liveSession.workDir} && ` +
     `find . -type f \\( ${extExpr} \\) ` +

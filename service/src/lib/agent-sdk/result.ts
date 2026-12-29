@@ -1,3 +1,4 @@
+import { ConfirmedTransportInterruption, transportVerdict } from "../confirmed-transport";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { isClaudeProviderUnavailableError, isInternalStudioReasoningNarration, type ClaudeAgentLoopResult } from "../claude-sdk-runner";
@@ -44,7 +45,12 @@ export function resultStopReason(result: SDKResultMessage): ClaudeAgentLoopResul
   return "error";
 }
 
-export function throwStableSdkFailure(message: string, unknownAsRuntimeInterruption = false): void {
+export function throwStableSdkFailure(message: string, unknownAsRuntimeInterruption = false, error?: unknown): void {
+  const verdict = transportVerdict({ message, cause: error });
+  if (unknownAsRuntimeInterruption && verdict === "retry") throw new ConfirmedTransportInterruption(isClaudeProviderUnavailableError(message));
+  if (verdict === "stop" && unknownAsRuntimeInterruption) {
+    throw new StudioAgentRuntimeError("MODEL_PROVIDER_UNAVAILABLE", "AI service is temporarily unavailable. Please retry.");
+  }
   if (isClaudeProviderUnavailableError(message)) {
     throw new StudioAgentRuntimeError("MODEL_PROVIDER_UNAVAILABLE", "AI service is temporarily unavailable. Please retry.");
   }

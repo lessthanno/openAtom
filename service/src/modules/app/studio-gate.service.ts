@@ -1,3 +1,4 @@
+import { missingTaskActions, taskProofArgs, type TaskActions } from "./task-action-proof";
 import { runCaptured, shellEscape } from "@/lib/app-runtime";
 import { assessBrowserDeliveryEvidence, detectBrowserDeliveryRequirements, type BrowserDeliveryEvidence, runBrowserDeliveryGate, runBrowserDeliveryPersistenceGate } from "@/lib/browser-delivery-gate";
 import { type SessionRecord } from "@/lib/e2b-sessions";
@@ -19,7 +20,9 @@ function describePassedProbes(kind: string, probes: ReadonlyArray<{ name: string
 
 // Scoped to one verification pass. Never retain evidence across edits or restores.
 export type ProbePair = {
+  taskActions?: TaskActions;
   collectCover?: boolean;
+  compileFrontend?: boolean;
   restoreAfterReload?: boolean;
   restoreBoard?: boolean;
   previousPersistence?: BrowserDeliveryEvidence["persistence"];
@@ -48,16 +51,22 @@ export class StudioGateService {
     pair?: ProbePair
   ): Promise<{ status: "passed" | "failed" | "not_applicable"; evidence: string[] }> {
     if (context.gate === "code") {
-      const result = await runCaptured(sandbox, "npx --no-install tsc --noEmit --pretty false", {
+      // Bundle in memory so an invalid .svelte or .js module is repairable
+      // before delivery. This is a fixed command, never a model-provided script.
+      const checker = pair?.compileFrontend && context.afterSnapshot.files.some(f=>f.path === "frontend/src/App.vue")
+        ? "./node_modules/.bin/vue-tsc --noEmit --pretty false"
+        : "npx --no-install tsc --noEmit --pretty false";
+      const compile = pair?.compileFrontend ? ` && node --input-type=module -e 'import {build} from "vite"; await build({configFile:"frontend/vite.config.ts",build:{write:false},logLevel:"error"})'` : "";
+      const result = await runCaptured(sandbox, checker + compile, {
         cwd: session.workDir,
         timeoutMs: 60_000,
         requestTimeoutMs: 75_000,
       });
       return result.exitCode === 0
-        ? { status: "passed", evidence: ["TypeScript check passed (tsc --noEmit exit code 0)"] }
+        ? { status: "passed", evidence: [compile ? "TypeScript and Vite build passed" : "TypeScript check passed (tsc --noEmit exit code 0)"] }
         : {
             status: "failed",
-            evidence: [`E2B TypeScript command exited ${result.exitCode}: ${(result.stdout || result.stderr || "no diagnostics").slice(-1200)}`],
+            evidence: [`E2B TypeScript${compile ? " / Vite" : ""} command exited ${result.exitCode}: ${(result.stdout || result.stderr || "no diagnostics").slice(-1200)}`],
           };
     }
 
@@ -168,7 +177,7 @@ export class StudioGateService {
         execute: async (command) => {
           const result = await runPreviewVerificationOperation(
             () =>
-              runCaptured(sandbox, command + (includeInteractions && (onProjectCover || pair?.collectCover) ? " --project-cover" : "") + (includeInteractions ? contractArg : ""), {
+              runCaptured(sandbox, command + (includeInteractions && (onProjectCover || pair?.collectCover) ? " --project-cover" : "") + (includeInteractions ? contractArg + taskProofArgs(pair?.taskActions) : ""), {
                 cwd: session.workDir,
                 timeoutMs: 90_000,
                 requestTimeoutMs: 100_000,
@@ -229,13 +238,14 @@ export class StudioGateService {
       }
       const publicIssues = await this.verifyPublicPreviewAssets(session.previewUrl, isCancellationRequested);
       if (publicIssues.length > 0) return { status: "failed", evidence: publicIssues.slice(0, 8) };
-      const sourcePath = legacy ? /^(?:app|lib|components)\/.+\.tsx?$/ : /^(?:frontend|backend)\/.+\.(?:ts|tsx)$/;
+      const sourcePath = legacy ? /^(?:app|lib|components)\/.+\.tsx?$/ : /^(?:frontend|backend)\/.+\.(?:ts|tsx|js|jsx|mjs|svelte|vue)$/;
       const sourceByPath = Object.fromEntries(
         context.afterSnapshot.files
           .filter((file): file is typeof file & { text: string } => typeof file.text === "string" && sourcePath.test(file.path))
           .map((file) => [file.path, file.text])
       );
       const requirements = detectBrowserDeliveryRequirements(sourceByPath);
+      if (pair?.compileFrontend && /可交互|可直接操作|点击|勾选|切换|拖拽|方向键|\b(?:interactive|click|toggle|drag|keyboard)\b/i.test(userRequest)) requirements.interaction = true;
       if (pair?.restoreAfterReload) requirements.restoreAfterReload = true;
       if (pair?.restoreBoard) requirements.restoreBoard = true;
       let delivery: Awaited<ReturnType<typeof runBrowserDeliveryGate>> | null = null;
@@ -254,7 +264,7 @@ export class StudioGateService {
           execute: async (command) => {
             const result = await runPreviewVerificationOperation(
               () =>
-                runCaptured(sandbox, onProjectCover ? command + " --project-cover" : command, {
+                runCaptured(sandbox, command + taskProofArgs(pair?.taskActions) + (onProjectCover ? " --project-cover" : ""), {
                   cwd: session.workDir,
                   timeoutMs: 90_000,
                   requestTimeoutMs: 100_000,
@@ -277,6 +287,10 @@ export class StudioGateService {
         if (attempt < 2) await waitForPreviewProbeRetry(1_500, isCancellationRequested);
       }
       if (!delivery) return { status: "failed", evidence: ["Browser delivery verification did not run."] };
+      if (delivery.ok) {
+        const missing = missingTaskActions(pair?.taskActions, delivery.evidence);
+        if (missing.length) return { status: "failed", evidence: missing };
+      }
       if (delivery.ok && delivery.evidence?.projectCover) onProjectCover?.(delivery.evidence.projectCover);
       return delivery.ok
         ? {

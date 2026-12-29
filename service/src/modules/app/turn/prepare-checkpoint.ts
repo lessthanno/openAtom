@@ -42,6 +42,10 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
   if (!approvedPlan && (clarifyFirst || requestsStudioPlanApproval(params.message))) {
     try {
       approvedPlan = await requestTurnPlan(ctx, !clarifyFirst);
+      if (approvedPlan.stackSelection?.ok === false) {
+        result.unsupportedStack = result.error = approvedPlan.summary;
+        return;
+      }
       if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioTurnCancelledError();
     } catch (error) {
       if (error instanceof StudioTurnCancelledError) {

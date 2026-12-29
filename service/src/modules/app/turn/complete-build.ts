@@ -1,3 +1,4 @@
+import { stackIssues } from "./web-environment";
 import { installationId } from "../gates/dependency-state";
 import { localStage } from "../local-stage";
 import { rememberPersistence } from "./display-proof";
@@ -103,7 +104,7 @@ export async function completeBuild(ctx: ImplementBuildResult) {
   let completedBuildCheckpoint: StudioBuildCheckpoint;
   let projectCover: string | undefined;
   try {
-    const probes: ProbePair = { restoreAfterReload: ctx.restoreAfterReload, restoreBoard: ctx.restoreBoard };
+    const probes: ProbePair = { taskActions: ctx.approvedPlan?.taskActions, compileFrontend: ctx.enforceStack, restoreAfterReload: ctx.restoreAfterReload, restoreBoard: ctx.restoreBoard };
     completedBuildCheckpoint = await services.studioBuildRuntime.execute({
       executionId: studioExecutionId,
       buildSessionId: durableStudioBuildSessionId,
@@ -112,6 +113,10 @@ export async function completeBuild(ctx: ImplementBuildResult) {
       workDir: buildGraphSession.workDir,
       captureWorkspace: () => captureStudioWorkspaceSnapshot(workspace.sandbox, buildGraphSession.workDir),
       evaluateGate: (context) => timed(services.log, durableStudioBuildSessionId, turnId, "final-" + context.gate, async () => {
+        if (context.gate === "code" && ctx.enforceStack && ctx.target) {
+          const issues = stackIssues(ctx.target,context.afterSnapshot.files,ctx.legacyVue,ctx.implementationRequest);
+          if (issues.length) return {status:"failed" as const,evidence:issues};
+        }
         if (context.gate === "code" && verifiedCode) {
           const pass = verifiedCode;
           verifiedCode = undefined;

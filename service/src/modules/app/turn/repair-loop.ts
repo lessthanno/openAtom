@@ -1,3 +1,7 @@
+import { taskActionInstruction, taskProofArgs } from "../task-action-proof";
+import { stackIssues } from "./web-environment";
+import { implementationProfile } from "./stack-selection";
+import { codingInstructions } from "@/lib/agent-loop/coding-instructions";
 import { installationId } from "../gates/dependency-state";
 import { localStage } from "../local-stage";
 import { onlyStaticHeadingChanged, priorPersistence } from "./display-proof";
@@ -54,6 +58,8 @@ export function createRepairLoop(
     studioBuildGraph,
   } = ctx;
   const activeSession = session;
+  const taskActions = ctx.approvedPlan?.taskActions;
+  const needsTaskProof = Boolean(taskProofArgs(taskActions));
   const repairBuildGraph = studioBuildGraph;
   const repairBeforeSnapshot = beforeWorkspaceSnapshot;
   const repairCheckpoint = repair.checkpoint;
@@ -78,11 +84,16 @@ export function createRepairLoop(
     if (await isTurnCancellationRequested(runtimeSessionId, turnId)) throw new StudioBuildCancelledError();
 
     const verification = await measure("render", () => services.gates.verifyGeneratedAppRender(workspace.sandbox, activeSession, isLegacyNextWorkspace(repairBeforeSnapshot.files)));
+    if (ctx.enforceStack && !synced) return {ok:false, issues:["Required packages could not be synchronized. Restore the selected package versions and installation before retrying."]};
     if (verification.ok) {
       const afterSnapshot = await measure("verify-snapshot", () => captureStudioWorkspaceSnapshot(workspace.sandbox, activeSession.workDir));
+      if (ctx.enforceStack && ctx.target) {
+        const issues = stackIssues(ctx.target, afterSnapshot.files, ctx.legacyVue, ctx.implementationRequest);
+        if (issues.length) return { ok: false, issues };
+      }
       const fileDiff = diffWorkspaceSnapshots(repairBeforeSnapshot, afterSnapshot);
       let candidate: VerifiedDatabase | undefined;
-      const probes: ProbePair | undefined = repairCheckpoint.gates.some(g => g.required && g.gate === "browser") ? { collectCover: true, restoreAfterReload: ctx.restoreAfterReload, restoreBoard: ctx.restoreBoard } : undefined;
+      const probes: ProbePair | undefined = needsTaskProof || repairCheckpoint.gates.some(g => g.required && g.gate === "browser") ? { taskActions, collectCover: true, compileFrontend: ctx.enforceStack, restoreAfterReload: ctx.restoreAfterReload, restoreBoard: ctx.restoreBoard } : undefined;
       if (synced && probes && activeSession.buildSessionId === durableStudioBuildSessionId) {
         const prior = await priorPersistence(activeSession, studioExecutionId, repairBeforeSnapshot, afterSnapshot);
         if (prior && await installationId(workspace.sandbox, activeSession.workDir) === activeSession.syncedDependencyFingerprint) {
@@ -90,7 +101,7 @@ export function createRepairLoop(
         }
       }
       const gateVerification = await verifyRepairableStudioBuildGates({
-        requiredGates: repairCheckpoint.gates.filter((gate) => gate.required).map((gate) => gate.gate as ArtifactGate),
+        requiredGates: [...repairCheckpoint.gates.filter((gate) => gate.required).map((gate) => gate.gate as ArtifactGate), ...(needsTaskProof ? ["browser" as const] : [])],
         evaluate: async (gate) => {
           const check = await measure("verify-" + gate, () => services.gates.evaluateStudioBuildGate(
             {
@@ -237,6 +248,11 @@ export function createRepairLoop(
       const remainingBudgetMs = verificationDeadlineMs - Date.now();
       if (remainingBudgetMs < 60_000) break;
       attempt += 1;
+      if (ctx.enforceStack && ctx.target) {
+        const profile = implementationProfile(ctx.target, ctx.legacyVue);
+        currentPrompt = "Required framework throughout this turn: "+profile.title+". Edit frontend/src/"+profile.file+". "+profile.rule+"\n"+currentPrompt;
+      }
+      if (needsTaskProof) currentPrompt = taskActionInstruction(taskActions) + currentPrompt;
       const mutationOnly = isStudioMutationOnlyFailure(lastIssues);
       const runPolicy = studioImplementationRunPolicy(attempt, { mutationOnly });
       const repairing = !mutationOnly && (attempt > 1 || lastIssues.length > 0);
@@ -254,6 +270,7 @@ export function createRepairLoop(
         repair.verified = undefined;
         result = await measure("model-tools", () => runClaudeAgentLoop(workspace.sandbox, activeSession, currentPrompt, env, send, {
           agentKey: "impl",
+          ...(ctx.enforceStack && ctx.target ? { systemPrompt: codingInstructions(implementationProfile(ctx.target, ctx.legacyVue)) } : {}),
           transcriptScopeId: turnId,
           resetTranscriptBeforeRun: repairing,
           requireSourceMutation: true,

@@ -2,6 +2,35 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { PREVIEW_WRITE_BRIDGE, PREVIEW_PROXY_SOURCE } from "@/modules/app/preview-proxy-source";
 
+function injectedPage(entry: string, destination = "iframe"): string {
+  const transform = PREVIEW_PROXY_SOURCE.slice(PREVIEW_PROXY_SOURCE.indexOf("const bridge = "), PREVIEW_PROXY_SOURCE.indexOf("const headers = { ...upstreamResponse.headers"));
+  return runInNewContext(transform + "\nbody", {
+    html: `<head></head><body><script type="module" src="${entry}"></script></body>`,
+    upstreamPort: 3001, vitePort: 3001, upstreamResponse: { statusCode: 200 },
+    request: { headers: { "sec-fetch-dest": destination } },
+  });
+}
+
+it.each(["main.tsx", "main.ts", "main.js"])("resolves preview identity before importing %s in an iframe", (file) => {
+  const entry = "/src/" + file;
+  const page = injectedPage(entry + "?t=123");
+  expect(page).toContain("await restoreIdentity()");
+  expect(page).toContain("event.origin !== editor");
+  expect(page).toContain("event.data.nonce !== nonce");
+  expect(page).not.toContain('src="/src/');
+  expect(page.match(/await import\(.*\);/g)).toEqual([`await import("${entry}");`]);
+  expect(page.indexOf("await restoreIdentity()")).toBeLessThan(page.indexOf("await import("));
+  expect(injectedPage(entry, "document")).not.toContain("await restoreIdentity()");
+});
+
+it.each(["/src/main.jsx", "/src/main.ts?raw", "/src/other.ts", "https://example.org/src/main.ts", "/src/main.ts/extra"])(
+  "does not turn unrelated entries into a dynamic import: %s", (entry) => {
+    const page = injectedPage(entry);
+    expect(page).toContain(`src="${entry}"`);
+    expect(page).not.toContain("await restoreIdentity()");
+  }
+);
+
 function preview(top = false) {
   const parent = { postMessage: vi.fn() };
   const send = vi.fn(async () => ({ ok: true }));

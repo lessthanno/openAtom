@@ -128,3 +128,23 @@ export function shouldShowStudioPreviewEmptyIdentity(input: { view: StudioPrevie
   if (input.view !== "building") return true;
   return !input.hasCompletedBuild && !input.hasWrittenFiles;
 }
+
+/** Do not obscure a live frame, decision, or resumed turn with an old failure. */
+export function firstPreviewFailure(view: StudioPreviewView, problem?: StudioProblem) {
+  if (view !== "empty" || problem?.surface !== "conversation" || problem.state !== "active") return;
+  const title = /^(?:MODEL_PROVIDER_UNAVAILABLE|MODEL_RUNTIME_INTERRUPTED|AI_CONNECTION_ENDED)$/.test(problem.code) ||
+    /^The AI service connection ended/i.test(problem.message)
+    ? "AI connection ended"
+    : /^(?:STUDIO_VERIFICATION_FAILED|STUDIO_APP_CHECK_FAILED)$/.test(problem.code) ||
+        /^The generated app did not pass interaction/i.test(problem.message)
+      ? "App check failed"
+      : "Build interrupted";
+  return {
+    title,
+    detail: "The build stopped before the preview was ready. Open Chat to review the last step and saved work.",
+    error: {
+      code: /^[A-Z0-9_]{1,80}$/.test(problem.code) ? problem.code : undefined,
+      diagnosticId: problem.diagnosticId && /^[a-zA-Z0-9_-]{1,64}$/.test(problem.diagnosticId) ? problem.diagnosticId : undefined,
+    },
+  };
+}

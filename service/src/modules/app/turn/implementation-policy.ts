@@ -1,4 +1,4 @@
-import { StudioAgentRuntimeError } from "@/lib/studio-agent-runtime";
+import { transportVerdict } from "@/lib/confirmed-transport";
 import { compactStudioPromptText } from "../studio-implementation-prompts";
 import { isStudioSandboxLifecycleError } from "../studio-sandbox-recovery";
 import { type BuildTurnHistoryMessage, type PersistedRuntimeContextWindow } from "./turn-history";
@@ -28,37 +28,8 @@ export function isStudioImplementationRuntimeInterruption(stopReason: string | n
  * lifecycle failures keep their dedicated recovery/error paths.
  */
 
-export function isStudioImplementationTransportInterruption(error: unknown, seen = new Set<unknown>()): boolean {
-  if (error instanceof StudioAgentRuntimeError || isStudioSandboxLifecycleError(error)) return false;
-  if (error && typeof error === "object") {
-    if (seen.has(error)) return false;
-    seen.add(error);
-  }
-
-  const message =
-    error instanceof Error
-      ? error.message
-      : error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string"
-        ? ((error as { message: string }).message ?? "")
-        : typeof error === "string"
-          ? error
-          : "";
-  if (
-    /fetch failed|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT)|premature close|other side closed|(?:connection|stream)[^\n]{0,80}(?:closed|ended|interrupted|reset)/i.test(
-      message
-    )
-  ) {
-    return true;
-  }
-
-  if (error && typeof error === "object") {
-    const nested = error as { cause?: unknown; errors?: unknown };
-    if (isStudioImplementationTransportInterruption(nested.cause, seen)) return true;
-    if (Array.isArray(nested.errors)) {
-      return nested.errors.some((candidate) => isStudioImplementationTransportInterruption(candidate, seen));
-    }
-  }
-  return false;
+export function isStudioImplementationTransportInterruption(error: unknown): boolean {
+  return !isStudioSandboxLifecycleError(error) && transportVerdict(error) === "retry";
 }
 
 export function studioImplementationRunPolicy(
@@ -131,7 +102,7 @@ export function buildPartialBuildResumeSkillMd(args: {
     "- `/`: Main responsive web app satisfying the original user request.",
     "",
     "## Implementation Requirements",
-    "- Replace the starter scaffold in `frontend/src/App.tsx` with the real app UI.",
+    "- Replace the starter scaffold in the selected frontend main component with the real app UI.",
     "- Override any starter instructions asking you to test each endpoint. Only GET the home page for a smoke check. Never write test data into Preview. Leave mutation tests to isolated delivery probes.",
     "- For interactive, persistence, or download behavior, read the workspace `CLAUDE.md` delivery-evidence contract and create the required real `.atoms-delivery.json` probes.",
     "- Write every user-facing string in the generated app in the language of the user's request (a Chinese request gets a Chinese UI), unless the user asks for another language.",

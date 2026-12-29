@@ -36,14 +36,22 @@ function classifyFailure(raw: string): ClaudeCliError["reason"] | null {
   return null;
 }
 
+function gatewayFailureText(error: unknown, seen = new Set<unknown>()): string {
+  if (typeof error === "string") return error;
+  if (!error || typeof error !== "object" || seen.has(error)) return "";
+  if (seen.size >= 16) return "invalid request";
+  seen.add(error);
+  const e = error as Record<string, unknown>;
+  const details = [e.status, e.statusCode, e.code, e.name, e.message, e.type, e.reason]
+    .filter(v => typeof v === "string" || typeof v === "number");
+  const nested = [e.cause, e.error, e.response, ...(Array.isArray(e.errors) ? e.errors : [])];
+  return [...details, ...nested.map(value => gatewayFailureText(value, seen))].join(" ");
+}
+
 function isTransientGatewayStreamFailure(error: unknown): boolean {
-  const candidate = error as { status?: unknown; message?: unknown; error?: { message?: unknown } };
-  const status = typeof candidate?.status === "number" ? candidate.status : null;
-  if (status !== null && [408, 425, 429, 500, 502, 503, 504].includes(status)) return true;
-  const message = [candidate?.message, candidate?.error?.message].filter((value): value is string => typeof value === "string").join(" ");
-  return /\b(?:408|425|429|500|502|503|504)\b|UPSTREAM_(?:PROVIDER_ERROR|RATE_LIMITED|UNAVAILABLE|TIMEOUT)|GATEWAY_UNAVAILABLE|fetch failed|ECONNRESET|socket hang up/i.test(
-    message
-  );
+  const text = gatewayFailureText(error);
+  if (classifyFailure(text) || /\b(?:401|402|403|429)\b|authenticat|api[_ -]?key|invalid[_ -]?token|credit|rate[_ -]?limit|quota|billing|balance|budget|cancel|permission|forbidden|too many requests|abort|invalid[_ -]?request|bad request/i.test(text)) return false;
+  return /\b(?:408|425|502|503|504)\b|UPSTREAM_(?:UNAVAILABLE|TIMEOUT)|GATEWAY_UNAVAILABLE|fetch failed|ECONNRESET|socket hang up/i.test(text);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -271,7 +279,10 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
       error?: { message?: string };
     };
     const message = e?.message || e?.error?.message || (err instanceof Error ? err.message : String(err));
-    const reason = classifyFailure(message) ?? "generic";
+    const details = gatewayFailureText(err);
+    const reason = classifyFailure(details) ?? classifyFailure(message) ??
+      (/\b403\b|forbidden|invalid[_ -]?token|api[_ -]?key/i.test(details) ? "auth" :
+        /rate[_ -]?limit|quota|credits?|billing|balance|too many requests/i.test(details) ? "quota" : "generic");
     if (e?.name === "AbortError" && abort.signal.reason === TURN_CANCELLED_ABORT_REASON) {
       throw new ClaudeCliError("cancelled", "Studio turn cancelled");
     }
