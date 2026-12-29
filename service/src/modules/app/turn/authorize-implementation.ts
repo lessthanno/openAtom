@@ -31,7 +31,7 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
   let { awaitingStudioCheckpoint } = ctx;
   const recovered = ctx.recoveredScope;
   const taskActions = ctx.approvedPlan?.taskActions ?? recovered?.taskActions;
-  const storage = studioStorageRequirements({
+  const storage = ctx.approvedPlan?.taskStorage ?? studioStorageRequirements({
     deliveryManifestText: existingDeliveryManifestText,
     firstBuild: !directPatchMode,
     userRequest: [ctx.params.message, ctx.approvedPlan?.clarifications].filter(Boolean).join("\n"),

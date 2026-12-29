@@ -1,3 +1,4 @@
+import { TASK_NETWORK_PROBE_SOURCE } from "./browser-probe-task-network";
 import { TASK_ACTION_PROBE_SOURCE } from "./task-action-proof";
 import { PROJECT_COVER_SOURCE } from "./project-cover-source";
 import { PROBE_WORKSPACE_SOURCE } from "./browser-probe-workspace";
@@ -5,6 +6,7 @@ import { PROBE_WORKSPACE_SOURCE } from "./browser-probe-workspace";
 export const BROWSER_DELIVERY_GATE_SOURCE =
   PROBE_WORKSPACE_SOURCE +
   TASK_ACTION_PROBE_SOURCE +
+  TASK_NETWORK_PROBE_SOURCE +
   PROJECT_COVER_SOURCE +
   String.raw`import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -468,11 +470,13 @@ try {
   const manifest = readManifest() || {};
   const editTasks = gateMode !== "persistence-only" && process.argv.includes("--verify-task-edit");
   const clearTasks = gateMode !== "persistence-only" && process.argv.includes("--verify-task-clear");
-  const needsProbes = editTasks || clearTasks || manifest?.persistence?.length || (gateMode !== "persistence-only" && (manifest?.interactions?.length || manifest?.downloads?.length));
+  const taskNetwork = gateMode !== "persistence-only" && process.argv.includes("--verify-task-network");
+  const needsProbes = taskNetwork || editTasks || clearTasks || manifest?.persistence?.length || (gateMode !== "persistence-only" && (manifest?.interactions?.length || manifest?.downloads?.length));
   if (!needsProbes) await captureProjectCover(page, null).catch(() => {});
   if (needsProbes) {
-    const origin = await startProbeWorkspace(manifestPath, manifest?.progressContract === "cas-v1" || editTasks || clearTasks);
+    const origin = await startProbeWorkspace(manifestPath, manifest?.progressContract === "cas-v1" || taskNetwork || editTasks || clearTasks);
     if (editTasks || clearTasks) evidence.taskActions = await checkTaskActions(browser, origin, editTasks, clearTasks);
+    if (taskNetwork) evidence.taskNetwork = await checkTaskNetwork(browser, origin);
     await protectProbeOrigin(page, origin);
     await resetPage(page, origin);
     await captureProjectCover(page, origin).catch(() => {});

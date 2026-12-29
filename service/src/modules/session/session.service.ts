@@ -3,6 +3,7 @@ import { recoverVerifiedTurns } from "./recover-verified-turns";
 import { meaningfulProjectName } from "@/modules/app/studio-project-title";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
+import { assertProjectDeletionAllowed, projectDeletionProtected } from "@/common/project-deletion";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { rewriteFlyDevUrl } from "@/lib/app-runtime";
 import { getSession as getRuntimeSession } from "@/lib/e2b-sessions";
@@ -170,6 +171,7 @@ export class SessionService {
       });
     }
 
+    const protectedProjects = projectDeletionProtected(user);
     const sessions = rows.map((r) => {
       const linked = r.builtAgentId ? agentMap.get(r.builtAgentId) : undefined;
       const asset = linked?.buildSessionId && linked.buildSessionId !== r.id ? undefined : linked;
@@ -180,6 +182,7 @@ export class SessionService {
       const productType = asset ? "web" : r.buildType === "app" ? "web" : "agent";
       return {
         id: r.id,
+        ...(protectedProjects ? { deletionProtected: true } : {}),
         buildType: r.buildType,
         status: hasBuiltArtifact ? "built" : "draft",
         productType,
@@ -383,6 +386,7 @@ export class SessionService {
   }
 
   async remove(user: AuthUser, sid: string) {
+    assertProjectDeletionAllowed(user);
     const existing = await this.repo.findById(sid);
     if (!existing) return { ok: true };
     if (existing.userId !== user.id) {

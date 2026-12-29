@@ -14,7 +14,7 @@ import { isLegacyNextWorkspace } from "../legacy-next";
 import { publicStudioBuildCheckpoint } from "../studio-build-checkpoint-projection";
 import { verifyRepairableStudioBuildGates, verifyStudioWorkspaceBeforeRepair } from "../studio-build-gate-repair";
 import { StudioBuildCancelledError } from "../studio-build-runtime.service";
-import { compactStudioPromptText, isStudioMutationOnlyFailure, nextStudioImplementationPrompt } from "../studio-implementation-prompts";
+import { compactStudioPromptText, isStudioMutationOnlyFailure, nextStudioImplementationPrompt, taskNetworkInstruction } from "../studio-implementation-prompts";
 import {
   collectStudioToolWritePaths,
   FIVE_HOURS_MS,
@@ -253,6 +253,7 @@ export function createRepairLoop(
         currentPrompt = "Required framework throughout this turn: "+profile.title+". Edit frontend/src/"+profile.file+". "+profile.rule+"\n"+currentPrompt;
       }
       if (needsTaskProof) currentPrompt = taskActionInstruction(taskActions) + currentPrompt;
+      if (taskActions?.networkRecovery) currentPrompt = taskNetworkInstruction(responseLanguage) + currentPrompt;
       const mutationOnly = isStudioMutationOnlyFailure(lastIssues);
       const runPolicy = studioImplementationRunPolicy(attempt, { mutationOnly });
       const repairing = !mutationOnly && (attempt > 1 || lastIssues.length > 0);

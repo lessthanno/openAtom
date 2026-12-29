@@ -2,6 +2,7 @@ import { isStudioImplementationTransportInterruption } from "./implementation-po
 import { installEnvironment } from "./web-environment";
 import { webStacks } from "./stack-selection";
 import { progressStarter } from "./progress-starter";
+import { taskSyncPath, taskSyncSource } from "./task-sync-starter";
 import type { VerifiedCode, VerifiedDatabase } from "./verification-proof";
 import { isTurnCancellationRequested } from "@/lib/session-events";
 import { StudioAgentRuntimeError } from "@/lib/studio-agent-runtime";
@@ -81,6 +82,7 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
   }
 
   const { target, frontend } = ctx;
+  const taskNetwork = ctx.taskActions?.networkRecovery === true;
   const starter = (target==="react" || target==="vue") && ctx.restoreBoard && !directPatchMode && !ctx.existingDeliveryManifestText
     ? progressStarter(ctx.beforeWorkspaceSnapshot.files, target==="vue") : [];
   const seed = async () => {
@@ -92,10 +94,16 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
         () => services.runtime.syncDependenciesForManifestChange(workspace.sandbox, session, ctx.send, "bootstrap"));
     }
     await write(starter);
+    if (taskNetwork && target && !directPatchMode && !ctx.existingDeliveryManifestText &&
+        !ctx.beforeWorkspaceSnapshot.files.some(file => file.path === taskSyncPath) &&
+        !await workspace.sandbox.files.exists(session.workDir + "/" + taskSyncPath)) {
+      await write([{ path: taskSyncPath, data: taskSyncSource }]);
+    }
   };
   const implPrompt = buildStudioImplementationPrompt({
     target, legacyVue: ctx.legacyVue,
     progressStarter: starter.length > 0,
+    taskNetwork,
     legacyNext: isLegacyNextWorkspace(ctx.beforeWorkspaceSnapshot.files),
     lastImplSummary,
     persistenceRequired,

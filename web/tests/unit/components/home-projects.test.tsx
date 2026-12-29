@@ -221,3 +221,12 @@ it("bounds a stalled response body and ignores it after retry", async () => {
   await act(async () => late.resolve({ sessions: [first] }));
   expect(host.querySelector(".fh-project")?.textContent).toContain("Reading list");
 });
+
+it("keeps edit links while suppressing protected project deletion", async () => {
+  history.replaceState(null, "", "/#projects");
+  request.mockResolvedValueOnce(Response.json({ sessions: [{ ...first, deletionProtected: true }, second] }));
+  await act(async () => root.render(<HomePage />));
+  expect(host.querySelector(more)).toBeNull();
+  expect(host.querySelectorAll(".fh-project-tools")).toHaveLength(1);
+  expect(host.querySelectorAll('.oa-project-actions a[href$="/editor"]')).toHaveLength(2);
+});

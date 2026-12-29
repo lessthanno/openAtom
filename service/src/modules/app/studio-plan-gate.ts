@@ -1,4 +1,5 @@
-import { resolveScope, taskScope, taskScopeText } from "./selected-scope";
+import { isTaskList, resolveScope, taskScope, taskScopeText } from "./selected-scope";
+import type { TaskActions } from "./task-action-proof";
 import { plannerStack, selectStack, stackNotice, webStacks, type Selection } from "./turn/stack-selection";
 import { generateStudioModelMessage, type AnthropicLikeMessage } from "@atoms-demo/harness";
 import { studioLanguageDirective, type StudioResponseLanguage as Language } from "@atoms-demo/harness/studio/response-language";
@@ -36,7 +37,8 @@ export type StudioPlanGateQuestion = {
 };
 
 export type StudioPlanGateResult = {
-  taskActions?: { edit: boolean; clearCompleted: boolean };
+  taskActions?: TaskActions;
+  taskStorage?: ReturnType<typeof studioStorageRequirements>;
   stackSelection?: Selection;
   brief: string;
   summary: string;
@@ -375,6 +377,9 @@ async function clarify(input: RunStudioPlanGateInput, generate: PlanGateGenerate
     const raw = await generate({
       system:
         plannerLanguage(input.language) +
+        (input.firstBuild && isTaskList(input.message)
+          ? "Keep task-list options about user actions. Unless explicitly requested, never offer browser-only storage, offline write queues or a different storage model per tier. "
+          : "") +
         'You are Mike, openAtom team lead. Ask two or three concise, project-specific questions. When the user lists the questions, ask only those topics in their requested order. Use a choice with string options for layout and free text for an exact subtitle. Describe each scope option completely, including inherited features, without requiring a reader to infer earlier tiers. Prioritize the topics and input types explicitly requested by the user, including exact text as free input. Only when unspecified, use these defaults: scope (id "scope", choice, three levels with consistent localized titles 基础版 / 标准版 / 完整版 in Chinese or Core / Standard / Complete in English, each followed by a colon and a short project-specific description), style (id "style", choice, six distinct, short visual themes suitable for this project), audience (id "audience", free text about who will use it or any constraints). Return JSON only with this shape: {"intro":"why you ask","questions":[{"id":"topic","q":"...","type":"choice","options":["A","B"]},{"id":"wording","q":"...","type":"text"}]}. Do not write code.',
       user: input.message,
     });
@@ -413,6 +418,25 @@ function storageRule(storage: ReturnType<typeof studioStorageRequirements>, lang
   return zh ? "在服务端保存用户数据，并验证刷新后数据仍保留。" : "Save user data on the server and verify it survives a reload.";
 }
 
+// A generated sentence can propose two incompatible sources of truth. Fall
+// back to the user's scope for that field rather than append a contradiction.
+function conflictsWithTaskStorage(text: string, database: boolean) {
+  if (!database) return /服务端|服务器|后端保存|数据库|PGlite|\b(?:server|database|backend)\b/i.test(text);
+  return /本地(?:保存|存储|持久化|缓存|数据库)|(?:保存|存储|存放|记录|缓存|存)(?:在|到|于)?(?:本地|浏览器|客户端|前端)|浏览器(?:本地|存储)|无需(?:后端|数据库)|不(?:用|需要|依赖)(?:后端|数据库)|离线(?:队列|重放|补交)|\b(?:localStorage|IndexedDB|sessionStorage|local storage|browser storage|offline queue|client[- ]side only|no backend|no database|(?:saved?|stored?) (?:locally|in (?:the )?browser))\b/i.test(text);
+}
+
+function taskStoragePolicy(intent: string) {
+  const policy = studioStorageRequirements({ firstBuild: true, userRequest: intent, buildSpec: "" });
+  // The user may name a specific client store without saying "only". Ignore
+  // it if they are just selecting a place to keep an identifier or draft.
+  const localRecords = /(?:使用|用|通过|基于)\s*(?:localStorage|IndexedDB|本地存储)\s*(?:保存|存储|持久化)?(?:任务|清单|待办|数据)|(?:任务|清单|待办|数据)(?:保存|存储|存)(?:在|到|于)?\s*(?:本地|浏览器|localStorage|IndexedDB)|\b(?:using|with|in)\s+(?:localStorage|IndexedDB)\b(?!\s+for (?:drafts|identity|playerId))/i;
+  const wantsLocal = intent.split(/[\n，,。；;]/u).some(part => localRecords.test(part) && !/不要|不用|无需|禁止|不使用|\b(?:no|not|without|avoid|don't)\b/i.test(part));
+  if (policy.database && wantsLocal && !/服务端|服务器|后端|数据库|\b(?:server|database|backend)\b/i.test(intent)) {
+    return { database: false, restoreAfterReload: true };
+  }
+  return policy;
+}
+
 export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<StudioPlanGateResult> {
   const generate = input.generate ?? ((request) => generateStudioPlanText(input.env, request.system, request.user));
   const createRequestId = input.createRequestId ?? (() => `q_${randomBytes(6).toString("hex")}`);
@@ -440,9 +464,17 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
   const revisions: string[] = [];
   let stackSelection: Selection | undefined;
   let taskActions: StudioPlanGateResult["taskActions"];
+  let taskStorage: StudioPlanGateResult["taskStorage"];
   const draftPlan = async (feedback?: string) => {
     if (feedback) revisions.push(feedback);
     const request = [input.message, ...revisions.map((text) => (zh ? "修改要求\n" : "Revision: ") + text)].join("\n");
+    const selected = skipped ? "" : [...inherited, ...Object.values(answers)].join("\n");
+    // Use actual choices only. A question mentioning an unselected storage
+    // option, or a generated brief, must not override the approved data policy.
+    taskStorage = input.firstBuild && isTaskList(input.message)
+      ? taskStoragePolicy([request, selected].join("\n"))
+      : undefined;
+    taskActions = taskScope(input.message, selected, revisions, taskStorage?.database && !taskStorage.restoreBoard);
     const fallback = approvalOnly
       ? {
           summary: (zh ? "仅按以下要求修改，保留其他行为并验证结果。\n" : "Apply only the requested changes and verify the result.\n") + request,
@@ -468,6 +500,9 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
       const raw = await generate({
         system:
           plannerLanguage(input.language) +
+          (taskActions?.networkRecovery
+            ? "For this task list, use one server-backed source of truth. On network errors retain input and show unconfirmed state. Reconnect by reading only. Never propose device storage for records or replaying writes. "
+            : "") +
           (approvalOnly
             ? 'Use up to four short lines separated by JSON newline escapes, one action per line. Draft an actionable plan as JSON {"summary":"the complete plan for approval"}. Cover only the requested change, preserve existing behavior, and include verification. Apply revisions in order. No code or claims of completed work.'
             : 'You are Mike. Write a plan as JSON only: {"summary":"short user-facing plan","brief":"bullet requirements for the engineer"}. Do not write code. ' +
@@ -496,20 +531,23 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
       const summary = stackNotice(stackSelection.reason, input.language);
       return { summary, brief: summary };
     }
+    if (taskStorage) {
+      if (conflictsWithTaskStorage(draft.summary, taskStorage.database)) draft.summary = fallback.summary;
+      if (conflictsWithTaskStorage(draft.brief, taskStorage.database)) draft.brief = fallback.brief;
+    }
     if (constraint) draft = { summary: constraint + "\n" + draft.summary, brief: constraint + "\n" + draft.brief };
-    taskActions = taskScope(input.message, skipped ? "" : [...inherited, ...Object.values(answers)].join("\n"), revisions);
     const taskRule = taskScopeText(taskActions, input.language);
     const includes = revisions.length ? [] : inherited.map((text) => includedScope(text, input.language));
     // The fallback already quotes the selected scope. Avoid showing it twice.
     const constraints = [...new Set([...includes, taskRule].filter(Boolean))];
     const complete = (text: string) => [text, ...constraints.filter((rule) => !text.includes(rule))].join("\n");
     draft = { summary: complete(draft.summary), brief: complete(draft.brief) };
-    const storage = studioStorageRequirements({
+    const storage = taskStorage ?? studioStorageRequirements({
       firstBuild: input.firstBuild,
       userRequest: [request, answersText].join("\n"),
       buildSpec: [draft.summary, draft.brief].join("\n"),
     });
-    if (!storage.database && !storage.restoreAfterReload) return draft;
+    if (taskActions?.networkRecovery || (!storage.database && !storage.restoreAfterReload)) return draft;
     const rule = storageRule(storage, input.language);
     const align = (value: string) => {
       const text = storage.database
@@ -570,6 +608,7 @@ export async function runStudioPlanGate(input: RunStudioPlanGateInput): Promise<
     input.emit.agentDone("lead", draft.summary);
     return {
       ...(taskActions ? { taskActions } : {}),
+      ...(taskStorage ? { taskStorage } : {}),
       ...(stackSelection ? { stackSelection } : {}),
       brief: approvalOnly ? draft.summary : draft.brief,
       summary: draft.summary,

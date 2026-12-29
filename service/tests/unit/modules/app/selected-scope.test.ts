@@ -35,7 +35,7 @@ describe("selected scope from the first conversation",()=>{
     expect(generate.mock.calls[1][0].user).toContain("status filters and clear completed");
     expect(plan.summary).toContain("Edit a task title");
     expect(plan.brief).toContain("clearing all completed tasks");
-    expect(plan.taskActions).toEqual({edit:true,clearCompleted:true});
+    expect(plan.taskActions).toEqual({networkRecovery:true,edit:true,clearCompleted:true});
     expect(plan.answers.scope).toEqual(choices[2]);
     expect(waitForAnswers).toHaveBeenCalledTimes(2);
     expect(emit.raw.mock.calls[0][0].plan.summary).toEqual(plan.summary);

@@ -26,6 +26,23 @@ const BOARD_CONTRACT = [
   'In .atoms-delivery.json mark ONE interaction "restoreAfterReload":true,"restoreBoard":true. Use steps to press ArrowLeft, ArrowUp, ArrowRight, ArrowDown twice in sequence on main to score, then expect.selector targeting the board. The verifier checks every cell and both scores, and reloads with only playerId left in browser storage. Also include the real API persistence probe.',
 ].join(" ");
 
+// This contract is repeated at the point of dispatch, including attempts with
+// no conversation history (restored checkpoints and focused gate repairs).
+export function taskNetworkInstruction(language: "Chinese" | "English") {
+  return [
+    "Task list reliability contract. The server alone owns saved tasks. Implement Hono + getDb() PGlite. Use one localStorage.playerId (crypto.randomUUID) as X-Player on ALL calls. Load GET /api/tasks with cache:no-store -> {tasks:[{id:string,title:string,completed:boolean,version:positive integer,...}]}.",
+    "POST /api/tasks {title,opId,...} uses opId as id, version 1, unique(owner,id), ON CONFLICT DO NOTHING. PATCH /api/tasks/:id sends version and changed fields only. DELETE /api/tasks/:id?version=N. Conditionally mutate by owner,id,version in SQL, increment version once and return 409 on stale changes. Do not resurrect a deleted task on add replay. Preserve the edit's original version through conflicts, show the current row, retain the draft and require explicit user confirmation before replacing newer data.",
+    "Prefer the supplied frontend/src/taskSync.ts if present. Mount once with connectTasks<Task>(view => updateReactiveState(view)), dispose on unmount. Render view.tasks directly, bind title input to view.draft with sync.setDraft(text), call sync.add() on submit. Call sync.write('PATCH','/'+id,{version,completed:next}) or sync.write('DELETE','/'+id+'?version='+version). All writes, including bulk actions, use this same lock and read-back. Preserve selected features.",
+    "Use real visible data-testid=title, add, task-row and in each row toggle (native checkbox) and delete (single-click button). Show the last confirmed rows only. Control checked from saved state and immediately undo native optimistic checkbox changes while awaiting confirmation. Disable add and ALL mutation paths unless view.phase is ready. Allow drafting offline. Never render an empty-list success before a valid GET.",
+    "On any failed/uncertain write (including a committed write with lost reply), immediately GET once. If it or initial GET fails, settle loading, block writes, keep drafts and operation IDs across reload in this tab. While view.needsSync show a persistent visible role=alert data-testid=sync-error and button data-testid=retry-sync. Never claim a successful read, save or rollback without confirmation.",
+    "On window online automatically reconcile using GET only. On retry-sync call sync.retry() (GET only). Coalesce repeated reconnects during a pending GET and do one more GET if it fails. Never replay writes on mount, timers, reads or reconnect. Only after a valid response replace the list with server rows, clear the offline warning and unlock. Clear only the matching draft whose opId is confirmed. An explicit resubmission of an unconfirmed add must reuse its opId.",
+    language === "Chinese"
+      ? "界面与提示用简体中文。初次读取失败显示“暂时无法读取任务，尚未同步”，操作后无法确认显示“尚未同步，无法核对更改”。按钮写“重新读取”。"
+      : "Use English UI. On failure show “Not synced. Unable to check tasks.” with a “Read again” button.",
+    "In isolated persistence probes set X-Player, title and opId to {{probeToken}}. Clean up only /api/tasks/{{probeToken}}?version=1. Preserve genuine UI probes and stable list anchors.",
+  ].join("\n") + "\n";
+}
+
 const BROWSER_CONTRACT = [
   "Do not launch a browser or run interaction scripts in Preview. The platform executes the manifest in a disposable workspace. Use a stable visible region for reload checks. Wrap the visible app content in <main>. Hydrate with identical initial markup on server and client. Read browser storage after mount and wait for that read before saving.",
   'For interactive apps, write .atoms-delivery.json in the workspace root during implementation, before your summary. Use numeric version 1. Example shape only: {"version":1,"interactions":[{"name":"add","steps":[{"action":"click","selector":"[data-testid=add]"}],"expect":{"selector":"[data-testid=count]","textIncludes":"1"}}]}.',
@@ -137,6 +154,7 @@ export function nextStudioImplementationPrompt(args: { issues: readonly string[]
 
 export function buildStudioImplementationPrompt(args: {
   legacyNext?: boolean;
+  taskNetwork?: boolean;
   progressStarter?: boolean;
   vue?: boolean;
   target?: WebStack;
@@ -210,7 +228,9 @@ export function buildStudioImplementationPrompt(args: {
       "Approved brief: " + implementationContext,
     ].join("\n");
   }
-  const progress = (args.restoreAfterReload ? "REQUIRED: Preserve user progress and prove it with restoreAfterReload. " : "") + PROGRESS_CONTRACT + (args.restoreBoard ? "\n" + BOARD_CONTRACT : "");
+  const progress = (args.restoreAfterReload ? "REQUIRED: Preserve user progress and prove it with restoreAfterReload. " : "") +
+    (args.taskNetwork ? "Read the server list after reconnect. Never replay a task write." : PROGRESS_CONTRACT) +
+    (args.restoreBoard ? "\n" + BOARD_CONTRACT : "");
   if (args.legacyNext) {
     return [
       "Patch the existing Next.js App Router project in /home/user/app in place. Inspect the affected files, then apply the requested change with Edit. Do not scaffold or migrate the project.",

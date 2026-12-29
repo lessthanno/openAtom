@@ -1,3 +1,4 @@
+import { assertProjectDeletionAllowed } from "@/common/project-deletion";
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { AppRuntimeError, loadAppRuntimeEnv } from "@/lib/app-runtime";
 import { deleteSession, getSession, markSessionStateIfCurrent } from "@/lib/e2b-sessions";
@@ -42,8 +43,7 @@ export async function close(resources: AppBuildResources, id: string, opts: { us
     const sandbox = await Sandbox.connect(session.sandboxId, {
       apiKey: env.E2B_API_KEY,
     });
-    await sandbox.kill();
-    killed = true;
+    killed = (await sandbox.kill()) === true;
   } catch (err) {
     resources.log.warn(`[app/close] sandbox ${session.sandboxId} kill failed (likely already gone): ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -107,8 +107,7 @@ export async function killRuntimeForAppDelete(
     const sandbox = await Sandbox.connect(session.sandboxId, {
       apiKey: env.E2B_API_KEY,
     });
-    await sandbox.kill();
-    killed = true;
+    killed = (await sandbox.kill()) === true;
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
     resources.log.warn({ err, sessionId, sandboxId: session.sandboxId }, "sandbox kill failed during app delete");
@@ -128,6 +127,7 @@ export async function killRuntimeForAppDelete(
 export async function deleteApp(resources: AppBuildResources, id: string, opts: { user?: AuthUser } = {}) {
   const user = opts.user;
   if (!user) return resources.refs.runtimeForbidden();
+  assertProjectDeletionAllowed(user);
   const { agent, buildSessionId, session } = await resources.refs.resolveOwnedAppRef(id, user);
   if (!agent && !buildSessionId) {
     throw new NotFoundException({ code: "NOT_FOUND", message: "App session not found" });
