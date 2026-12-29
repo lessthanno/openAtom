@@ -11,6 +11,11 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./studio/response-language": {
+      "types": "./src/studio/response-language.ts",
+      "import": "./dist/studio/response-language.mjs",
+      "default": "./dist/studio/response-language.mjs"
+    },
     "./studio/failure-summary": {
       "types": "./src/studio/failure-summary.ts",
       "import": "./dist/studio/failure-summary.mjs",

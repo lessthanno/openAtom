@@ -187,7 +187,7 @@ describe("StudioTurnProjection", () => {
     ]);
 
     expect(history[1]).toMatchObject({ role: "assistant", turnStatus: "failed" });
-    expect(history[1]?.problem?.title).toBe("Build interrupted");
+    expect(history[1]?.problem?.title).toBe("构建中断");
     expect(history[3]?.turnStatus).toBeUndefined();
   });
 
@@ -210,10 +210,10 @@ describe("StudioTurnProjection", () => {
     expect(failed.content).toBe("The main heading is already Hello");
     expect(failed.problem).toMatchObject({
       kind: "studio-error",
-      title: "App save did not finish",
+      title: "应用未保存完成",
       diagnosticId: "7a039d30",
     });
-    expect(failed.problem?.message).toMatch(/did not apply the requested source change/);
+    expect(failed.problem?.message).toMatch(/本轮没有应用用户要求的源码修改/);
     expect(JSON.stringify(failed)).not.toContain("Build interrupted");
     expect(JSON.stringify(failed)).not.toContain("Retried");
     expect(failed.activityEvents).toHaveLength(1);
@@ -245,7 +245,7 @@ describe("StudioTurnProjection", () => {
       content: "The main heading is already Hello",
       problem: {
         kind: "studio-error",
-        title: "App save did not finish",
+        title: "应用未保存完成",
         diagnosticId: "7a039d30",
       },
     });
@@ -274,7 +274,7 @@ describe("StudioTurnProjection", () => {
     expect(history[1]?.turnStatus).toBe("failed");
     expect(history[1]?.problem).toMatchObject({
       kind: "studio-error",
-      title: "Verification found issues",
+      title: "检查发现问题",
     });
     expect(JSON.stringify(history)).not.toContain("构建中断");
     expect(JSON.stringify(history)).not.toContain("Build interrupted");
@@ -299,7 +299,7 @@ describe("StudioTurnProjection", () => {
       content: "",
       problem: {
         kind: "studio-error",
-        title: "App save did not finish",
+        title: "应用未保存完成",
       },
     });
     expect(history[1]?.activityEvents).toHaveLength(1);

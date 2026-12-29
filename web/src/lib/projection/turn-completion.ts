@@ -1,5 +1,6 @@
+import { localizeLegacyStudioChromeCopy } from "../studioLegacyChromeCopy";
 import { completeStudioActivity } from "@/lib/studioActivityTimeline";
-import { STUDIO_CANCELLED_STOP_COPY_EN } from "@/lib/studioConversationTurns";
+import { STUDIO_CANCELLED_STOP_COPY_EN, STUDIO_CANCELLED_STOP_COPY_ZH } from "@/lib/studioConversationTurns";
 import {
   buildStudioFailureSummary,
   isStudioCompletionGateIssue,
@@ -19,7 +20,7 @@ export function projectStudioTerminalProblem(
   language: "zh" | "en" = "en",
   identity: { turnId?: string; attemptId?: string; diagnosticId?: string; code?: string } = {}
 ): NonNullable<ChatMessage["problem"]> {
-  const safeSummary = summary?.trim() || buildStudioFailureSummary(error, language);
+  const safeSummary = localizeLegacyStudioChromeCopy(summary?.trim(), language) || buildStudioFailureSummary(error, language);
   const shared = {
     code:
       identity.code ?? (isStudioCompletionGateIssue(error) || isStudioCompletionGateIssue(safeSummary) ? "STUDIO_VERIFICATION_FAILED" : "STUDIO_TURN_FAILED"),
@@ -36,7 +37,7 @@ export function projectStudioTerminalProblem(
     return {
       ...shared,
       kind: "studio-error",
-      title: "App save did not finish",
+      title: language === "zh" ? "应用未保存完成" : "App save did not finish",
       message: safeSummary,
     };
   }
@@ -44,14 +45,14 @@ export function projectStudioTerminalProblem(
     return {
       ...shared,
       kind: "studio-error",
-      title: "Verification found issues",
+      title: language === "zh" ? "检查发现问题" : "Verification found issues",
       message: safeSummary,
     };
   }
   return {
     ...shared,
     kind: "studio-error",
-    title: "Build interrupted",
+    title: language === "zh" ? "构建中断" : "Build interrupted",
     message: safeSummary,
   };
 }
@@ -118,7 +119,7 @@ export function projectStudioTurnCompletion(message: ChatMessage, completion: St
       message.activityEvents,
       terminalFallback,
       completion.summary,
-      completion.emptySummary || STUDIO_CANCELLED_STOP_COPY_EN
+      completion.emptySummary || (completion.language === "zh" ? STUDIO_CANCELLED_STOP_COPY_ZH : STUDIO_CANCELLED_STOP_COPY_EN)
     );
     return {
       ...message,

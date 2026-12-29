@@ -67,7 +67,11 @@ export function buildImplCompletionSummary(messages: unknown[], language: Studio
     .filter(path => !/(^|\/)(SKILL\.md|\.atoms-delivery\.json)$/i.test(path.trim()));
   const visiblePaths = editedPaths.slice(0, 4).map((path) => `\`${path}\``);
   const remainingCount = Math.max(0, editedPaths.length - visiblePaths.length);
-  void language;
+  if (language === "Chinese") {
+    if (!editedPaths.length) return "本轮未收到完成说明或代码变更。";
+    const remaining = remainingCount ? `，另有 ${remainingCount} 个文件` : "";
+    return `已更新 ${visiblePaths.join("、")}${remaining}。请在预览中查看效果。`;
+  }
   if (editedPaths.length === 0) return "No current-turn completion summary or code changes were received.";
   const pathSummary = `${visiblePaths.join(", ")}${remainingCount > 0 ? ` and ${remainingCount} more` : ""}`;
   return `The requested changes are complete and the page passed render verification.\n\nUpdated ${pathSummary}.\n\nReview the result in Preview.`;

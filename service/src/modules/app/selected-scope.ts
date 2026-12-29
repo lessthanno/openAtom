@@ -53,8 +53,15 @@ export function taskScope(request: string, answers: string, revisions: string[])
   if (edit || clearCompleted) return { edit, clearCompleted };
 }
 
-export function taskScopeText(actions: ReturnType<typeof taskScope>) {
+export function taskScopeText(actions: ReturnType<typeof taskScope>, language: "Chinese" | "English" = "English") {
   if (!actions) return "";
+  if (language === "Chinese") {
+    return [
+      actions.edit && "允许编辑任务标题，支持保存和取消，标题不能为空。",
+      actions.clearCompleted && "清空已完成任务前可确认或取消。保留未完成任务和其他用户的记录。",
+      "刷新后核对已保存的修改，并确认取消的操作没有生效。",
+    ].filter(Boolean).join("");
+  }
   return [
     actions.edit && "Edit a task title, save it or cancel. Reject blank titles.",
     actions.clearCompleted && "Confirm or cancel clearing all completed tasks. Keep open tasks and other users’ records.",

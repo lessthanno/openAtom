@@ -11,7 +11,8 @@ import {
   type StudioUiLanguage,
 } from "@/lib/studioActivityTimeline";
 import { AgentPortrait } from "@/components/shared/AgentPortrait";
-import { canonicalizeProductIdentity, isProductIdentity, PRODUCT_NAME } from "@/lib/agentIdentity";
+import { canonicalizeProductIdentity, isProductIdentity, PRODUCT_NAME, studioRoleLabel } from "@/lib/agentIdentity";
+import { localizeLegacyStudioChromeCopy } from "@/lib/studioLegacyChromeCopy";
 import { isStudioCancelledStopCopy, STUDIO_CANCELLED_STOP_COPY_EN, studioCancelledStopCopyForDisplay } from "@/lib/studioConversationTurns";
 import { OptionCards } from "../OptionCards";
 import { PlanCard } from "../PlanCard";
@@ -74,7 +75,7 @@ export function AssistantMsg({
   plannerPlanJson,
   minimal,
   showStreamingCursor,
-  responseLanguage,
+  responseLanguage: language = "en",
   turnStartedAt,
 }: {
   content: string;
@@ -115,10 +116,11 @@ export function AssistantMsg({
   turnStartedAt?: number;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const zh = language === "zh";
   const publicContent = useMemo(() => {
     const displayed = visibleCompletionSummary(studioAssistantContentForDisplay(content, activityEvents, contentFinalized));
-    return isStudioCancelledStopCopy(displayed) ? studioCancelledStopCopyForDisplay(displayed) : displayed;
-  }, [activityEvents, content, contentFinalized]);
+    return isStudioCancelledStopCopy(displayed) ? studioCancelledStopCopyForDisplay(displayed, language) : localizeLegacyStudioChromeCopy(displayed, language);
+  }, [activityEvents, content, contentFinalized, language]);
   const extractedFileOutputs = useMemo(() => extractFileOutputs(publicContent), [publicContent]);
   const fileOutputs = useMemo(() => (files !== undefined ? files : extractedFileOutputs), [files, extractedFileOutputs]);
   const structuredFilePreview = useMemo(() => extractStructuredFilePreview(publicContent, fileOutputs), [fileOutputs, publicContent]);
@@ -155,7 +157,6 @@ export function AssistantMsg({
       }),
     });
   });
-  const language = responseLanguage ?? "en";
   const publicQuestions = questions?.filter((question) => question.id !== "__plan__");
   const waitingForReview = Boolean(isLast && !turnStatus && (
     (planDraft?.status === "awaiting_approval" && !planLoading) ||
@@ -164,17 +165,17 @@ export function AssistantMsg({
   const fallbackSummary =
     !visibleContent && !activeRun && !activeProblem && !inlinePlannerPlan && turnStatus !== "failed"
       ? turnStatus === "cancelled"
-        ? STUDIO_CANCELLED_STOP_COPY_EN
+        ? studioCancelledStopCopyForDisplay(STUDIO_CANCELLED_STOP_COPY_EN, language)
         : appFiles.length > 0
           ? turnStatus === "completed"
             ? buildStudioCompletionFallback(appFiles, language)
-            : "Files changed, but completion has not been confirmed. Check Preview before continuing."
+            : zh ? "文件已更新，但还未确认构建完成。请先查看预览。" : "Files changed, but completion has not been confirmed. Check Preview before continuing."
           : turnStatus === "completed"
-            ? "This run finished, but no final reply arrived. Ask again."
+            ? localizeLegacyStudioChromeCopy("This run finished, but no final reply arrived. Ask again.", language)
             : ""
       : "";
   const editedFiles = !minimal && !activeRun && appFiles.length > 0 && (!filePlannerPlan || turnStatus === "failed") ? (
-    <EditedFilesSummary files={appFiles} onOpenCode={openCode} />
+    <EditedFilesSummary files={appFiles} onOpenCode={openCode} language={language} />
   ) : null;
   const resultContent = visibleContent || fallbackSummary;
   const showMarkdownSummary = Boolean(turnStatus !== "failed" && resultContent && !activeProblem && !inlinePlannerPlan && (!activeRun || !activityEvents?.length));
@@ -193,7 +194,7 @@ export function AssistantMsg({
           color: "#1C1917",
         }
       : null);
-  const role = displayAgent && !isProductIdentity(displayAgent) ? displayAgent.role.trim() : "";
+  const role = displayAgent && !isProductIdentity(displayAgent) ? studioRoleLabel(displayAgent.role, language) : "";
   // Follow the stream — auto-scroll the bubble's inner container to the
   // bottom ONLY if the user is already parked at the bottom. If they've
   // scrolled up to re-read an earlier line, we don't yank them back down.
@@ -213,7 +214,7 @@ export function AssistantMsg({
           >
             {displayAgent ? (
               <>
-                <AgentMentionButton agentKey={displayAgent.key} name={displayAgent.name} />
+                <AgentMentionButton agentKey={displayAgent.key} name={displayAgent.name} language={language} />
                 <span className="font-semibold text-[var(--text-primary)]">{displayAgent.name}</span>
                 {role && (
                   <span className="studio-agent-role inline-flex items-center gap-2 text-[13px]">
@@ -229,8 +230,8 @@ export function AssistantMsg({
               </>
             )}
             {turnStartedAt && Number.isFinite(turnStartedAt) ? (
-              <time title="Turn started" className="ml-auto text-[var(--text-tertiary)]">
-                {new Date(turnStartedAt).toLocaleString("en-US", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+              <time title={zh ? "本轮开始时间" : "Turn started"} className="ml-auto text-[var(--text-tertiary)]">
+                {new Date(turnStartedAt).toLocaleString(zh ? "zh-CN" : "en-US", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
               </time>
             ) : null}
           </div>
@@ -244,7 +245,7 @@ export function AssistantMsg({
           activityEvents={activityEvents}
           isLast={isLast}
           onOpenCode={openCode}
-          responseLanguage="en"
+          responseLanguage={language}
           turnStartedAt={turnStartedAt}
           turnStatus={turnStatus}
         >
@@ -269,17 +270,17 @@ export function AssistantMsg({
           </div>
         ) : null}
 
-        {!minimal && turnStatus !== "failed" && filePlannerPlan && <PlannerPlanCard plan={filePlannerPlan} />}
+        {!minimal && turnStatus !== "failed" && filePlannerPlan && <PlannerPlanCard plan={filePlannerPlan} language={language} />}
         {editedFiles}
 
         {/* Retry changes the available action, not the historical failure reason. */}
         {activeProblem?.kind === "studio-error" && turnStatus === "failed" ? (
           <TerminalProblemSummary problem={activeProblem} onRetry={onRetry} language={language} />
         ) : activeProblem ? (
-          <InlineErrorAlert title={activeProblem.title} message={activeProblem.message} onRetry={onRetry} />
+          <InlineErrorAlert language={language} title={activeProblem.title} message={activeProblem.message} onRetry={onRetry} />
         ) : inlinePlannerPlan ? (
           <div style={{ paddingTop: 2 }}>
-            <PlannerPlanCard plan={inlinePlannerPlan} />
+            <PlannerPlanCard plan={inlinePlannerPlan} language={language} />
           </div>
         ) : null}
 
@@ -290,10 +291,11 @@ export function AssistantMsg({
             the paused orchestrator via /api/agent/build/answer on submit. */}
         {publicQuestions && publicQuestions.length > 0 && questionAgent && (
           <QuestionCard
+            language={language}
             agent={{
               key: questionAgent.key,
               name: questionAgent.name,
-              ...(isProductIdentity(questionAgent) ? {} : { role: questionAgent.role }),
+              ...(isProductIdentity(questionAgent) ? {} : { role }),
               initial: questionAgent.initial,
               color: questionAgent.color,
             }}
@@ -310,6 +312,7 @@ export function AssistantMsg({
         {planDraft && displayAgent && (
           <PlanDraftCard
             key={planDraft.requestId ?? planDraft.summary}
+            language={language}
             summary={planDraft.summary}
             status={planDraft.status}
             historyOnly={!isLast || !onSubmitAnswers || !!turnStatus}
@@ -320,7 +323,7 @@ export function AssistantMsg({
         )}
 
         {/* Build plan card */}
-        {plan && onApprovePlan && onRevisePlan && <PlanCard plan={plan} onApprove={onApprovePlan} onRevise={onRevisePlan} loading={planLoading} />}
+        {plan && onApprovePlan && onRevisePlan && <PlanCard language={language} plan={plan} onApprove={onApprovePlan} onRevise={onRevisePlan} loading={planLoading} />}
       </div>
     </div>
   );

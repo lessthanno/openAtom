@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import { useId, useState } from "react";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 
 // The service accepts plain answer strings. Keep the original option for
 // submission even when the label and supporting sentence render separately.
 export function choiceCopy(raw: string) {
   const text = raw.trim();
-  const parts = /^(.{1,80}?)(?:\s+[—–-]\s+|[：:]\s+|\s+\()(.+)$/.exec(text);
+  const parts = /^(.{1,80}?)(?:\s+[—–-]\s+|：\s*|:\s+|\s+\(|\r?\n)(.+)$/.exec(text);
   if (!parts) return { title: text, description: "" };
   return { title: parts[1], description: parts[2].replace(/\)$/, text.includes(" (") ? "" : ")") };
 }
@@ -20,6 +21,7 @@ export function isThemeQuestion(id: string, prompt: string) {
 }
 
 export const automaticTheme = "Let AI choose the visual style";
+const automaticThemeZh = "让 AI 选择视觉风格";
 type Theme = {
   name: string;
   motif: "paper" | "glow" | "pearl" | "leaf" | "wash" | "bars";
@@ -36,6 +38,10 @@ const presets = [
   { name: "Ocean", motif: "bars", palette: ["#EAF7FA", "#103C58", "#0E8998", "#AADCEA"] },
   { name: "Warm", motif: "wash", palette: ["#FFF2E6", "#4B281C", "#EA6536", "#FFD085"] },
 ] satisfies Theme[];
+const presetLabels = new Map([
+  ["Minimal", "简约"], ["Editorial", "杂志排版"], ["Botanical", "自然清新"],
+  ["Midnight", "深色沉静"], ["Playful", "活泼明快"], ["Ocean", "海洋蓝调"], ["Warm", "温暖柔和"],
+]);
 
 const foundry: Theme = { name: "Foundry Ink", motif: "paper", palette: ["#F7F5ED", "#232422", "#454540", "#D6D3C9"] };
 const midnight: Theme = { name: "Midnight Toll", motif: "glow", palette: ["#161820", "#FFECC5", "#FFB347", "#73451C"] };
@@ -43,6 +49,13 @@ const pearl: Theme = { name: "Pearl Mist", motif: "pearl", palette: ["#F6F7F8", 
 const neutral: Theme = { name: "Neutral", motif: "bars", palette: ["#F5F5F5", "#353535", "#767676", "#DDDDDD"] };
 const named = [foundry, midnight, pearl, ...presets];
 const cues: Array<[RegExp, string]> = [
+  [/简约|极简|明亮简洁/, "Minimal"],
+  [/杂志|排版|经典衬线/, "Editorial"],
+  [/自然清新|植物|草木|森林|绿色/, "Botanical"],
+  [/海洋|蓝调|蓝色/, "Ocean"],
+  [/温暖|暖色|暖调/, "Warm"],
+  [/活泼|俏皮|粉色/, "Playful"],
+  [/深色|暗色|午夜/, "Midnight"],
   [/\b(?:amber|golden glow)\b/i, midnight.name],
   [/\b(?:silver|pearl|platinum)\b/i, pearl.name],
   [/\b(?:charcoal|off[- ]white paper|letterpress)\b/i, foundry.name],
@@ -96,11 +109,15 @@ export function themeForOption(option: string): Theme {
   return { motif, name: label, palette };
 }
 
-const aiOption = /(?:\bAI\b.{0,12}\b(?:pick|choose|decide|select|recommend)|\b(?:choose|decide|pick) for me\b|^automatic$)/i;
+const aiOption = /(?:\bAI\b.{0,12}\b(?:pick|choose|decide|select|recommend)|\b(?:choose|decide|pick) for me\b|^automatic$|^(?:交给|让|由)?\s*(?:AI|人工智能)\s*(?:来|帮我|自动|自行)?(?:选择|决定|推荐)|^自动选择$)/i;
 
-export function themeOptions(options?: string[]) {
-  const values = options?.length ? options : presets.map((style) => style.name);
-  const automatic = values.find((option) => aiOption.test(option)) ?? automaticTheme;
+export function themeOptions(options?: string[], language: StudioUiLanguage = "en", answer?: string) {
+  const zh = language === "zh";
+  const values = options?.length ? options : presets.map(({ name }) => zh ? presetLabels.get(name) ?? name : name);
+  // A previous client may have inserted the other locale's built-in value.
+  // Keep that exact value selected rather than displaying a second answer.
+  const saved = answer === automaticTheme || answer === automaticThemeZh ? answer : undefined;
+  const automatic = values.find((option) => aiOption.test(option)) ?? saved ?? (zh ? automaticThemeZh : automaticTheme);
   return [automatic, ...values.filter((option) => option !== automatic)];
 }
 
@@ -169,22 +186,24 @@ function ThemeSample({ style }: { style: Theme }) {
   );
 }
 
-export function ThemeChoices({ values, value, readOnly, onChange }: {
+export function ThemeChoices({ values, value, readOnly, onChange, language = "en" }: {
+  language?: StudioUiLanguage;
   values: string[];
   value: string;
   readOnly: boolean;
   onChange: (answer: string) => void;
 }) {
   const group = useId();
+  const zh = language === "zh";
   const [page, setPage] = useState(() => Math.max(0, Math.floor(values.indexOf(value) / 4)));
   const pages = Math.ceil(values.length / 4);
   return (
     <>
       {pages > 1 && (
         <div className="mb-1 flex items-center justify-end gap-2 text-xs text-[#737371]">
-          <button type="button" aria-label="Previous themes" className="size-8 rounded-lg text-lg hover:bg-black/5 disabled:opacity-30" disabled={!page} onClick={() => setPage(page - 1)}>‹</button>
+          <button type="button" aria-label={zh ? "上一组风格" : "Previous themes"} className="size-8 rounded-lg text-lg hover:bg-black/5 disabled:opacity-30" disabled={!page} onClick={() => setPage(page - 1)}>‹</button>
           <span aria-live="polite" className="tabular-nums">{page + 1} / {pages}</span>
-          <button type="button" aria-label="Next themes" className="size-8 rounded-lg text-lg hover:bg-black/5 disabled:opacity-30" disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>›</button>
+          <button type="button" aria-label={zh ? "下一组风格" : "Next themes"} className="size-8 rounded-lg text-lg hover:bg-black/5 disabled:opacity-30" disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>›</button>
         </div>
       )}
       <div className="grid grid-cols-2 gap-2">
@@ -192,9 +211,11 @@ export function ThemeChoices({ values, value, readOnly, onChange }: {
           const index = 4 * page + offset;
           const style = themeForOption(option);
           const selected = value === option;
+          const label = index ? style.name : zh ? "让 AI 选择" : "Let AI choose";
+          const title = index ? option : zh ? automaticThemeZh : automaticTheme;
           return (
-            <label key={option} title={option} className={`relative min-w-0 rounded-[10px] border p-1.5 focus-within:ring-2 focus-within:ring-blue-300 ${readOnly ? "" : "cursor-pointer"} ${selected ? "border-[#4262f5] bg-[#f5f7ff]" : "border-[#e6e6e4]"}`}>
-              <input className="sr-only" type="radio" name={group} aria-label={index ? option : "Let AI choose"} checked={selected} disabled={readOnly} onChange={() => onChange(option)} />
+            <label key={option} title={title} className={`relative min-w-0 rounded-[10px] border p-1.5 focus-within:ring-2 focus-within:ring-blue-300 ${readOnly ? "" : "cursor-pointer"} ${selected ? "border-[#4262f5] bg-[#f5f7ff]" : "border-[#e6e6e4]"}`}>
+              <input className="sr-only" type="radio" name={group} aria-label={index ? option : label} checked={selected} disabled={readOnly} onChange={() => onChange(option)} />
               {index === 0 ? (
                 <div className="mb-[18px] flex aspect-[144/82] items-center justify-center rounded-md bg-gradient-to-br from-[#dfedff] via-[#f3ebff] to-[#ffe6d4] text-[#7862dc]">
                   <svg width="34" height="34" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
@@ -202,7 +223,7 @@ export function ThemeChoices({ values, value, readOnly, onChange }: {
                   </svg>
                 </div>
               ) : <ThemeSample style={style} />}
-              <span className="mt-1.5 block px-0.5 text-[12px] font-medium leading-4">{index ? style.name : "Let AI choose"}</span>
+              <span className="mt-1.5 block px-0.5 text-[12px] font-medium leading-4">{label}</span>
               {selected && <span aria-hidden="true" className="absolute top-2 right-2 grid size-4 place-items-center rounded-full bg-[#4262f5] text-[11px] text-white">✓</span>}
             </label>
           );

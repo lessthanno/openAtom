@@ -1,6 +1,6 @@
 import { detectGithubUrl, fetchRepo, formatRepoContext, type GithubRepoContext } from "../../tools/github-fetch";
 import { ClaudeCliError } from "../../llm/claude-cli";
-import { PLANNER } from "../../builder/personas";
+import { PLANNER, localizePersona } from "../../builder/personas";
 import { parsePlannerResponse, fallbackPlan, type BuildPlan, type ClarifyQuestion } from "../../builder/build-plan";
 import type { AgentQuestion, OrchestratorAttachment, OrchestratorEvent, OrchestratorRequest } from "../../types";
 import { createRuntimeState, query } from "../runtime";
@@ -59,10 +59,9 @@ function formatAttachmentManifest(attachments: OrchestratorAttachment[] | undefi
   ].join("\n");
 }
 
-function buildPlannerInput(request: OrchestratorRequest, githubCtx: GithubRepoContext | null, langDirective: string): string {
+function buildPlannerInput(request: OrchestratorRequest, githubCtx: GithubRepoContext | null): string {
   const isIteration = Boolean(request.existingSkillMd);
   const parts = [
-    langDirective,
     `User build request: ${request.input}`,
     `Declared productType: ${request.buildType}`,
     `GitHub URL provided: ${request.hasGithubUrl ? "yes" : "no"}`,
@@ -98,16 +97,19 @@ export async function* preparePlan(
     options,
     cancellationRequested,
     cancellationAwareRunner,
-    langDirective,
+    rawInput,
+    userLanguage,
     productType,
     allowedFetchUrls,
     imageAttachments,
     commitRuntimeState,
     current,
   } = ctx;
+  const zh = userLanguage === "Chinese";
+  const planner = localizePersona(PLANNER, userLanguage);
   // ── Step 1: optional GitHub fetch ────────────────────────────
   let githubCtx: GithubRepoContext | null = null;
-  const gh = detectGithubUrl(request.input);
+  const gh = detectGithubUrl(rawInput);
   if (gh) {
     yield {
       type: "agent_tool",
@@ -137,24 +139,25 @@ export async function* preparePlan(
         agentKey: "researcher",
         tool: "github.fetch",
         state: "error",
-        meta: { url: gh.url, message: "Repo not accessible" },
+        meta: { url: gh.url, message: zh ? "无法访问该仓库" : "Repo not accessible" },
       };
     }
   }
-  let plannerInput = buildPlannerInput(request, githubCtx, langDirective);
+  let plannerInput = buildPlannerInput(request, githubCtx);
   let plan: BuildPlan | null = null;
   let fromPlanner = false;
   try {
     for (let round = 0; round < MAX_CLARIFY_ROUNDS + 1; round++) {
       if (await cancellationRequested()) return;
-      const mission = round === 0 ? "Picking the team" : "Re-picking with your answer";
-      yield { type: "agent_enter", agent: PLANNER, mission };
+      const mission = round === 0 ? (zh ? "正在制定计划" : "Preparing the plan") : zh ? "正在根据你的回答调整计划" : "Updating the plan with your answer";
+      yield { type: "agent_enter", agent: planner, mission };
       let plannerRaw = "";
       let plannerResponseObserved = false;
 
       const plannerQuery = query({
         userMessage: plannerInput,
-        systemPrompt: PLANNER.systemPrompt,
+        rawInput,
+        systemPrompt: planner.systemPrompt,
         model: PLANNER_MODEL,
         ...(allowedFetchUrls.length > 0 ? { allowedFetchUrls } : {}),
         ...(imageAttachments.length > 0 ? { imageAttachments } : {}),
@@ -164,7 +167,7 @@ export async function* preparePlan(
         agent: {
           key: PLANNER.key,
           name: PLANNER.name,
-          role: PLANNER.role,
+          role: planner.role,
           mission,
         },
       });
@@ -307,7 +310,7 @@ export async function* preparePlan(
       yield { type: "agent_done", agentKey: PLANNER.key };
       yield {
         type: "error",
-        message: userFacingCliError(err),
+        message: userFacingCliError(err, userLanguage),
       };
       return;
     }
@@ -321,7 +324,7 @@ export async function* preparePlan(
   }
 
   if (!plan) {
-    plan = normalizeBuildPlan(fallbackPlan(request.input, productType, request.hasGithubUrl), productType);
+    plan = normalizeBuildPlan(fallbackPlan(rawInput, productType, request.hasGithubUrl, userLanguage), productType);
     fromPlanner = false;
   }
   yield {

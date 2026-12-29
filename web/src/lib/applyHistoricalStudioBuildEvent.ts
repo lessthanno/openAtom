@@ -255,6 +255,11 @@ export function applyHistoricalStudioBuildEvent(
     setHistory((previousHistory) => {
       const existingFiles = [...previousHistory].reverse().find((message) => message.role === "assistant" && message.turnId === eventTurnId)?.files;
       const targetUserContent = findStudioTurnUserContent(previousHistory, eventTurnId);
+      const ownerIndex = previousHistory.findIndex((entry) => entry.turnId === eventTurnId);
+      const language = resolveStudioUiLanguage(
+        typeof targetUserContent === "string" ? targetUserContent : "",
+        ownerIndex < 0 ? [] : previousHistory.slice(0, ownerIndex)
+      );
       const nextHistory = projectStudioTerminalHistory(previousHistory, {
         turnId: eventTurnId,
         missingOwner: "insert-after-user",
@@ -266,8 +271,8 @@ export function applyHistoricalStudioBuildEvent(
           ...(historicalCode ? { code: historicalCode } : {}),
           ...(historicalSummary ? { summary: historicalSummary } : {}),
           ...(historicalDiagnosticId ? { diagnosticId: historicalDiagnosticId } : {}),
-          language: resolveStudioUiLanguage(typeof targetUserContent === "string" ? targetUserContent : ""),
-          emptySummary: buildStudioCompletionFallback(existingFiles, resolveStudioUiLanguage(typeof targetUserContent === "string" ? targetUserContent : "")),
+          language: language,
+          emptySummary: buildStudioCompletionFallback(existingFiles, language),
         },
       });
       historyRef.current = nextHistory;

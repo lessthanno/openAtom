@@ -9,11 +9,18 @@ const COPY_EDIT_SCOPE =
   "A title-only request targets the visible main heading. Preserve the subtitle, description, labels and metadata unless explicitly requested. " +
   "Do not rewrite nearby copy for consistency or use a global replacement. Check the diff for unrelated edits before finishing.";
 
+const SAVE_CONSISTENCY =
+  "For shared player progress, only commit writes based on the exact last acknowledged server state. Serialize writes. On HTTP 409, discard the stale branch and block further writes from that tab until a fresh reload. Never increment through a conflict. Retry failed initial reads on online and clear transient warnings once restored.";
+
+const STARTER_STATUS =
+  "Use the hook's conflict flag as well as error (both are refs in Vue). Show a visible [data-progress-error] alert whenever error is true, even before game loads. On conflict, disable controls and ask to refresh because a different tab saved. Otherwise explain that the connection failed. Remove the alert when error clears. Do not keep a separate error or board copy. Keep the supplied cas-v1 contract unchanged.";
+
 const PROGRESS_CONTRACT =
   "Save user work by default unless explicitly opted out. Save player progress through the app API, scoped to each player, with explicit local-only storage as an exception. Restore validated state before the first save. Never PUT on mount or after a read alone. Persist actual player actions, keep a local pending save before network I/O and retry after reconnect. Keep anonymous player IDs stable and random. A versioned app-specific localStorage entry can keep the ID and pending writes. Never overwrite a saved game with initial state when a read fails. Handle blocked storage and malformed values safely. " +
-  "For single-player games save the board, current score and high score after moves. New Game preserves the high score unless explicitly cleared. Keep shared records on the server.";
+  "For single-player games save the board, current score and high score after moves. New Game preserves the high score unless explicitly cleared. Keep shared records on the server. " + SAVE_CONSISTENCY;
 
 const BOARD_CONTRACT = [
+  SAVE_CONSISTENCY,
   "MANDATORY first delivery: save every valid move to PGlite through the API. Restore the full board, current and best scores, and game-over state before enabling moves. Saving only a high score fails. Use a stable random playerId in localStorage under key playerId. Keep pending writes separate, drain the latest on acknowledgement, and reject stale updates. Never save on initial load or compute random moves in React state updaters.",
   "Mark each visible grid cell (including empty cells) in fixed row-major order with data-resume-cell. Put data-resume-score and data-resume-best on the two visible numeric values without labels. Render numeric text for tiles.",
   'In .atoms-delivery.json mark ONE interaction "restoreAfterReload":true,"restoreBoard":true. Use steps to press ArrowLeft, ArrowUp, ArrowRight, ArrowDown twice in sequence on main to score, then expect.selector targeting the board. The verifier checks every cell and both scores, and reloads with only playerId left in browser storage. Also include the real API persistence probe.',
@@ -177,7 +184,8 @@ export function buildStudioImplementationPrompt(args: {
       "Implement the complete approved app in the native Vue 3 workspace. Start by replacing frontend/src/App.tsx with a default export defineComponent using setup() and render functions h(). No JSX, template strings as templates, SFC compiler, React or external CDN. main.tsx mounts App with createApp. Vue is installed. Import and write real responsive CSS with class selectors in frontend/src. All UI copy follows the request language.",
       "Derive state transitions, invariants and edge cases from the original request before coding. Honor all explicit rules. Implement each action and test its visible consequence. Do not ask the user for another instruction. Keep checking writes isolated from live preview.",
       args.progressStarter ? [
-        "Keep the existing /api/progress, PGlite migration, frontend/src/useSavedGame.ts and .atoms-delivery.json unchanged. In setup use const {game,saveGame,error}=useSavedGame(createInitialGame). game and error are Vue refs. The initializer returns { board: number[][], score: number, best: number, gameOver: boolean }. In script use game.value. In templates bind game directly. Gate moves until loaded. Compute a NEW immutable position, saveGame(next) once per valid action, never write on mount. Preserve best on restart.",
+        STARTER_STATUS,
+        "Keep the existing /api/progress, PGlite migration, frontend/src/useSavedGame.ts and .atoms-delivery.json unchanged. In setup use const {game,saveGame,error,conflict}=useSavedGame(createInitialGame). game and error are Vue refs. The initializer returns { board: number[][], score: number, best: number, gameOver: boolean }. In script use game.value. In templates bind game directly. Gate moves until loaded. Compute a NEW immutable position, saveGame(next) once per valid action, never write on mount. Preserve best on restart.",
         "For arrow-based tile merging use a single window keydown listener with preventDefault, cleanup and swipe support. Compact each line toward movement, merge equal neighbors once, skip the consumed pair, then pad. Score the sum of resulting merges. Compare before spawning. Spawn exactly once on valid moves and never on a no-op. Restart must remain playable.",
         "Inside a visible focusable main, each visible data-resume-cell has nonzero dimensions and innerText matching only digits or empty string, including blanks. Use row-major order. Keep all emoji and decorations OUTSIDE marked nodes. data-resume-score and data-resume-best each contain only digits. No duplicate hidden grids.",
       ].join("\n") : [
@@ -192,7 +200,8 @@ export function buildStudioImplementationPrompt(args: {
     return [
       "Build the requested game in /home/user/app. FIRST write frontend/src/App.tsx to replace the starter. Use the language of the request.",
       "The PGlite migration, /api/progress routes, frontend/src/useSavedGame.ts and .atoms-delivery.json are already implemented. Use them unchanged. Do not create another store, player ID, API or verification file.",
-      'Import { useSavedGame } from "./useSavedGame". Call const {game, saveGame, error} = useSavedGame(createInitialGame) once at the top level.',
+      'Import { useSavedGame } from "./useSavedGame". Call const {game, saveGame, error, conflict} = useSavedGame(createInitialGame) once at the top level.',
+      STARTER_STATUS,
       "createInitialGame must return { board: number[][], score: number, best: number, gameOver: boolean }. Keep hooks unconditional. Disable play until game is loaded. Show a save/load warning on error.",
       "Render directly from game. In each input handler compute a new immutable position, then call saveGame(next) exactly once on a valid move or restart. No writes in effects, renders or React state updaters. Keep the best score on restart.",
       "Inside <main> support global arrow keys. Mark every visible cell in row-major order with data-resume-cell, empty cells blank. Marked cells must have positive dimensions and digits-only innerText or empty text. Keep emoji and decorations outside the marked nodes. On the visible numeric text elements (no labels) put data-resume-score and data-resume-best, never on a hidden element or wrapper.",
@@ -310,7 +319,7 @@ export function buildStudioImplementationPrompt(args: {
     "The public Preview HMR WebSocket is development transport, not a delivery requirement. If HTTP 200 and the platform browser delivery gate prove requested interactions, do NOT inspect Vite internals solely for HMR. " +
     "`package.json` can be changed only when adding/removing dependencies. " +
     "\n" +
-    "5b. UI LANGUAGE: Write every user-facing string in the generated app in the language of the user's request (a Chinese request gets a Chinese UI), unless the user asks for another language.\n" +
+    "5b. UI LANGUAGE: For a new app, use the language of the user's request for the UI (a Chinese request gets a Chinese UI). On edits preserve the existing UI language. Always follow explicit app language requests.\n" +
     "6. WIRING (critical): every screen listed in SKILL.md `## Pages` MUST correspond to a real frontend route/view. " +
     "Every component listed in SKILL.md `## Components` MUST be imported and rendered by `frontend/src/App.tsx` or another mounted component — unreferenced components do NOT count as done. " +
     "If `/` is the only route, the default scaffold at `frontend/src/App.tsx` MUST be replaced.\n" +

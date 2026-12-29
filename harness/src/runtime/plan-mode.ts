@@ -5,6 +5,7 @@ import type { OrchestratorEvent, OrchestratorRequest } from "../types";
 import type { OrchestratorOptions } from "./orchestrator";
 import { type PlanModeLlmClient, cancellationRequested, defaultClient, createPlanModeMessage, PlanModeCancelledError } from "./planning/plan-client";
 import { SPEC_ARCHITECT_PROMPT, TOOLS } from "./planning/instructions";
+import { resolveStudioResponseLanguage, studioLanguageDirective } from "../studio/response-language";
 
 const MAX_ROUNDS = 10;
 
@@ -13,6 +14,9 @@ export async function* planMode(
   options: OrchestratorOptions & { llmClient?: PlanModeLlmClient } = {}
 ): AsyncGenerator<OrchestratorEvent, void, unknown> {
   const agentKey = "spec-architect";
+  const language = request.responseLanguage ?? resolveStudioResponseLanguage(request.rawInput ?? request.input, options.runtimeState?.messages);
+  const zh = language === "Chinese";
+  const system = SPEC_ARCHITECT_PROMPT + "\n\n" + studioLanguageDirective(language);
   const isCancelled = async (): Promise<boolean> => cancellationRequested(options.isCancellationRequested);
 
   if (await isCancelled()) return;
@@ -20,13 +24,13 @@ export async function* planMode(
   let client: PlanModeLlmClient;
   try {
     client = options.llmClient ?? defaultClient();
-  } catch (err) {
+  } catch {
     yield {
       type: "agent_speak",
       agentKey,
-      content: err instanceof Error ? err.message : String(err),
+      content: zh ? "规划服务尚未配置 API 密钥。" : "The planning service requires an API key.",
     };
-    yield { type: "agent_done", agentKey, summary: "plan-mode missing api key" };
+    yield { type: "agent_done", agentKey, summary: zh ? "暂时无法开始规划。" : "Planning could not start." };
     return;
   }
 
@@ -41,7 +45,7 @@ export async function* planMode(
         {
           model: process.env.PLAN_MODE_MODEL ?? process.env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? "anthropic/claude-sonnet-4.6",
           max_tokens: 2048,
-          system: SPEC_ARCHITECT_PROMPT,
+          system,
           messages,
           tools: TOOLS,
         },
@@ -51,7 +55,7 @@ export async function* planMode(
       if (err instanceof PlanModeCancelledError || (await isCancelled())) return;
       yield {
         type: "error",
-        message: `plan-mode LLM call failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: zh ? "规划时未能收到模型回复，请稍后重试。" : `plan-mode LLM call failed: ${err instanceof Error ? err.message : String(err)}`,
       };
       return;
     }
@@ -70,7 +74,7 @@ export async function* planMode(
       yield {
         type: "agent_done",
         agentKey,
-        summary: "plan-mode ended (no tool call)",
+        summary: zh ? "本轮规划已结束。" : "This planning round has ended.",
       };
       return;
     }
@@ -85,7 +89,7 @@ export async function* planMode(
         yield {
           type: "agent_done",
           agentKey,
-          summary: typeof summary === "string" ? summary : "plan-mode done",
+          summary: typeof summary === "string" && summary.trim() ? summary : zh ? "计划已确认。" : "Plan confirmed.",
         };
         return;
       }
@@ -123,7 +127,7 @@ export async function* planMode(
           agentKey,
           tool: tool.name,
           state: outcome.isError ? "error" : "done",
-          meta: { toolUseId: tool.id, text: outcome.result },
+          meta: { toolUseId: tool.id, text: zh ? (outcome.isError ? "操作未完成" : "操作完成") : outcome.result },
         };
         toolResults.push({
           type: "tool_result",
@@ -162,7 +166,7 @@ export async function* planMode(
         yield {
           type: "agent_done",
           agentKey,
-          summary: "plan-mode: no awaitAnswer wired (test mode)",
+          summary: zh ? "已暂停规划，等待你的回答。" : "Planning is paused for your answer.",
         };
         return;
       }
@@ -173,7 +177,7 @@ export async function* planMode(
       } catch (err) {
         yield {
           type: "error",
-          message: `plan-mode await failed: ${err instanceof Error ? err.message : String(err)}`,
+          message: zh ? "未能收到你的回答，规划已暂停。" : `plan-mode await failed: ${err instanceof Error ? err.message : String(err)}`,
         };
         return;
       }
@@ -195,7 +199,7 @@ export async function* planMode(
   yield {
     type: "agent_done",
     agentKey,
-    summary: `plan-mode hit max rounds (${MAX_ROUNDS}) — bail out`,
+    summary: zh ? `规划已达到 ${MAX_ROUNDS} 轮上限，已停止。` : `Planning stopped after reaching the limit of ${MAX_ROUNDS} rounds.`,
   };
 }
 

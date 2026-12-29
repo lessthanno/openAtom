@@ -1,13 +1,16 @@
 import { MentionInput, type MentionHandle } from "@/components/shared/MentionInput";
 import { useRef, useEffect } from "react";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 
 export function UserMessageEditor({
+  language = "en",
   originalContent,
   value,
   onChange,
   onCancel,
   onSubmit,
 }: {
+  language?: StudioUiLanguage;
   originalContent: string;
   value: string;
   onChange: (value: string) => void;
@@ -15,6 +18,8 @@ export function UserMessageEditor({
   onSubmit: () => void;
 }) {
   const textareaRef = useRef<MentionHandle>(null);
+  const zh = language === "zh";
+  const label = zh ? "编辑需求" : "Edit request";
   const trimmedValue = value.trim();
   const canSubmit = Boolean(trimmedValue) && trimmedValue !== originalContent.trim();
 
@@ -26,7 +31,7 @@ export function UserMessageEditor({
   return (
     <form
       className="x-message-editor"
-      aria-label="Edit message"
+      aria-label={zh ? "编辑消息" : "Edit message"}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSubmit) onSubmit();
@@ -45,11 +50,12 @@ export function UserMessageEditor({
       }}
     >
       <label htmlFor="studio-message-edit" className="sr-only">
-        Edit request
+        {label}
       </label>
       <MentionInput
         id="studio-message-edit"
-        label="Edit request"
+        label={label}
+        language={language}
         ref={textareaRef}
         value={value}
         onChange={onChange}
@@ -104,7 +110,7 @@ export function UserMessageEditor({
               fontWeight: 600,
             }}
           >
-            Cancel
+            {zh ? "取消" : "Cancel"}
           </button>
           <button
             type="submit"
@@ -122,7 +128,7 @@ export function UserMessageEditor({
               fontWeight: 700,
             }}
           >
-            Send
+            {zh ? "发送" : "Send"}
           </button>
         </div>
       </div>

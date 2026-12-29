@@ -42,8 +42,17 @@ export class AppBuildService {
   // /api/app/list
   // ─────────────────────────────────────────────────────────
   async list(user?: RuntimeOwner) {
+    if (!user?.id) return { sessions: [] };
     await gcSessions();
-    const sessions = (await listSessions(user?.id)).map((s) => ({
+    const records = (await listSessions(user.id)).filter((s) => s.userId === user.id);
+    // A Redis index can outlive an ownership change. Check linked projects
+    // in a single query before exposing any preview addresses.
+    const ids = records.flatMap((s) => s.buildSessionId ? [s.buildSessionId] : []);
+    const rows = ids.length ? await this.buildResources.prisma.buildSession.findMany({
+      where: { id: { in: ids }, userId: user.id, buildType: "app" }, select: { id: true },
+    }) : [];
+    const owned = new Set(rows.map((row) => row.id));
+    const sessions = records.filter((s) => !s.buildSessionId || owned.has(s.buildSessionId)).map((s) => ({
       sessionId: s.sessionId,
       sandboxId: s.sandboxId,
       previewUrl: s.previewUrl,

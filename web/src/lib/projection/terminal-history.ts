@@ -102,11 +102,13 @@ function normalizePersistedStudioProblem(message: ChatMessage, language: "zh" | 
 
 export function reconcileStudioTerminalHistory(messages: ChatMessage[]): ChatMessage[] {
   const reconciled: ChatMessage[] = [];
-  let lastUserContent = "";
+  let language: "en" | "zh" = "en";
   for (let index = 0; index < messages.length; index += 1) {
     const currentRaw = messages[index];
-    if (currentRaw?.role === "user" && typeof currentRaw.content === "string") lastUserContent = currentRaw.content;
-    const current = currentRaw ? normalizePersistedStudioProblem(currentRaw, resolveStudioUiLanguage(lastUserContent)) : undefined;
+    if (currentRaw?.role === "user" && typeof currentRaw.content === "string") {
+      language = resolveStudioUiLanguage(currentRaw.content, messages.slice(0, index));
+    }
+    const current = currentRaw ? normalizePersistedStudioProblem(currentRaw, language) : undefined;
     const next = messages[index + 1];
     const hasRunActivity = Boolean(current?.activityEvents?.length || current?.toolCalls?.length);
     const standaloneFailure =
@@ -122,7 +124,7 @@ export function reconcileStudioTerminalHistory(messages: ChatMessage[]): ChatMes
       reconciled.push(
         projectStudioTurnCompletion(current, {
           status: "failed",
-          language: resolveStudioUiLanguage(lastUserContent),
+          language: language,
           ...(current.thinkingDurationMs !== undefined ? { durationMs: current.thinkingDurationMs } : {}),
           error: next.content,
         })
@@ -160,8 +162,7 @@ export function reconcileStudioTerminalHistory(messages: ChatMessage[]): ChatMes
   return compacted.map((message, index) => {
     const hasRunActivity = Boolean(message.activityEvents?.length || message.toolCalls?.length);
     const laterUser = compacted.slice(index + 1).some((item) => item.role === "user" && typeof item.content === "string" && item.content.trim().length > 0);
-    const priorUser = [...compacted.slice(0, index)].reverse().find((item) => item.role === "user");
-    const language = resolveStudioUiLanguage(typeof priorUser?.content === "string" ? priorUser.content : "");
+    const language = resolveStudioUiLanguage("", compacted.slice(0, index));
     let next = message;
     // A planner hands off to the engineer in the same turn. A later prompt
     // must not turn that successful handoff into a second, failed build.

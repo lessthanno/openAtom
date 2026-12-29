@@ -322,8 +322,8 @@ describe("Studio activity timeline", () => {
     );
     const result = completeStudioActivity([{ id: "tool-1", kind: "tool", toolCallId: "edit-1", name: "Edit", state: "done" }], "", undefined, fallback);
 
-    expect(result.finalContent).toContain("The requested changes are complete");
-    expect(result.finalContent).toContain("2 files were updated");
+    expect(result.finalContent).toContain("已完成修改");
+    expect(result.finalContent).toContain("更新 2 个文件");
   });
 
   it("deduplicates replayed text and tool updates", () => {
@@ -375,7 +375,7 @@ describe("Studio activity timeline", () => {
       },
       expect.objectContaining({ id: "progress:verified", narration: expect.objectContaining({ content: expect.any(String) }), tools: [] }),
     ]);
-    expect(summarizeStudioToolGroup(groups[0] && groups[0].kind === "work" ? groups[0].tools : [], "zh")).toBe("Read 1 · Search 1");
+    expect(summarizeStudioToolGroup(groups[0] && groups[0].kind === "work" ? groups[0].tools : [], "zh")).toBe("读取 1 · 搜索 1");
     expect(classifyStudioToolKind("Grep")).toBe("search");
   });
 

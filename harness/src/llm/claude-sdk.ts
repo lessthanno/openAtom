@@ -121,7 +121,8 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
     "genkit-openrouter-call"
   );
 
-  yield { kind: "boot", text: "Thinking…" };
+  const zh = options.responseLanguage === "Chinese";
+  yield { kind: "boot", text: zh ? "正在思考…" : "Thinking…" };
 
   const prefix = options.cacheablePrefix;
   const system = prefix && prefix.length > 0 && systemPrompt.startsWith(prefix) ? `${prefix}${systemPrompt.slice(prefix.length)}` : systemPrompt;
@@ -219,7 +220,7 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
             kind: "tool_start",
             id: toolUse.id,
             name: toolUse.name,
-            summary: inputUrl ? `Fetching ${inputUrl}` : "Fetching attachment URL",
+            summary: zh ? "正在读取附件" : inputUrl ? `Fetching ${inputUrl}` : "Fetching attachment URL",
             input: toolUse.input,
           };
           const fetchResult =
@@ -231,7 +232,7 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
             id: toolUse.id,
             name: toolUse.name,
             isError: fetchResult.isError,
-            resultText: fetchResult.text.slice(0, 2000),
+            resultText: zh ? (fetchResult.isError ? "未能读取附件" : "已读取附件") : fetchResult.text.slice(0, 2000),
           };
           toolResults.push({
             type: "tool_result",
@@ -269,7 +270,7 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
           },
           "gateway stream failed before first text; retrying once"
         );
-        yield { kind: "boot", text: "Retrying model connection…" };
+        yield { kind: "boot", text: zh ? "正在重新连接模型…" : "Retrying model connection…" };
         await sleep(GATEWAY_STREAM_RETRY_DELAY_MS);
       }
     }

@@ -25,8 +25,31 @@ describe("buildStudioFailureSummary", () => {
   });
 
   it("accepts web zh/en language tags", () => {
-    expect(buildStudioFailureSummary("", "zh")).toMatch(/detailed failure reason/);
+    expect(buildStudioFailureSummary("", "zh")).toMatch(/未收到具体原因/);
     expect(buildStudioFailureSummary("", "en")).toMatch(/detailed failure reason/);
+  });
+
+  it.each([
+    ["Source snapshot restore failed", "未能恢复已保存的应用源码"],
+    ["QUOTA_INSUFFICIENT", "额度不足"],
+    ["TypeScript check failed: backend/src/routes.ts(11,3): error TS2339: private-field", "后端 TypeScript 检查未通过（TS2339）"],
+    ["Scaffold marker on <html>", "app/layout.tsx"],
+    ["Starter scaffold marker remains", "app/page.tsx"],
+    ["expected text was not visible after interaction", "浏览器验证未通过"],
+    ["STUDIO_SNAPSHOT_MISSING", "未能保存应用源码"],
+    ["no current-turn source changes", "没有应用用户要求的源码修改"],
+    ["MODEL_RUNTIME_INTERRUPTED", "编码环境"],
+    ["render verification timed out", "未通过交互与页面渲染验证"],
+    ["E2B sandbox exited at internal-host with token=secret", "构建环境"],
+    ["MODEL_PROVIDER_UNAVAILABLE", "AI 服务"],
+    ["socket timeout", "连接已超时"],
+    ["unexpected diagnostic", "任务尚未完成"],
+  ])("localizes public failure %s without leaking raw details", (error, expected) => {
+    const summary = buildStudioFailureSummary(error, "Chinese");
+    expect(summary).toContain(expected);
+    expect(summary).toEqual(buildStudioFailureSummary(error, "zh"));
+    expect(summary).not.toMatch(/secret|internal-host|private-field|routes\.ts|Retry|Studio preserved/);
+    if (classifyStudioFailure(error).stage === "verification") expect(isStudioCompletionGateIssue(summary)).toBe(true);
   });
 
   it("reports verification before transport wording from a gate timeout", () => {

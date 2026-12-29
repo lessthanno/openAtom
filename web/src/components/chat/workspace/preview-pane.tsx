@@ -7,7 +7,8 @@ import { localizeLegacyStudioChromeCopy, localizeLegacyStudioProblemCopy } from 
 import { isStudioRuntimeBootPhase, studioPreviewLoadingCopy } from "@/lib/studioLivePhase";
 import { firstPreviewFailure } from "./preview-view";
 import { type StudioController } from "./use-studio-controller";
-import { UI_LANGUAGE, isHttpUrl } from "./studio-runtime";
+import { resolveStudioUiLanguage } from "@/lib/studioActivityTimeline";
+import { isHttpUrl } from "./studio-runtime";
 
 function RefreshIcon() {
   return (
@@ -175,6 +176,8 @@ export function PreviewPane({ studio, fit = false }: { studio: StudioController;
     retryPreviewRecovery,
   } = studio;
   const backupFailed = usePreviewBackup(studio);
+  const language = resolveStudioUiLanguage("", studio.displayHistory);
+  const zh = language === "zh";
   const stage = usePortraitCanvas(fit, previewView === "ready" && activeTab === "preview", previewDevice === "mobile");
   const failure = firstPreviewFailure(previewView, studio.conversationProblem);
   const previewHasError = previewView === "reconnect-failed" || previewView === "unavailable";
@@ -192,14 +195,14 @@ export function PreviewPane({ studio, fit = false }: { studio: StudioController;
     stage: previewProcessStage,
     active: previewProcessActive,
     title: previewHasError
-      ? localizeLegacyStudioChromeCopy(previewProblem?.title) || previewEmptyCopy?.title || "Preview unavailable"
+      ? localizeLegacyStudioChromeCopy(previewProblem?.title, language) || previewEmptyCopy?.title || "Preview unavailable"
       : !previewProcessActive
         ? (previewEmptyCopy?.title ?? "The app will appear here")
-        : studioPreviewLoadingCopy(phase, UI_LANGUAGE, previewProcessStage ?? "environment", previewRuntimePhase).title,
+        : studioPreviewLoadingCopy(phase, language, previewProcessStage ?? "environment", previewRuntimePhase).title,
     detail: previewHasError
-      ? localizeLegacyStudioChromeCopy(previewProblem?.message) || previewEmptyCopy?.detail || "Could not reach the preview environment."
+      ? localizeLegacyStudioChromeCopy(previewProblem?.message, language) || previewEmptyCopy?.detail || "Could not reach the preview environment."
       : previewProcessActive
-        ? studioPreviewLoadingCopy(phase, UI_LANGUAGE, previewProcessStage ?? "environment", previewRuntimePhase).detail
+        ? studioPreviewLoadingCopy(phase, language, previewProcessStage ?? "environment", previewRuntimePhase).detail
         : (previewEmptyCopy?.title ?? "The app will appear here"),
     error: previewHasError ? { code: previewProblem?.code, diagnosticId: previewProblem?.diagnosticId, stage: lastPreviewBootPhase.current } : undefined,
     onRetry: previewHasError && (previewProblem?.action === "retry-preview" || !previewProblem) ? () => retryPreviewRecovery() : undefined,
@@ -209,10 +212,10 @@ export function PreviewPane({ studio, fit = false }: { studio: StudioController;
   if (activeTab === "preview" && studio.awaitingInput && !studio.hasPreviewUrl) {
     const plan = studio.pendingQuestion?.questions?.some((q) => q.id === "__plan__");
     const title = plan ? "Review the plan to start building" : "Answer the questions to continue";
-    return <StudioPreviewLoadingState active={false} title={title} detail={title} />;
+    return <StudioPreviewLoadingState language={language} active={false} title={title} detail={title} />;
   }
   if (activeTab === "preview" && !studio.hasPreviewUrl && !studio.loading && failure) {
-    return <StudioPreviewLoadingState active={false} {...failure} />;
+    return <StudioPreviewLoadingState language={language} active={false} {...failure} />;
   }
   return (
     <>
@@ -223,27 +226,28 @@ export function PreviewPane({ studio, fit = false }: { studio: StudioController;
         <>
           {backupFailed && (
             <div role="alert" className="shrink-0 bg-amber-50 px-4 py-2 text-sm text-amber-950">
-              Changes saved in this preview. Backup failed, so they may not transfer to a new preview.
+              {zh ? "更改已保存在当前预览中。备份失败，换到新预览时可能无法恢复。" : "Changes saved in this preview. Backup failed, so they may not transfer to a new preview."}
             </div>
           )}
           {studio.sourceOnlyPreview && (
             <div role="alert" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-sm text-amber-950">
-              Source restored in a new preview. Records from the previous preview aren’t included.
-              <button type="button" aria-label="Dismiss preview notice" onClick={() => studio.setSourceOnlyPreview(false)}>×</button>
+              {zh ? "源码已在新预览中恢复，不包含上一次预览的记录。" : "Source restored in a new preview. Records from the previous preview aren’t included."}
+              <button type="button" aria-label={zh ? "关闭预览提示" : "Dismiss preview notice"} onClick={() => studio.setSourceOnlyPreview(false)}>×</button>
             </div>
           )}
           {studio.slowRestore && isRestoring && !studio.loading && !postInFlight && previewPauseReason !== "publishing" && (
             <div role="status" className="absolute inset-x-3 bottom-4 z-[3] mx-auto flex max-w-fit flex-wrap items-center justify-center gap-2 rounded-xl border border-black/10 bg-white px-3 py-2 text-sm text-stone-700 shadow-sm">
-              Preview is taking longer than usual.
+              {zh ? "预览启动时间比平时长。" : "Preview is taking longer than usual."}
               <button type="button" className="rounded-lg bg-stone-900 px-3 py-2 text-white" onClick={() => studio.stopPreviewWait()}>
-                Stop waiting
+                {zh ? "停止等待" : "Stop waiting"}
               </button>
             </div>
           )}
           {hasDisplayedPreview && (previewProblem || previewInteractionBlocked) ? (
             <StudioPreviewInterruption
+              language={language}
               publishing={previewPauseReason === "publishing"}
-              problem={previewProblem ? localizeLegacyStudioProblemCopy(previewProblem) : undefined}
+              problem={previewProblem ? localizeLegacyStudioProblemCopy(previewProblem, language) : undefined}
               lastStep={lastPreviewBootPhase.current}
               onRetry={retryPreviewRecovery}
             />
@@ -292,10 +296,10 @@ export function PreviewPane({ studio, fit = false }: { studio: StudioController;
                   }
                 }}
               />
-              {previewView === "loading" || showPreviewContinuityOverlay ? <StudioPreviewLoadingState {...previewProcessProps} overlay /> : null}
+              {previewView === "loading" || showPreviewContinuityOverlay ? <StudioPreviewLoadingState language={language} {...previewProcessProps} overlay /> : null}
             </div>
           ) : (
-            <StudioPreviewLoadingState {...previewProcessProps} />
+            <StudioPreviewLoadingState language={language} {...previewProcessProps} />
           )}
         </>
       )}

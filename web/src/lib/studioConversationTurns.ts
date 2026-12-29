@@ -41,10 +41,14 @@ export function studioTurnHasLaterUserPrompt(history: ChatMessage[], assistantIn
     .some((message) => message.role === "user" && typeof message.content === "string" && message.content.trim().length > 0);
 }
 
-/** Map persisted Chinese stop copy to English Studio chrome without changing stored history. */
-export function studioCancelledStopCopyForDisplay(content: string | undefined): string {
+/** Localize stop copy for its own turn without changing stored history. */
+export function studioCancelledStopCopyForDisplay(content: string | undefined, language: "zh" | "en" = "en"): string {
   const trimmed = content?.trim() ?? "";
   if (!trimmed) return "";
+  if (language === "zh") {
+    if (trimmed === STUDIO_CANCELLED_READONLY_STOP_COPY_EN) return STUDIO_CANCELLED_READONLY_STOP_COPY_ZH;
+    return trimmed === STUDIO_CANCELLED_STOP_COPY_EN ? STUDIO_CANCELLED_STOP_COPY_ZH : content ?? "";
+  }
   if (trimmed === STUDIO_CANCELLED_READONLY_STOP_COPY_ZH || trimmed === STUDIO_CANCELLED_READONLY_STOP_COPY_EN) {
     return STUDIO_CANCELLED_READONLY_STOP_COPY_EN;
   }

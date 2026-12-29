@@ -1,3 +1,4 @@
+import { studioLanguageDirective } from "@atoms-demo/harness/studio/response-language";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Options, SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -62,7 +63,7 @@ export class ClaudeAgentSdkRuntime implements StudioAgentRuntime {
     const { mcpServer, aliases, preToolUse, postToolUse, postToolFailure, liveEmitters, hasWrittenSource } = setupSdkTools(sdk, request, toolNames);
     const systemPrompt = [
       options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
-      `CONVERSATION LANGUAGE\nRespond to the user in English. Keep code, file paths, identifiers and tool inputs unchanged. Generated app UI may still follow the language of the user's request.`,
+      studioLanguageDirective(responseLanguage),
       STUDIO_PROGRESS_INSTRUCTIONS,
     ]
       .filter(Boolean)

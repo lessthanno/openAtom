@@ -1,7 +1,7 @@
 import type { AuthUser } from "@/common/guards/auth.guard";
 import { PrismaService } from "@/infra/prisma/prisma.service";
 import { getSession, setSessionOwner, type SessionRecord } from "@/lib/e2b-sessions";
-import { BadRequestException, ForbiddenException, Injectable } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { prepareStudioCheckpointRecovery } from "./studio-checkpoint-recovery";
 import { RuntimeOwner } from "./studio-turn-support";
 
@@ -21,10 +21,10 @@ export class StudioRefService {
     if (!buildSessionId) return;
     if (!actor) this.runtimeForbidden();
     const row = await this.prisma.buildSession.findUnique({
-      where: { id: buildSessionId },
+      where: { id: buildSessionId, buildType: "app" },
       select: { userId: true },
     });
-    if (row && row.userId !== actor.id) this.runtimeForbidden();
+    if (row?.userId !== actor.id) this.runtimeForbidden();
   }
 
   public async resolveRuntimeSessionRef(
@@ -41,6 +41,7 @@ export class StudioRefService {
       throw new BadRequestException({ code: "BAD_REQUEST", message: "id is required" });
     }
 
+    if (!actor) this.runtimeForbidden();
     const directSession = await getSession(requestedRef);
     if (directSession) {
       await this.assertRuntimeOwner(actor, requestedRef, directSession);
@@ -54,6 +55,7 @@ export class StudioRefService {
 
     const buildSession = await this.prisma.buildSession.findFirst({
       where: {
+        buildType: "app",
         OR: [{ id: requestedRef }, { runtimeSessionId: requestedRef }],
       },
       select: {
@@ -64,15 +66,14 @@ export class StudioRefService {
       orderBy: { updatedAt: "desc" },
     });
     if (buildSession) {
-      if (actor && buildSession.userId !== actor.id) {
+      if (buildSession.userId !== actor.id) {
         this.runtimeForbidden();
       }
       const runtimeSessionId = buildSession.runtimeSessionId ?? requestedRef;
       const runtimeSession = buildSession.runtimeSessionId ? await getSession(buildSession.runtimeSessionId) : null;
       if (runtimeSession) {
         await this.assertRuntimeOwner(actor, runtimeSessionId, runtimeSession);
-      } else if (!actor) {
-        this.runtimeForbidden();
+        if (runtimeSession.buildSessionId && runtimeSession.buildSessionId !== buildSession.id) this.runtimeForbidden();
       }
       return {
         requestedRef,
@@ -82,19 +83,28 @@ export class StudioRefService {
       };
     }
 
+    // Legacy published apps may predate BuildSession. Unlinked runtime
+    // ids must not reach the event log or snapshot lookup on their own.
+    const legacy = await this.prisma.agent.findFirst({
+      where: { OR: [{ id: requestedRef }, { sid: requestedRef }] },
+      select: { creatorId: true, buildSessionId: true },
+    });
+    if (!legacy) throw new NotFoundException({ code: "APP_RUNTIME_NOT_FOUND", message: "Project not found." });
+    if (legacy.creatorId !== actor.id) this.runtimeForbidden();
+    await this.assertBuildSessionOwner(actor, legacy.buildSessionId);
     return {
       requestedRef,
       sessionId: requestedRef,
       session: null,
-      buildSessionId: null,
+      buildSessionId: legacy.buildSessionId,
     };
   }
 
   public async findRestorableSnapshotId(args: { requestedRef: string; buildSessionId: string | null }): Promise<string | null> {
     const agent = await this.prisma.agent.findFirst({
-      where: {
-        OR: [{ id: args.requestedRef }, { sid: args.requestedRef }, ...(args.buildSessionId ? [{ buildSessionId: args.buildSessionId }] : [])],
-      },
+      where: args.buildSessionId
+        ? { buildSessionId: args.buildSessionId }
+        : { OR: [{ id: args.requestedRef }, { sid: args.requestedRef }] },
       select: { id: true },
       orderBy: { updatedAt: "desc" },
     });
@@ -133,72 +143,38 @@ export class StudioRefService {
   public async assertRuntimeOwner(actor: RuntimeOwner | undefined, ref: string, session?: SessionRecord | null): Promise<void> {
     if (!actor) this.runtimeForbidden();
 
-    if (session?.userId) {
-      if (session.userId === actor.id) return;
-      this.runtimeForbidden();
-    }
-
-    const refs = Array.from(
-      new Set([ref, session?.sessionId, session?.originSid].filter((value): value is string => Boolean(value && value.trim())).map((value) => value.trim()))
-    );
-    const buildSessionOr = refs.flatMap((value) => [{ id: value }, { runtimeSessionId: value }]);
-
+    if (session?.userId && session.userId !== actor.id) this.runtimeForbidden();
+    // A canonical project always wins over weak legacy aliases. A runtime
+    // without a recorded owner needs a server-side link before adoption.
     if (session?.buildSessionId) {
-      buildSessionOr.unshift({ id: session.buildSessionId });
+      await this.assertBuildSessionOwner(actor, session.buildSessionId);
+      if (session.userId) return;
+    } else if (session?.userId) {
+      return;
     }
 
-    if (buildSessionOr.length > 0) {
-      const ownedBuildSession = await this.prisma.buildSession.findFirst({
-        where: { userId: actor.id, OR: buildSessionOr },
-        select: { id: true },
-        orderBy: { updatedAt: "desc" },
-      });
-      if (ownedBuildSession) {
-        if (session) {
-          await setSessionOwner(session.sessionId, {
-            userId: actor.id,
-            buildSessionId: ownedBuildSession.id,
-          }).catch(() => {});
-          session.userId = actor.id;
-          session.buildSessionId = ownedBuildSession.id;
-        }
-        return;
-      }
-
-      const conflictingBuildSession = await this.prisma.buildSession.findFirst({
-        where: { OR: buildSessionOr },
-        select: { userId: true },
-        orderBy: { updatedAt: "desc" },
-      });
-      if (conflictingBuildSession) this.runtimeForbidden();
-    }
-
-    const agentOr = refs.flatMap((value) => [{ id: value }, { sid: value }]);
-    if (agentOr.length > 0) {
-      const ownedAgent = await this.prisma.agent.findFirst({
-        where: { creatorId: actor.id, OR: agentOr },
+    const runtimeId = session?.sessionId || ref;
+    const project = session?.buildSessionId
+      ? { id: session.buildSessionId }
+      : await this.prisma.buildSession.findFirst({
+          where: { buildType: "app", runtimeSessionId: runtimeId, userId: actor.id },
+          select: { id: true },
+        });
+    let projectId = project?.id;
+    if (!project) {
+      const agent = await this.prisma.agent.findFirst({
+        where: { creatorId: actor.id, sid: runtimeId },
         select: { buildSessionId: true },
       });
-      if (ownedAgent) {
-        if (session) {
-          await setSessionOwner(session.sessionId, {
-            userId: actor.id,
-            buildSessionId: ownedAgent.buildSessionId ?? undefined,
-          }).catch(() => {});
-          session.userId = actor.id;
-          session.buildSessionId = ownedAgent.buildSessionId ?? null;
-        }
-        return;
-      }
-
-      const conflictingAgent = await this.prisma.agent.findFirst({
-        where: { OR: agentOr },
-        select: { creatorId: true },
-      });
-      if (conflictingAgent) this.runtimeForbidden();
+      if (!agent) this.runtimeForbidden();
+      await this.assertBuildSessionOwner(actor, agent.buildSessionId);
+      projectId = agent.buildSessionId ?? undefined;
     }
-
-    this.runtimeForbidden();
+    if (session) {
+      await setSessionOwner(runtimeId, { userId: actor.id, buildSessionId: projectId }).catch(() => {});
+      session.userId = actor.id;
+      session.buildSessionId = projectId ?? null;
+    }
   }
 
   public async resolveOwnedAppRef(
@@ -230,13 +206,15 @@ export class StudioRefService {
       throw new BadRequestException({ code: "BAD_REQUEST", message: "id is required" });
     }
 
-    const session = await getSession(clean).catch(() => null);
+    if (!user) this.runtimeForbidden();
+    const session = await getSession(clean);
     if (session) {
       await this.assertRuntimeOwner(user, clean, session);
     }
 
     const buildSession = await this.prisma.buildSession.findFirst({
       where: {
+        buildType: "app",
         OR: [{ id: clean }, { runtimeSessionId: clean }, ...(session?.buildSessionId ? [{ id: session.buildSessionId }] : [])],
       },
       select: {
@@ -248,7 +226,7 @@ export class StudioRefService {
       },
       orderBy: { updatedAt: "desc" },
     });
-    if (buildSession && user && buildSession.userId !== user.id) {
+    if (buildSession && buildSession.userId !== user.id) {
       throw new ForbiddenException({ code: "FORBIDDEN", message: "Forbidden" });
     }
 
@@ -273,8 +251,12 @@ export class StudioRefService {
       },
       orderBy: { updatedAt: "desc" },
     });
-    if (agent && user && agent.creatorId !== user.id) {
+    if (agent && agent.creatorId !== user.id) {
       throw new ForbiddenException({ code: "FORBIDDEN", message: "Forbidden" });
+    }
+    if (!session && !buildSession && !agent) throw new NotFoundException("Project not found.");
+    if (agent?.buildSessionId && agent.buildSessionId !== buildSession?.id) {
+      await this.assertBuildSessionOwner(user, agent.buildSessionId);
     }
 
     return {

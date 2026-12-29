@@ -42,7 +42,7 @@ export function studioImplementationRunPolicy(
 }
 
 export const GENERATED_APP_LANGUAGE_RULE =
-  "[GENERATED APP LANGUAGE]\nWrite every user-facing string in the generated app in the language of the user's request (a Chinese request gets a Chinese UI), unless the user asks for another language. Preserve proper nouns, brand names, code identifiers and quoted text.\n";
+  "[GENERATED APP LANGUAGE]\nFor a new app, use the language of the user's request for the UI (a Chinese request gets a Chinese UI). On edits preserve the existing UI language. Always follow explicit app language requests. Preserve proper nouns, brand names, code identifiers and quoted text.\n";
 
 export function parsePlannerIntent(content: string): string {
   try {
@@ -105,7 +105,7 @@ export function buildPartialBuildResumeSkillMd(args: {
     "- Replace the starter scaffold in the selected frontend main component with the real app UI.",
     "- Override any starter instructions asking you to test each endpoint. Only GET the home page for a smoke check. Never write test data into Preview. Leave mutation tests to isolated delivery probes.",
     "- For interactive, persistence, or download behavior, read the workspace `CLAUDE.md` delivery-evidence contract and create the required real `.atoms-delivery.json` probes.",
-    "- Write every user-facing string in the generated app in the language of the user's request (a Chinese request gets a Chinese UI), unless the user asks for another language.",
+    "- For a new app, use the language of the user's request for the UI (a Chinese request gets a Chinese UI). On edits preserve the existing UI language. Always follow explicit app language requests.",
     "- Build for both mobile and desktop; avoid horizontal overflow at 360px width.",
     "- Do not use fake domain data when the request requires live/current data.",
     "",

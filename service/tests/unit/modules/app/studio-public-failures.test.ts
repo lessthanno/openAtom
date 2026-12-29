@@ -35,7 +35,7 @@ describe("buildStudioFailureSummary", () => {
   });
 
   it("always provides a localized reason when no terminal diagnostic arrived", () => {
-    expect(buildStudioFailureSummary(undefined, "Chinese")).toMatch(/detailed failure reason|activity it received|saved/i);
+    expect(buildStudioFailureSummary(undefined, "Chinese")).toMatch(/执行|构建|任务|保存|保留/);
   });
 
   it("reports deterministic browser verification before transport wording from a gate timeout", () => {

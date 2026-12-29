@@ -39,6 +39,9 @@ async function requestToken(): Promise<string> {
     throw new Error(response.status === 429 ? "Too many requests. Try again in a moment." : "Could not reach the service. Try again later.");
   }
   const { token } = (await response.json()) as { token: string };
+  // A browser without Web Locks may already have received a visitor in another tab.
+  const existing = readToken();
+  if (existing) return existing;
   storeToken(token);
   return token;
 }
@@ -47,7 +50,18 @@ async function requestToken(): Promise<string> {
 function ensureToken(): Promise<string> {
   const stored = readToken();
   if (stored) return Promise.resolve(stored);
-  pendingToken ??= requestToken().finally(() => {
+  // On a cold start another tab can finish creating a visitor while this tab waits.
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  const createOnce = async (): Promise<string> => {
+    if (!locks) return requestToken();
+    return await locks.request(VISITOR_TOKEN_STORAGE, async () => {
+      // Storage events and lock grants use different queues across renderers.
+      // Give a pending storage event a turn, then recheck before provisioning.
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      return readToken() ?? requestToken();
+    });
+  };
+  pendingToken ??= createOnce().finally(() => {
     pendingToken = null;
   });
   return pendingToken;

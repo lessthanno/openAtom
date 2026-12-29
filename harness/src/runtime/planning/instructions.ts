@@ -10,6 +10,8 @@ Shapes:
   - { type: "checklist", id, prompt, items:[{id,label}] }  — pick many
   - { type: "blocker",   id, prompt, severity:"info"|"warn"|"error" } — pause
 
+Write all prompt, placeholder, label and finish summary fields in the current conversation language.
+Keep tool names, decision types, IDs and machine-readable values unchanged.
 You receive the user's reply on the next turn as a tool_result.
 
 You can also act on the sandbox:

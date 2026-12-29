@@ -19,7 +19,7 @@ export function ReviewCard({
   action,
   children,
 }: {
-  title: "Questions" | "Plan";
+  title: "Questions" | "Plan" | "需求确认" | "计划";
   detail?: string;
   questionStep?: number;
   history: boolean;

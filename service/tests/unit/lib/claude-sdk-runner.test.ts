@@ -183,17 +183,17 @@ describe("paid model context bounds", () => {
 });
 
 describe("resolveStudioResponseLanguage", () => {
-  it("defaults Studio copy to English for a Chinese-dominant instruction even when it contains technical English", () => {
-    expect(resolveStudioResponseLanguage("把 globals.css 的背景改成白色，然后检查 build")).toBe("English");
+  it("uses Chinese for a Chinese-dominant instruction even when it contains technical English", () => {
+    expect(resolveStudioResponseLanguage("把 globals.css 的背景改成白色，然后检查 build")).toBe("Chinese");
   });
 
-  it("defaults Studio copy to English for a short acknowledgement after Chinese context", () => {
+  it("uses Chinese for a short acknowledgement after Chinese context", () => {
     expect(
       resolveStudioResponseLanguage("ok", [
         { role: "user", content: "请把页面间距调整得更接近 Codex。" },
         { role: "assistant", content: "I will inspect the current layout first." },
       ])
-    ).toBe("English");
+    ).toBe("Chinese");
   });
 
   it("keeps English conversations in English", () => {
@@ -203,10 +203,10 @@ describe("resolveStudioResponseLanguage", () => {
 
 describe("studioProgressMessage", () => {
   it("only exposes Thinking or Working as live wait copy", () => {
-    expect(studioProgressMessage("Chinese", "waiting", { elapsedSeconds: 35 })).toBe("Thinking…");
+    expect(studioProgressMessage("Chinese", "waiting", { elapsedSeconds: 35 })).toBe("正在思考…");
     expect(studioProgressMessage("English", "thinking")).toBe("Thinking…");
     expect(studioProgressMessage("English", "continuing")).toBe("Working…");
-    expect(studioProgressMessage("Chinese", "continuing")).toBe("Working…");
+    expect(studioProgressMessage("Chinese", "continuing")).toBe("正在处理…");
   });
 });
 

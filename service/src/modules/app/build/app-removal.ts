@@ -78,18 +78,22 @@ export async function close(resources: AppBuildResources, id: string, opts: { us
 
 export async function killRuntimeForAppDelete(
   resources: AppBuildResources,
-  sessionId: string
+  sessionId: string,
+  user: AuthUser,
+  buildSessionId: string | null
 ): Promise<{
   sessionId: string;
   killed: boolean;
   skipped?: boolean;
   error?: string;
 }> {
+  const session = await getSession(sessionId);
+  await resources.refs.assertRuntimeOwner(user, sessionId, session);
+  if (session?.buildSessionId && session.buildSessionId !== buildSessionId) resources.refs.runtimeForbidden();
   // Planning can hold a build slot before the sandbox session exists.
   // Signal only this turn. The producer releases its own lease in finally.
   const active = await getActiveTurn(sessionId);
   if (active) await requestTurnCancellation(sessionId, active.turnId);
-  const session = await getSession(sessionId).catch(() => null);
   if (!session) return { sessionId, killed: false, skipped: true };
 
   const expectedLifecycleId = session.sandboxId;
@@ -122,7 +126,9 @@ export async function killRuntimeForAppDelete(
 }
 
 export async function deleteApp(resources: AppBuildResources, id: string, opts: { user?: AuthUser } = {}) {
-  const { agent, buildSessionId, session } = await resources.refs.resolveOwnedAppRef(id, opts.user);
+  const user = opts.user;
+  if (!user) return resources.refs.runtimeForbidden();
+  const { agent, buildSessionId, session } = await resources.refs.resolveOwnedAppRef(id, user);
   if (!agent && !buildSessionId) {
     throw new NotFoundException({ code: "NOT_FOUND", message: "App session not found" });
   }
@@ -137,7 +143,7 @@ export async function deleteApp(resources: AppBuildResources, id: string, opts: 
     ? await resources.prisma.buildSession.findFirst({
         where: {
           id: buildSessionId,
-          ...(opts.user ? { userId: opts.user.id } : {}),
+          userId: user.id,
         },
         select: {
           id: true,
@@ -147,30 +153,27 @@ export async function deleteApp(resources: AppBuildResources, id: string, opts: 
       })
     : null;
 
+  if (buildSessionId && (!buildSession || (agent && agent.buildSessionId !== buildSessionId))) {
+    throw new BadRequestException("The published app does not match this project. Refresh before deleting.");
+  }
+
   const runtimeIds = new Set<string>();
   if (session?.sessionId) runtimeIds.add(session.sessionId);
   if (buildSession?.runtimeSessionId) runtimeIds.add(buildSession.runtimeSessionId);
   const runtimeTeardowns = [];
   for (const runtimeId of runtimeIds) {
-    runtimeTeardowns.push(await killRuntimeForAppDelete(resources, runtimeId));
+    runtimeTeardowns.push(await killRuntimeForAppDelete(resources, runtimeId, user, buildSessionId));
   }
 
   const flyTeardown = agent?.flyAppName ? await resources.publish.destroyFlyApp(agent.flyAppName) : { ok: true, skipped: true as const };
 
   const agentId = agent?.id ?? null;
-  const deleteRefs = Array.from(
-    new Set(
-      [agent?.id, agent?.sid, buildSessionId, buildSession?.builtAgentId].filter((value): value is string => typeof value === "string" && value.length > 0)
-    )
-  );
-
-  const buildSessionOr: Array<Record<string, unknown>> = [];
-  if (buildSessionId) buildSessionOr.push({ id: buildSessionId });
-  if (deleteRefs.length > 0) buildSessionOr.push({ builtAgentId: { in: deleteRefs } });
+  // Do not cascade to other demo cards with the same placeholder builtAgentId.
+  const buildSessionOr: Array<Record<string, unknown>> = buildSessionId ? [{ id: buildSessionId }] : [];
 
   const snapshotOr: Array<Record<string, unknown>> = [];
-  if (agentId) snapshotOr.push({ agentId });
-  if (buildSessionId) snapshotOr.push({ buildSessionId });
+  if (agentId) snapshotOr.push({ agentId, agent: { creatorId: user.id }, buildSessionId: null });
+  if (buildSessionId) snapshotOr.push({ buildSessionId, buildSession: { userId: user.id } });
 
   let deleted = {
     agents: 0,
@@ -192,7 +195,7 @@ export async function deleteApp(resources: AppBuildResources, id: string, opts: 
   await resources.prisma.$transaction(
     async (tx) => {
       if (agentId) {
-        const versions = await tx.agentVersion.deleteMany({ where: { agentId } });
+        const versions = await tx.agentVersion.deleteMany({ where: { agentId, agent: { creatorId: user.id } } });
         deleted = {
           ...deleted,
           versions: versions.count,
@@ -205,12 +208,12 @@ export async function deleteApp(resources: AppBuildResources, id: string, opts: 
       }
 
       if (agentId) {
-        const agents = await tx.agent.deleteMany({ where: { id: agentId } });
+        const agents = await tx.agent.deleteMany({ where: { id: agentId, creatorId: user.id } });
         deleted.agents = agents.count;
       }
 
       if (buildSessionOr.length > 0) {
-        const buildSessions = await tx.buildSession.deleteMany({ where: { OR: buildSessionOr } });
+        const buildSessions = await tx.buildSession.deleteMany({ where: { userId: user.id, OR: buildSessionOr } });
         deleted.buildSessions = buildSessions.count;
       }
     },

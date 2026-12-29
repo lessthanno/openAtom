@@ -1,4 +1,5 @@
 import { runClaude } from "../../llm/claude-cli";
+import { resolveStudioResponseLanguage, studioLanguageDirective } from "../../studio/response-language";
 import { type StudioBuildGraph, type StudioBuildGraphNode } from "../../builder/build-graph";
 import type { AgentQuestion, OrchestratorAttachment, OrchestratorRequest } from "../../types";
 import { createRuntimeState, type AgentRuntimeState, type AgentRuntimeRunner } from "../runtime";
@@ -37,24 +38,19 @@ export interface OrchestratorOptions {
   isCancellationRequested?: () => boolean | Promise<boolean>;
 }
 
-/** Detect whether the input is primarily Chinese (CJK). */
-
-function detectUserLanguage(input: string): "Chinese" | "English" {
-  const cjkCount = (input.match(/[一-鿿㐀-䶿]/g) ?? []).length;
-  return cjkCount / Math.max(input.length, 1) > 0.1 ? "Chinese" : "English";
-}
-
 export function createOrchestrationContext(request: OrchestratorRequest, options: OrchestratorOptions) {
   const runner = options.runner ?? runClaude;
+  const rawInput = request.rawInput ?? request.input;
+  const userLanguage = request.responseLanguage ?? resolveStudioResponseLanguage(rawInput, options.runtimeState?.messages);
+  const langDirective = studioLanguageDirective(userLanguage);
   const cancellationRequested = async (): Promise<boolean> => Boolean(await options.isCancellationRequested?.());
 
   const cancellationAwareRunner: AgentRuntimeRunner = (userPrompt, systemPrompt, runnerOptions = {}) =>
-    runner(userPrompt, systemPrompt, {
+    runner(userPrompt, systemPrompt + "\n\n" + langDirective, {
       ...runnerOptions,
+      responseLanguage: userLanguage,
       ...(options.isCancellationRequested ? { isCancellationRequested: options.isCancellationRequested } : {}),
     });
-  const userLanguage = detectUserLanguage(request.input);
-  const langDirective = `IMPORTANT: Studio conversation, plans, questions, and summaries must be in English. Generated app UI may follow the user's request language (${userLanguage} detected from the current request).`;
   const productType: "agent" | "web" = request.buildType === "app" ? "web" : "agent";
   const current = { runtimeState: createRuntimeState(options.runtimeState) };
   const allowedFetchUrls = [...new Set((request.attachments ?? []).filter((item) => !isImageAttachment(item)).map((item) => item.url))];
@@ -74,7 +70,7 @@ export function createOrchestrationContext(request: OrchestratorRequest, options
     cancellationRequested,
     cancellationAwareRunner,
     userLanguage,
-    langDirective,
+    rawInput,
     productType,
     allowedFetchUrls,
     imageAttachments,

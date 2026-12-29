@@ -1,3 +1,4 @@
+import { localizeLegacyStudioChromeCopy } from "./studioLegacyChromeCopy";
 import type { StudioProgressActivityEvent, StudioUiLanguage } from "@/lib/studioActivityTimeline";
 
 /** Classify only public runtime codes/stages, never guesses from raw error text. */
@@ -31,12 +32,13 @@ export function resolvePhaseAfterVerifiedPreview(phase: string, cancellationPend
   return isStudioRuntimeBootPhase(phase) ? "" : phase;
 }
 
-export function studioLiveWaitCopy(kind: "thinking" | "working", _language: StudioUiLanguage): string {
+export function studioLiveWaitCopy(kind: "thinking" | "working", language: StudioUiLanguage): string {
+  if (language === "zh") return kind === "working" ? "正在处理…" : "正在思考…";
   if (kind === "working") return "Working…";
   return "Thinking…";
 }
 
-export function localizeStudioPhase(phaseText: string, _language: StudioUiLanguage): string {
+export function localizeStudioPhase(phaseText: string, language: StudioUiLanguage): string {
   const normalized = phaseText.replace(/\.\.\.$/, "…");
   const translations: Record<string, string> = {
     "Starting Next.js dev server…": "Starting preview…",
@@ -60,7 +62,8 @@ export function localizeStudioPhase(phaseText: string, _language: StudioUiLangua
     "正在恢复会话…": "Restoring session…",
     "正在安装依赖…": "Installing dependencies…",
   };
-  return translations[normalized] ?? phaseText;
+  const value = Object.hasOwn(translations, normalized) ? translations[normalized] : phaseText;
+  return localizeLegacyStudioChromeCopy(value, language);
 }
 
 export function parseStudioLivePhase(phase: string | undefined, language: StudioUiLanguage, hasActivity: boolean): { text: string; elapsedMs?: number } {
@@ -99,24 +102,26 @@ export function studioPreviewLoadingCopy(
   };
   const copy = runtimePhase && Object.hasOwn(phases, runtimePhase) ? phases[runtimePhase] : undefined;
   if (copy) {
-    return { title: copy, detail: copy };
+    const localized = localizeLegacyStudioChromeCopy(copy, language);
+    return { title: localized, detail: localized };
   }
   const previewStarting = /^(?:Starting Next\.js|Starting preview|Preview starting|Loading preview|正在启动预览|正在加载预览)/i.test(phase ?? "");
   const runtimeStage = previewStarting ? "preview" : isStudioRuntimeBootPhase(phase) ? "environment" : stage;
   // Model/persona activity is not evidence of environment readiness. Keep
   // runtime copy independent from the conversation's Thinking fallback.
   const title = runtimeStage === "environment" ? "Preparing environment…" : runtimeStage === "files" ? "Waiting for the first page…" : "Loading preview…";
-  return { title, detail: title };
+  const localized = localizeLegacyStudioChromeCopy(title, language);
+  return { title: localized, detail: localized };
 }
 
 /** Only the orchestrator's typed milestones can describe checks. No model text,
  * command strings, IDs or error messages belong in a status label. */
-export function studioProgressNote(event: StudioProgressActivityEvent): string | null {
+export function studioProgressNote(event: StudioProgressActivityEvent, language: StudioUiLanguage = "en"): string | null {
   if (event.state !== "completed") return null;
   switch (event.stage) {
-    case "verification-needs-repair": return "App checks found issues.";
-    case "repair-running": return "Attempted an automatic fix.";
-    case "verification-passed": return "App checks passed.";
+    case "verification-needs-repair": return localizeLegacyStudioChromeCopy("App checks found issues.", language);
+    case "repair-running": return localizeLegacyStudioChromeCopy("Attempted an automatic fix.", language);
+    case "verification-passed": return localizeLegacyStudioChromeCopy("App checks passed.", language);
     default: return null;
   }
 }
@@ -125,7 +130,15 @@ export function clearStudioReconnectPhase(phase: string): string {
   return phase === "Build connection interrupted. Reconnecting…" || phase === "Reconnecting to build…" ? "" : phase;
 }
 
-export function studioLiveAction(events: import("@/lib/types").ChatMessage["activityEvents"], phase = ""): string {
+export function studioLiveAction(
+  events: import("@/lib/types").ChatMessage["activityEvents"],
+  phase = "",
+  language: StudioUiLanguage = "en"
+): string {
+  return localizeLegacyStudioChromeCopy(actionForStage(events, phase), language);
+}
+
+function actionForStage(events: import("@/lib/types").ChatMessage["activityEvents"], phase: string): string {
   if (/^(Stopping build|正在停止)/i.test(phase)) return "Stopping build…";
   if (/^(?:Build connection interrupted\. )?(Reconnecting|正在重新连接)/i.test(phase)) return "Reconnecting…";
 

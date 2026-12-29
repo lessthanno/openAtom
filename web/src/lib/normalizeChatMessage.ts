@@ -1,9 +1,6 @@
 import type { ChatMessage } from "@/lib/types";
 import { parseStudioProgressActivity, repairLegacyStudioNarration, sanitizeStudioActivityNarration } from "@/lib/studioActivityTimeline";
 import { canonicalizeProductIdentity } from "@/lib/agentIdentity";
-import { localizeLegacyStudioChromeCopy, localizeLegacyStudioProblemCopy } from "@/lib/studioLegacyChromeCopy";
-import { isStudioCancelledStopCopy, studioCancelledStopCopyForDisplay } from "@/lib/studioConversationTurns";
-
 type ChatMsg = ChatMessage;
 
 function localizeFileAction(action: string): string {
@@ -152,7 +149,7 @@ export function normalizeChatMessage(message: unknown): ChatMsg | null {
       ? (() => {
           const p = rawProblem as Record<string, unknown>;
           if (p.kind === "studio-error" && typeof p.title === "string" && typeof p.message === "string") {
-            return localizeLegacyStudioProblemCopy({
+            return ({
               kind: p.kind,
               title: p.title,
               message: p.message,
@@ -189,13 +186,7 @@ export function normalizeChatMessage(message: unknown): ChatMsg | null {
           return undefined;
         })()
       : undefined;
-  const repairedContent = typeof record.content === "string" ? repairLegacyStudioNarration(record.content) : "";
-  const content =
-    role === "assistant" && isStudioCancelledStopCopy(repairedContent)
-      ? studioCancelledStopCopyForDisplay(repairedContent)
-      : role === "assistant"
-        ? localizeLegacyStudioChromeCopy(repairedContent)
-        : repairedContent;
+  const content = typeof record.content === "string" ? repairLegacyStudioNarration(record.content) : "";
   return {
     role,
     content,

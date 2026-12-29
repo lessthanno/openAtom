@@ -1,4 +1,5 @@
 "use client";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { MentionHistory, type Draft } from "@/lib/mention-history";
 import { hasPromptBody } from "@/lib/agentMentions";
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type CSSProperties, type Ref } from "react";
@@ -7,13 +8,13 @@ import { AgentPortrait, portraitSrc } from "./AgentPortrait";
 import "./mentions.css";
 
 export const MentionAgentContext = createContext<((agent: Teammate) => void) | null>(null);
-export function AgentMentionButton({ agentKey, name }: { agentKey: string; name: string }) {
+export function AgentMentionButton({ agentKey, name, language }: { agentKey: string; name: string; language?: StudioUiLanguage }) {
   const insert = useContext(MentionAgentContext);
   const team = teammates.find((t) => t.key === agentKey || t.name === name);
   const icon = <AgentPortrait agentKey={team?.key ?? agentKey} size={28} />;
   if (!team || !insert) return icon;
   return (
-    <button type="button" aria-label={"Mention @" + team.name} className="oa-agent-trigger" onClick={() => insert(team)}>
+    <button type="button" aria-label={(language === "zh" ? "提及 @" : "Mention @") + team.name} className="oa-agent-trigger" onClick={() => insert(team)}>
       {icon}
     </button>
   );
@@ -43,6 +44,7 @@ export type MentionHandle = {
 };
 
 interface Props {
+  language?: StudioUiLanguage;
   ref?: Ref<MentionHandle>;
   id?: string;
   value: string;
@@ -101,7 +103,7 @@ function moveCaret(root: HTMLElement, position: number, end = position) {
 
 // Treat contentEditable as an uncontrolled surface. Replace its children only
 // when a token changes, the parent sets a new draft, or we restore a selection.
-function renderValue(root: HTMLElement, value: string) {
+function renderValue(root: HTMLElement, value: string, language?: StudioUiLanguage) {
   root.replaceChildren(
     ...mentionPieces(value).map((piece) => {
       if (!piece.agent) return document.createTextNode(piece.text);
@@ -117,7 +119,7 @@ function renderValue(root: HTMLElement, value: string) {
       avatar.width = avatar.height = 19;
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.setAttribute("aria-label", "Remove " + piece.text);
+      remove.setAttribute("aria-label", (language === "zh" ? "移除 " : "Remove ") + piece.text);
       remove.className = "oa-mention-remove";
       chip.append(avatar, piece.text, remove);
       return chip;
@@ -133,6 +135,7 @@ function renderValue(root: HTMLElement, value: string) {
 }
 
 export function MentionInput({
+  language,
   ref,
   id,
   value,
@@ -161,7 +164,7 @@ export function MentionInput({
     if (!root || disabled) return;
     const previous = redo ? history.current.redo() : history.current.undo();
     if (!previous) return;
-    renderValue(root, previous.value);
+    renderValue(root, previous.value, language);
     saved.current = { start: previous.start, end: previous.end };
     moveCaret(root, previous.start, previous.end);
     onChange(previous.value);
@@ -177,7 +180,7 @@ export function MentionInput({
     if (!root || composing.current || serialize(root) === value) return;
     history.current.clear();
     query.current = null;
-    renderValue(root, value);
+    renderValue(root, value, language);
     saved.current = { start: value.length, end: value.length };
     if (document.activeElement === root) moveCaret(root, value.length);
   }, [value]);
@@ -185,12 +188,12 @@ export function MentionInput({
     const root = box.current;
     if (!root || disabled) return;
     if (maxLength && draft.length > maxLength) {
-      renderValue(root, value);
+      renderValue(root, value, language);
       moveCaret(root, Math.min(value.length, caret));
       return;
     }
     history.current.record(before, { value: draft, start: caret, end: caret });
-    renderValue(root, draft);
+    renderValue(root, draft, language);
     saved.current = { start: caret, end: caret };
     moveCaret(root, caret);
     onChange(draft);

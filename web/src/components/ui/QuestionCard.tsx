@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useId, useState } from "react";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { ReviewCard, answerField, primaryAction, secondaryAction } from "./ReviewCard";
 import { ThemeChoices, choiceCopy, isThemeQuestion, themeOptions } from "./ThemeChoices";
 
@@ -13,6 +14,7 @@ export interface QuestionCardQuestion {
 }
 
 export interface QuestionCardProps {
+  language?: StudioUiLanguage;
   agent: { key: string; name: string; role?: string; initial: string; color: string };
   reason?: string;
   questions: QuestionCardQuestion[];
@@ -37,63 +39,70 @@ export function QuestionCard(props: QuestionCardProps) {
 
 function QuestionSteps({
   history,
+  language = "en",
   questions,
   reason,
   onSubmit,
   onSkip,
   submittedAnswers,
-  submitLabel = "Submit",
-  skipLabel = "Skip",
+  submitLabel,
+  skipLabel,
   skipped,
   loading,
 }: QuestionCardProps & { history: boolean }) {
+  const zh = language === "zh";
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>(() => {
     if (history) return {};
-    return Object.fromEntries(questions.filter((q) => isThemeQuestion(q.id, q.q)).map((q) => [q.id, themeOptions(q.options)[0]]));
+    return Object.fromEntries(questions.filter((q) => isThemeQuestion(q.id, q.q)).map((q) => [q.id, themeOptions(q.options, language)[0]]));
   });
   const group = useId();
   const current = questions[step];
   const options = current.options?.filter((option) => option.trim()) ?? [];
   const theme = isThemeQuestion(current.id, current.q);
   const choice = current.type === "choice" && options.length > 0;
-  const themes = theme ? themeOptions(options) : [];
   const answer = (history ? submittedAnswers : answers)?.[current.id] ?? "";
+  const themes = theme ? themeOptions(options, language, answer) : [];
   const custom = theme && !themes.includes(answer);
   const last = step === questions.length - 1;
   const setAnswer = (value: string) => setAnswers((previous) => ({ ...previous, [current.id]: value }));
-  const detail = skipped ? "Skipped" : history && submittedAnswers ? "Answered" : undefined;
+  const detail = skipped ? zh ? "已跳过" : "Skipped" : history && submittedAnswers ? zh ? "已回答" : "Answered" : undefined;
+  const typeLabel = zh ? theme ? "设计风格" : choice ? "单选" : "文字回答"
+    : theme ? "Design style" : choice ? "Single choice" : "Free text";
   const disabled = history || Boolean(loading);
   const canAdvance = last ? questions.every((question) => answers[question.id]?.trim()) : Boolean(answer.trim());
 
   return (
     <ReviewCard
       history={history}
-      title="Questions"
+      title={zh ? "需求确认" : "Questions"}
       questionStep={step}
       detail={[detail, (step + 1) + " / " + questions.length].filter(Boolean).join(" · ")}
-      action={!history && onSkip && <button className="shrink-0 rounded px-1 text-xs text-[#717170] hover:underline" type="button" disabled={loading} onClick={onSkip}>{skipLabel}</button>}
+      action={!history && onSkip && <button className="shrink-0 rounded px-1 text-xs text-[#717170] hover:underline" type="button" disabled={loading} onClick={onSkip}>{skipLabel ?? (zh ? "跳过" : "Skip")}</button>}
     >
       {reason && !step && <p className="mb-3 text-[13px] text-[#757573]">{reason}</p>}
       <fieldset key={step} className="min-w-0">
         <legend className="mb-3 w-full text-[15px] leading-[1.45] font-medium" aria-live="polite">
           {current.q}{" "}
           <span className="ml-1 inline-block whitespace-nowrap text-xs font-normal text-[#777775]">
-            {theme ? "Design style" : choice ? "Single choice" : "Free text"}
+            {typeLabel}
           </span>
         </legend>
         {history && (!answer || skipped) ? (
-          <p className="text-[13px] text-[#767675]">{skipped ? "Skipped. Defaults were used." : "No answer recorded."}</p>
+          <p className="text-[13px] text-[#767675]">
+            {zh ? skipped ? "已跳过，使用默认设置。" : "未记录回答。"
+              : skipped ? "Skipped. Defaults were used." : "No answer recorded."}
+          </p>
         ) : theme ? (
           <>
-            <ThemeChoices values={themes} value={answer} readOnly={disabled} onChange={setAnswer} />
+            <ThemeChoices values={themes} value={answer} readOnly={disabled} onChange={setAnswer} language={language} />
             {history && custom && <p className="mt-2 whitespace-pre-wrap">{answer}</p>}
             {!history && !choice && (
               <textarea
                 rows={2}
                 className={answerField + " mt-2"}
-                aria-label="Custom design style"
-                placeholder="Or describe your own style…"
+                aria-label={zh ? "自定义设计风格" : "Custom design style"}
+                placeholder={zh ? "也可以描述你喜欢的风格…" : "Or describe your own style…"}
                 disabled={loading}
                 value={custom ? answer : ""}
                 onChange={(event) => setAnswer(event.currentTarget.value)}
@@ -128,7 +137,7 @@ function QuestionSteps({
           <textarea
             rows={3}
             aria-label={current.q}
-            placeholder="Type your answer…"
+            placeholder={zh ? "请输入回答…" : "Type your answer…"}
             disabled={loading}
             className={answerField}
             value={answer}
@@ -139,13 +148,13 @@ function QuestionSteps({
       {(!history || questions.length > 1) && (
         <div className="mt-4 flex items-center gap-2">
           {step > 0 && (
-            <button className={secondaryAction} type="button" disabled={!history && loading} onClick={() => setStep(step - 1)}>Back</button>
+            <button className={secondaryAction} type="button" disabled={!history && loading} onClick={() => setStep(step - 1)}>{zh ? "上一步" : "Back"}</button>
           )}
           {!last ? (
-            <button className={primaryAction + " ml-auto"} type="button" disabled={!history && (loading || !canAdvance)} onClick={() => setStep(step + 1)}>Next</button>
+            <button className={primaryAction + " ml-auto"} type="button" disabled={!history && (loading || !canAdvance)} onClick={() => setStep(step + 1)}>{zh ? "下一步" : "Next"}</button>
           ) : !history && (
             <button className={primaryAction + " ml-auto"} type="button" disabled={loading || !canAdvance || !onSubmit} onClick={() => onSubmit?.(answers)}>
-              {loading ? "Submitting…" : submitLabel}
+              {loading ? zh ? "正在提交…" : "Submitting…" : submitLabel ?? (zh ? "提交" : "Submit")}
             </button>
           )}
         </div>

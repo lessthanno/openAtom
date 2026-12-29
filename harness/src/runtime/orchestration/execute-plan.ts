@@ -1,6 +1,7 @@
 import { formatRepoContext, type GithubRepoContext } from "../../tools/github-fetch";
 import { ClaudeCliError } from "../../llm/claude-cli";
-import { getPersona } from "../../builder/personas";
+import { getPersona, localizePersona } from "../../builder/personas";
+import { buildStudioFailureSummary } from "../../studio/failure-summary";
 import { type BuildPlan, type RosterStep } from "../../builder/build-plan";
 import {
   CAPABILITY_MANIFESTS,
@@ -22,10 +23,9 @@ function buildStepInput(args: {
   priorOutputs: Record<string, string>;
   step: RosterStep;
   graphNode: StudioBuildGraphNode;
-  langDirective: string;
 }): string {
-  const { request, productType, githubCtx, priorOutputs, step, graphNode, langDirective } = args;
-  const parts: string[] = [langDirective, `User request: ${request.input}`];
+  const { request, productType, githubCtx, priorOutputs, step, graphNode } = args;
+  const parts: string[] = [`User request: ${request.input}`];
   if (step.personaKey === "frontend" || step.personaKey === "backend-data" || step.personaKey === "integrator") {
     parts.push(`Product type (decided by Planner): ${productType}`);
   }
@@ -101,7 +101,7 @@ export async function* executePlan(
   fromPlanner: boolean,
   githubCtx: GithubRepoContext | null
 ): AsyncGenerator<OrchestratorEvent, void, unknown> {
-  const { request, options, cancellationRequested, cancellationAwareRunner, langDirective, productType, commitRuntimeState, current } = ctx;
+  const { request, options, cancellationRequested, cancellationAwareRunner, rawInput, userLanguage, productType, commitRuntimeState, current } = ctx;
   const buildGraph = createStudioBuildGraph(plan);
   const orderedNodes = topologicallySortStudioBuildGraph(buildGraph);
   options.onBuildGraph?.(buildGraph);
@@ -174,8 +174,9 @@ export async function* executePlan(
         ...(graphNode.skills ? { skills: [...graphNode.skills] } : {}),
       };
 
-      const persona = getPersona(step.personaKey);
-      if (!persona) continue;
+      const profile = getPersona(step.personaKey);
+      if (!profile) continue;
+      const persona = localizePersona(profile, userLanguage);
 
       if (step.personaKey === "designer") {
         yield {
@@ -194,15 +195,14 @@ export async function* executePlan(
         priorOutputs: outputs,
         step,
         graphNode,
-        langDirective,
       });
 
-      const result = yield* runPersona(persona, input, step.mission, cancellationAwareRunner, current.runtimeState, commitRuntimeState);
+      const result = yield* runPersona(persona, input, rawInput, step.mission, cancellationAwareRunner, current.runtimeState, commitRuntimeState);
       current.runtimeState = result.state;
       if (!result.ok) {
         yield {
           type: "error",
-          message: `${persona.role} step failed before producing a complete response.`,
+          message: userLanguage === "Chinese" ? `${persona.role}阶段未能生成完整回复。` : `${persona.role} step failed before producing a complete response.`,
         };
         return;
       }
@@ -227,7 +227,7 @@ export async function* executePlan(
   } catch (err) {
     if (err instanceof ClaudeCliError) {
       if (err.reason === "cancelled") return;
-      yield { type: "error", message: userFacingCliError(err) };
+      yield { type: "error", message: userFacingCliError(err, userLanguage) };
       return;
     }
     throw err;
@@ -266,7 +266,10 @@ export async function* executePlan(
   if (buildCheckpoint.status === "failed") {
     yield {
       type: "error",
-      message: buildCheckpoint.error?.message ?? "Studio build graph execution failed.",
+      message:
+        userLanguage === "Chinese"
+          ? buildStudioFailureSummary(buildCheckpoint.error?.message, userLanguage)
+          : (buildCheckpoint.error?.message ?? "Studio build graph execution failed."),
     };
     return;
   }

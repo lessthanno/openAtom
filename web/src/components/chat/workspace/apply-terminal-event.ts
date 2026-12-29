@@ -125,7 +125,7 @@ export function applyTerminalEvent(
     setActiveTurnStartedAt(null);
     const durationMs = typeof j.durationMs === "number" && Number.isFinite(j.durationMs) ? j.durationMs : undefined;
     const latestUserContent = [...historyRef.current].reverse().find((message) => message.role === "user")?.content;
-    const responseLanguage = resolveStudioUiLanguage(typeof latestUserContent === "string" ? latestUserContent : "");
+    const responseLanguage = resolveStudioUiLanguage(typeof latestUserContent === "string" ? latestUserContent : "", historyRef.current);
     const terminalSummary =
       typeof j.summary === "string" && j.summary.trim()
         ? j.summary.trim()

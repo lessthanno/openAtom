@@ -16,9 +16,10 @@ describe("first-build progress starter", () => {
     expect(policy.restoreBoard).toBe(true);
     const seeded = new Map(progressStarter(files).map(file => [file.path, file.data]));
     expect(seeded.get("backend/src/db.ts")).toContain("CREATE TABLE IF NOT EXISTS player_progress");
-    expect(seeded.get("backend/src/routes.ts")).toContain("WHERE player_progress.revision < EXCLUDED.revision");
+    expect(seeded.get("backend/src/routes.ts")).toContain("revision=$2::bigint-1 AND stamp=$5");
     expect(seeded.get("frontend/src/useSavedGame.ts")).toContain('localStorage.getItem("playerId")');
     const contract = JSON.parse(seeded.get(".atoms-delivery.json")!);
+    expect(contract.progressContract).toBe("cas-v1");
     expect(contract.interactions[0]).toMatchObject({ restoreBoard: true, restoreAfterReload: true });
     expect(contract.interactions[0].steps.length).toBeGreaterThan(1);
     expect(contract.persistence[0].cleanup.body.player).toBe("{{probeToken}}");
@@ -29,6 +30,8 @@ describe("first-build progress starter", () => {
     });
     expect(prompt).toContain("useSavedGame(createInitialGame)");
     expect(prompt).toContain("data-resume-best");
+    expect(prompt).toContain("data-progress-error");
+    expect(prompt).toContain("conflict");
     expect(prompt).toContain(userRequest);
     expect(prompt).not.toContain("implement real business API routes");
   });

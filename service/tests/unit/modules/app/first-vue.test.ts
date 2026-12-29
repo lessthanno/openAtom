@@ -107,8 +107,8 @@ describe("Vue first build storage and instructions", () => {
     const memory = new Map([["playerId", "test-player"]]);
     const localStorage = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => memory.set(k, v), removeItem: (k: string) => memory.delete(k) };
     const window = new EventTarget();
-    const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ revision: "7", state: stored }) })
-      .mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+    const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ revision: "7", stamp: "first-stamp", state: stored }) })
+      .mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true, json: async () => ({ saved: true, revision: 8, stamp: "next-stamp" }) });
     let mount!: () => void, unmount!: () => void;
     const ref = (value: unknown) => ({ value });
     const vue = { ref, shallowRef: ref, onMounted(fn: () => void) { mount = fn; }, onUnmounted(fn: () => void) { unmount = fn; } };
@@ -116,7 +116,7 @@ describe("Vue first build storage and instructions", () => {
       game: { value: typeof stored | null }; error: { value: boolean }; saveGame: (s: typeof stored) => void;
     } };
     runInNewContext(transpile(source, { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 }), {
-      exports, require: (id: string) => { expect(id).toBe("vue"); return vue; }, window, fetch, localStorage,
+      exports, require: (id: string) => { expect(id).toBe("vue"); return vue; }, window, fetch, localStorage, crypto: { randomUUID: () => "next-stamp" },
     });
     const init = vi.fn();
     const state = exports.useSavedGame(init);
@@ -129,15 +129,15 @@ describe("Vue first build storage and instructions", () => {
     const restart = { ...stored, score: 0, best: 0 };
     state.saveGame(restart);
     await vi.waitFor(() => expect(state.error.value).toBe(true));
-    const pending = memory.get("pending:test-player")!;
-    expect(JSON.parse(pending)).toEqual({ revision: 8, state: { ...restart, best: 12 } });
+    const pending = memory.get("pending:test-player:next-stamp")!;
+    expect(JSON.parse(pending)).toEqual({ revision: 8, previous: "first-stamp", stamp: "next-stamp", state: { ...restart, best: 12 } });
     expect(state.game.value?.best).toBe(12);
     window.dispatchEvent(new Event("online"));
     await vi.waitFor(() => expect(state.error.value).toBe(false));
     expect(fetch).toHaveBeenLastCalledWith("/api/progress", expect.objectContaining({ method: "PUT", body: pending }));
-    expect(memory.has("pending:test-player")).toBe(false);
+    expect(memory.has("pending:test-player:next-stamp")).toBe(false);
     unmount();
-    memory.set("pending:test-player", pending);
+    memory.set("pending:test-player:next-stamp", pending);
     window.dispatchEvent(new Event("online"));
     expect(fetch).toHaveBeenCalledTimes(3);
   });

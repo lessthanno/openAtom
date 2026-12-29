@@ -30,6 +30,8 @@ export class StudioTurnService {
   ) {}
 
   async runBuildTurnTask(params: TurnRequest): Promise<void> {
+    // An expired dispatch must never reach a model, even after an upstream pause.
+    await params.reservation?.started();
     const ctx = await createTurnContext(params, {
       prisma: this.prisma,
       studioBuildRuntime: this.studioBuildRuntime,
@@ -60,7 +62,11 @@ export class StudioTurnService {
     } catch (error) {
       await handleTurnError(ctx, error);
     } finally {
-      ctx.stopLifetime();
+      try {
+        ctx.stopLifetime();
+      } catch (error) {
+        this.log.warn({ err: error, turnId: ctx.turnId }, "sandbox lifetime cleanup failed");
+      }
       await settleTurn(ctx);
     }
   }

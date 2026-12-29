@@ -1,4 +1,5 @@
 import type { ChatMessage } from "@/lib/types";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 
 export const PRODUCT_NAME = "openAtom";
 
@@ -14,17 +15,23 @@ const VISIBLE_STUDIO_IDENTITIES: Record<string, Pick<StudioAgentIdentity, "name"
   impl: { name: "Alex", role: "Engineer", initial: "A", color: "#c45c12" },
 };
 
-const LEGACY_VISIBLE_ROLES: Record<string, string> = {
-  团队负责人: "Team lead",
-  工程师: "Engineer",
-  设计师: "Designer",
-  验收: "QA / Verifier",
-};
+const ROLE_LABELS = new Map([
+  ["Team lead", "团队负责人"], ["Lead", "负责人"], ["Engineer", "工程师"],
+  ["Designer", "设计师"], ["Design", "设计"], ["Planner", "规划师"], ["Planning", "规划"],
+  ["Backend", "后端工程师"], ["QA", "测试"], ["QA / Verifier", "验收"], ["PM", "产品经理"],
+]);
+const ENGLISH_ROLES = new Map([...ROLE_LABELS].map(([english, chinese]) => [chinese, english]));
+
+/** Localize only known role captions. Names, mentions, and persona keys remain stable. */
+export function studioRoleLabel(role: string, language: StudioUiLanguage = "en"): string {
+  const trimmed = role.trim();
+  return (language === "zh" ? ROLE_LABELS : ENGLISH_ROLES).get(trimmed) ?? trimmed;
+}
 
 function localizeVisibleRole(role: string, fallback: string): string {
   const trimmed = role.trim();
   if (!trimmed || trimmed === "Studio" || trimmed === "Coder") return fallback;
-  return LEGACY_VISIBLE_ROLES[trimmed] ?? trimmed;
+  return studioRoleLabel(trimmed);
 }
 
 /** Orchestration messages come from the product itself rather than one specialist. */
