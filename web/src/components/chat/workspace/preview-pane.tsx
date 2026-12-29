@@ -1,4 +1,5 @@
 import { stableUrlFromPublishState } from "@/components/chat/workspace/publish-state";
+import { usePortraitCanvas } from "./mobile-preview";
 import { usePreviewBackup } from "./use-preview-backup";
 import { StudioPreviewLoadingState } from "../studio/StudioPreviewLoadingState";
 import { StudioPreviewInterruption } from "../studio/StudioPreviewInterruption";
@@ -135,7 +136,7 @@ export function PreviewTools({ studio }: { studio: StudioController }) {
   );
 }
 
-export function PreviewPane({ studio }: { studio: StudioController }) {
+export function PreviewPane({ studio, fit = false }: { studio: StudioController; fit?: boolean }) {
   const {
     sid,
     restoreSidRef,
@@ -174,6 +175,7 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
     retryPreviewRecovery,
   } = studio;
   const backupFailed = usePreviewBackup(studio);
+  const stage = usePortraitCanvas(fit, previewView === "ready" && activeTab === "preview", previewDevice === "mobile");
   const failure = firstPreviewFailure(previewView, studio.conversationProblem);
   const previewHasError = previewView === "reconnect-failed" || previewView === "unavailable";
   const previewProcessActive = showPreviewContinuityOverlay || ["building", "loading", "restoring", "reconnecting"].includes(previewView);
@@ -249,6 +251,7 @@ export function PreviewPane({ studio }: { studio: StudioController }) {
           {previewView === "ready" || previewView === "loading" ? (
             <div
               className={`x-studio-preview-stage relative flex min-h-0 flex-1 ${previewDevice === "mobile" ? "justify-center bg-[#ecece8] px-3 py-4 [&_iframe]:h-full [&_iframe]:w-[390px] [&_iframe]:max-w-full [&_iframe]:flex-[0_0_390px] [&_iframe]:rounded-3xl [&_iframe]:shadow-[0_12px_32px_rgb(30_37_62_/_10%)]" : ""}`}
+              ref={stage}
               data-device={previewDevice}
             >
               <iframe

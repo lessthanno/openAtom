@@ -14,6 +14,7 @@ import { StudioSessionLoadErrorPage } from "./workspace/session-load-error";
 import { isBusyPublishState } from "./workspace/publish-state";
 import { ConversationPane } from "./workspace/conversation-pane";
 import { StudioHeader } from "./studio/StudioHeader";
+import { prefersFittedPreview } from "./workspace/mobile-preview";
 import { PreviewPane, PreviewTools } from "./workspace/preview-pane";
 import { CodeWorkspace } from "./workspace/code-workspace";
 
@@ -29,6 +30,7 @@ export { buildDistinctFileLabels } from "./studio/GroupedFileTree";
 export function WebStudio(props: WebStudioProps) {
   const studio = useStudioController(props);
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const [sizing, setSizing] = useState<{ id: string; fit: boolean }>();
   const {
     handleStudioBack,
     studioRootRef,
@@ -79,12 +81,17 @@ export function WebStudio(props: WebStudioProps) {
     );
   }
 
+  const showingPreview = activeTab === "preview" && !h5Sheet && studio.previewView === "ready";
+  const project = sid ?? "";
+  const fit = sizing?.id === project ? sizing.fit :
+    prefersFittedPreview(studio.displayHistory?.find(message => message.role === "user")?.content ?? "");
   const mobileView = activeTab === "code" ? "none" : chatOpen ? "edit" : "preview";
 
   return (
     <div
       ref={studioRootRef}
       data-navigation-open={navigationOpen}
+      data-phone-preview={showingPreview && !chatOpen}
       className="studio-workspace oa-studio flex h-[var(--app-h)] flex-col overflow-hidden bg-[#f8f8f7] text-[#20201f] [--oa-side:var(--studio-chat-width,500px)] max-[1024px]:min-[641px]:[--oa-side:clamp(300px,40vw,380px)]"
     >
       <StudioNavigation open={navigationOpen} currentId={sid} onClose={() => setNavigationOpen(false)} />
@@ -123,6 +130,25 @@ export function WebStudio(props: WebStudioProps) {
             progressLines={logLines.filter((line) => line.startsWith("[deploy]")).map((line) => line.replace(/^\[deploy\]\s?/, ""))}
           />
         }
+        phonePreviewBar={showingPreview && (
+          <nav className="studio-preview-bar" aria-label="Studio views">
+            <button type="button" onClick={() => setChatOpen(true)}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden>
+                <path d="m10 3-5 5 5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              Chat
+            </button>
+            <button
+              type="button"
+              aria-label="Fit preview"
+              aria-pressed={fit}
+              title={fit ? "Use full width" : "Fit preview"}
+              onClick={() => setSizing({ id: project, fit: !fit })}
+            >
+              Fit
+            </button>
+          </nav>
+        )}
         tools={<PreviewTools studio={studio} />}
       />
 
@@ -156,7 +182,7 @@ export function WebStudio(props: WebStudioProps) {
         {/* Keep preview visible from first paint, like the agent workspace's
             ready-state split view. */}
         <main className={`studio-workspace-main relative mr-[9px] mb-[9px] flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-[0_0_0_1px_#1717160d] max-[641px]:mx-[5px] max-[641px]:mb-1 ${activeTab === "preview" && chatOpen ? "max-[641px]:hidden" : ""}`}>
-          <div className={activeTab === "preview" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><PreviewPane studio={studio} /></div>
+          <div className={activeTab === "preview" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><PreviewPane studio={studio} fit={showingPreview && fit} /></div>
 
           {/* Code tab — file tree (left) + source viewer (right) */}
           {(activeTab === "code" || h5Sheet === "code") && <CodeWorkspace studio={studio} />}
