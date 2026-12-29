@@ -1,4 +1,4 @@
-export const PROBE_WORKSPACE_SOURCE = String.raw`import { mkdtempSync, cpSync, symlinkSync, rmSync, lstatSync } from "node:fs";
+export const PROBE_WORKSPACE_SOURCE = String.raw`import { mkdtempSync, cpSync, symlinkSync, rmSync, lstatSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -19,7 +19,7 @@ function discardProbeWorkspace() {
 process.once("exit", discardProbeWorkspace);
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => process.exit(1));
 
-async function startProbeWorkspace(manifestPath) {
+async function startProbeWorkspace(manifestPath, checkApi = false) {
   const root = path.dirname(manifestPath);
   const dir = mkdtempSync(path.join(tmpdir(), "studio-check-"));
   isolated = { dir };
@@ -50,6 +50,13 @@ async function startProbeWorkspace(manifestPath) {
     const major = parseInt(JSON.parse(readFileSync(path.join(nextDir, "package.json"), "utf8")).version, 10);
     args = [path.join(nextDir, "dist/bin/next"), "dev", ...(major >= 16 ? ["--webpack"] : []), "-H", "127.0.0.1", "-p", String(port)];
   }
+  // This is an immutable copy. Do not restart its API on generated database
+  // files or run an extra file watcher in a memory-constrained workspace.
+  if (!legacy && existsSync(args[0])) {
+    const original = readFileSync(args[0], "utf8");
+    const stable = original.replace(/\[tsxBin, "watch", (?:"--clear-screen=false", )?"backend\/src\/index\.ts"\]/, '[tsxBin, "backend/src/index.ts"]');
+    if (stable !== original) writeFileSync(args[0], stable);
+  }
   const child = spawn(process.execPath, args, {
     cwd: dir, stdio: "ignore", detached: true,
     env: { PATH: process.env.PATH, HOME: dir, NEXT_TELEMETRY_DISABLED: "1", ATOMS_PREVIEW_PORT: String(port), ATOMS_VITE_PORT: String(vitePort), ATOMS_API_PORT: String(apiPort), DATABASE_URL: "pglite://" + path.join(dir, "pgdata") },
@@ -62,7 +69,15 @@ async function startProbeWorkspace(manifestPath) {
     try {
       const response = await fetch(origin, { signal: AbortSignal.timeout(5000), redirect: "manual" });
       await response.body?.cancel();
-      if (response.ok && child.exitCode === null) return origin;
+      if (response.ok && child.exitCode === null) {
+        // Let the database initialize before any browser writes. Never replay a write.
+        if (checkApi && !legacy) {
+          const ready = await fetch(origin + "/api/health", { signal: AbortSignal.timeout(8000), redirect: "manual" });
+          await ready.body?.cancel();
+          if (ready.status >= 500) throw new Error("Isolated API not ready");
+        }
+        return origin;
+      }
     } catch {}
     await delay(150);
   }

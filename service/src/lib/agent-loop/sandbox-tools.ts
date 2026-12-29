@@ -184,6 +184,26 @@ export function pickTools(names?: ToolName[]): Anthropic.Tool[] {
 // Tool dispatchers — every one of these executes IN THE SANDBOX via e2b.
 // ─────────────────────────────────────────────────────────────────────────
 
+// Both model shells see command text, including inline scripts and heredocs.
+// Browser navigation alone can initialize application data. Leave it to the
+// service-owned delivery runner, which is outside the model's tool dispatch.
+function runsPreviewBrowser(command: string): boolean {
+  const text = command.replace(/\\\r?\n/g, "");
+  // Source searches often contain the very API names checked below.
+  const inspection = !/[<>$\x60]/.test(text) && text.replace(/'[^'\n]*'|"[^"\\\n]*"/g, "_").split(/[\n;&|]+/).every(
+    (part) => !part.trim() || /^\s*(?:cd|ls|cat|head|tail|wc|grep|rg|less|more|stat|which|command -v|(?:npm|pnpm) (?:ls|list))(?:\s|$)/.test(part)
+  );
+  if (inspection) return false;
+
+  const browserImport = /(?:\b(?:require|import)\s*\([^;\n)]{0,200}|\b(?:from|import)\s+["']?(?:[^\s"']*\/)?)\b(?:playwright|puppeteer|chrome-remote-interface|selenium|webdriverio|pyppeteer)\b/i;
+  const browserCli = /(?:^|[\s;&|/(])(?:playwright(?:-cli)?|@playwright\/(?:cli|test)|puppeteer|agent-browser|chrome(?=\s+--)|chromium(?:-browser)?|google-chrome(?:-stable)?|chromedriver|chrome-headless-shell)(?=\s|$|[;&|])/i;
+  const browserApi = /\b(?:(?:chromium|webkit|firefox|puppeteer)\s*\.\s*(?:connect|launch)\w*|connectOverCDP|newCDPSession|webdriver\.Chrome|(?:browser|context)\.newPage|(?:page|frame|tab)\.(?:goto|click|fill|press|evaluate|locator|getBy\w+|keyboard\.\w+|mouse\.\w+))\s*\(/i;
+  const devtools = /--remote-debugging-(?:port|pipe)\b|\/devtools\/(?:page|browser)\/|\b(?:webSocketDebuggerUrl|Runtime\.evaluate|Page\.navigate|Input\.dispatch\w+)\b/i;
+  // A probe may be written and invoked in two separate tool calls.
+  const probeScript = /(?:\b(?:node(?:js)?|bun|tsx|ts-node|python[23]?|bash|sh)\s+(?!(?:--check|-c|--test)\b)(?:--[\w=./:-]+\s+)*|(?:^|[\n;&|])\s*)["']?(?:[^\s"']*\/)?(?:probe|browser[-_]delivery[-_]gate|(?:browser|ui|playwright|puppeteer|cdp)[-_](?:probe|smoke|check|test))\.(?:[cm]?[jt]s|py|sh)\b/i;
+  return browserImport.test(text) || browserCli.test(text) || browserApi.test(text) || devtools.test(text) || probeScript.test(text);
+}
+
 // Prevent accidental API mutations during model-driven smoke checks.
 // Real mutation probes run in browser-probe-workspace with their own database.
 export function checkPreviewCommand(command: string): void {
@@ -191,8 +211,8 @@ export function checkPreviewCommand(command: string): void {
     /(?:^|\s)(?:--(?:data(?:-[\w-]+)?|json|form(?:-string)?|upload-file|request-target|config)\b|-[a-zA-Z]*[dFTK]|(?:--request[=\s]+|-[a-zA-Z]*X\s*)["']?(?:POST|PUT|PATCH|DELETE)\b)/m.test(command);
   const scriptedWrite = /\b(?:fetch|axios|requests|wget|httpx|http|https)\b/i.test(command) &&
     /(?:\b(?:post|put|patch|delete)\b|--(?:body|post)-(?:data|file)\b)/i.test(command);
-  if (curlWrite || scriptedWrite) {
-    throw new Error("Use read-only checks in Preview. Describe writes in the delivery manifest for isolated verification.");
+  if (curlWrite || scriptedWrite || runsPreviewBrowser(command)) {
+    throw new Error("Use read-only checks in Preview. Describe browser interactions and writes in the delivery manifest for isolated verification.");
   }
 }
 

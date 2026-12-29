@@ -17,7 +17,6 @@ export function StudioPreviewInterruption({ language, publishing, problem, onRet
     <div className="x-studio-preview-problem flex shrink-0 flex-wrap items-center justify-between gap-4 px-4 py-3.5" role="status" aria-live="polite">
       <span className="grid min-w-0 gap-0.5 text-xs leading-[1.4] text-[var(--color-ink-2)]">
         <strong className="text-[13px] leading-[1.5] text-[var(--color-ink)]">{problem?.title ?? (language === "zh" ? "正在重新连接预览…" : "Reconnecting preview…")}</strong>
-        {problem?.code === "PREVIEW_VERIFICATION_INCOMPLETE" && <span>{problem.message}</span>}
         {!problem && <span>{language === "zh" ? "当前显示上一次预览，重新连接后即可操作。" : "Showing the last preview. It becomes interactive after reconnect."}</span>}
       </span>
       {problem && (
