@@ -130,3 +130,13 @@ it("does not send a stale approval or mark a queued decision as confirmed", asyn
   expect(apiFetch).toHaveBeenCalledOnce();
   expect(state.setHistory).not.toHaveBeenCalled();
 });
+
+it("keeps the current choice list without replaying a plan action", () => {
+  const options = ["整理: 编辑和清空已完成", "计划版: 包含整理的所有功能"];
+  const lead = recoverInteraction("a", [user], pending, "turn").history.at(-1)!;
+  const answered = { ...lead, questions: [{id:"scope", type:"choice" as const, options, q:"选择范围"}],
+    answers: {scope:options[1], __plan_action:"approve"} };
+  expect(planningRetry([user, answered], user.content)).toEqual({
+    skipped:false, pairs:[{question:"选择范围",answer:options[1], options}],
+  });
+});

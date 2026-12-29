@@ -18,7 +18,11 @@ export const BuildAppBody = z.object({
   // Clarification data only. Retrying a discussion always requires new approval.
   planningRetry: z.object({
     skipped: z.boolean(),
-    pairs: z.array(z.object({ question: z.string().trim().min(1).max(2000), answer: z.string().trim().min(1).max(8000) })).max(3),
+    pairs: z.array(z.object({
+      question: z.string().trim().min(1).max(2000),
+      answer: z.string().trim().min(1).max(8000),
+      options: z.array(z.string().trim().min(1).max(2000)).min(2).max(20).optional(),
+    })).max(3),
   }).optional(),
   /** Recent conversation context (last ~15 messages) so the coder/planner
    *  remembers the multi-turn discussion. Without this, replies like "yes",

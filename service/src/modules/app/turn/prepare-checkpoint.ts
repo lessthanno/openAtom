@@ -1,3 +1,4 @@
+import { initialScope, recoverScope, type RecoveryScope, type ScopedCheckpoint } from "./recovery-scope";
 import { requestsStudioClarification, requestsStudioPlanApproval } from "@/lib/studio-instruction-mode";
 import { StudioTurnCancelledError } from "./planner-answer";
 import { requestTurnPlan } from "./turn-plan";
@@ -250,12 +251,26 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
     acceptanceCriteria: ["The generated app passes code and browser completion gates"],
     riskFlags: [],
   });
+  let previousScope: RecoveryScope | undefined;
   try {
-    await services.studioBuildRuntime.prepare(
+    if (!approvedPlan && !params.planningRetry && !persistedStudioResume.runtimeState?.pendingQuestion &&
+        (directPatchMode || persistedStudioResume.runtimeState?.messages?.length || persistedStudioResume.runtimeState?.toolArtifacts?.length)) {
+      const prior = await recoverScope(services.prisma, durableStudioBuildSessionId, studioExecutionId, params.message);
+      if (prior === "unsettled") {
+        result.error = "The previous implementation has an unsettled outcome. Reopen its saved turn before starting another model call.";
+        return;
+      }
+      previousScope = prior;
+    }
+    const prepared = await services.studioBuildRuntime.prepare(
       durableStudioBuildSessionId,
-      createAwaitingRuntimeCheckpoint(recoveryGraph, studioExecutionId, []),
+      {
+        ...createAwaitingRuntimeCheckpoint(recoveryGraph, studioExecutionId, []),
+        ...(approvedPlan && !directPatchMode ? { studioScope: initialScope(params.message, approvedPlan) } : {}),
+      },
       beforeWorkspaceSnapshot
     );
+    previousScope = (prepared as ScopedCheckpoint)?.studioScope ?? previousScope;
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
     await recordTurnIncrement(session);
@@ -339,6 +354,7 @@ export async function prepareBuildCheckpoint(ctx: OpenTurnWorkspaceResult) {
     existingDeliveryManifestText,
     workDirForSkill,
     approvedPlan,
+    previousScope,
     durableStudioBuildSessionId,
     studioExecutionId,
     recoverStudioSandboxWithinTurn,

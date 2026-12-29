@@ -16,6 +16,8 @@ export interface GenkitTransport {
 
 export interface GenerationCapture {
   generationId: string | null;
+  status?: number;
+  networkCode?: string;
 }
 
 export const generationCapture = new AsyncLocalStorage<GenerationCapture>();
@@ -54,7 +56,7 @@ function cacheKey(transport: GenkitTransport, baseURL: string): string {
     baseURL,
     defaultHeaders: transport.defaultHeaders ?? {},
     requestHeaders: transport.requestHeaders ?? {},
-    maxRetries: transport.maxRetries ?? 2,
+    maxRetries: transport.maxRetries ?? 0,
   });
 }
 
@@ -74,12 +76,24 @@ export function getGenkit(transport: GenkitTransport): { ai: Genkit; baseURL: st
         name: OPENROUTER_PLUGIN,
         apiKey: transport.apiKey,
         baseURL,
-        maxRetries: transport.maxRetries ?? 2,
+        maxRetries: transport.maxRetries ?? 0,
         defaultHeaders: Object.keys(headers).length > 0 ? headers : undefined,
         fetch: (async (input: unknown, init?: unknown) => {
-          const response = await fetch(input as string | URL | Request, init as RequestInit | undefined);
+          // The compat SDK hides the underlying socket code and retries 429 by
+          // default. Let Studio decide once per call, never once per SDK layer.
           const capture = generationCapture.getStore();
+          let response: Response;
+          try {
+            response = await fetch(input as string | URL | Request, init as RequestInit | undefined);
+          } catch (error) {
+            const { code } = (error as { cause?: { code?: unknown } })?.cause ?? {};
+            if (capture && typeof code === "string" && /^(ECONNRESET|EPIPE|ETIMEDOUT|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/.test(code)) {
+              capture.networkCode = code;
+            }
+            throw error;
+          }
           if (capture) {
+            capture.status = response.status;
             capture.generationId = getOpenRouterGenerationId(response.headers) ?? capture.generationId;
           }
           return response;

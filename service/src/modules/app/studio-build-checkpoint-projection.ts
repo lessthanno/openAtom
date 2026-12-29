@@ -50,8 +50,9 @@ export function boundedStudioCheckpointFailure(checkpoint: StudioBuildCheckpoint
 
 /** Browser/SSE projection: no workspace source, raw command output, or stderr. */
 export function publicStudioBuildCheckpoint(checkpoint: StudioBuildCheckpoint): StudioBuildCheckpoint {
+  const { studioScope: _privateScope, ...publicCheckpoint } = checkpoint as StudioBuildCheckpoint & { studioScope?: unknown };
   return {
-    ...checkpoint,
+    ...publicCheckpoint,
     beforeSnapshot: undefined,
     afterSnapshot: undefined,
     nodeStates: checkpoint.nodeStates.map((node) => ({

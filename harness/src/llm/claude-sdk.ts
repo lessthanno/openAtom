@@ -28,11 +28,11 @@ function classifyFailure(raw: string): ClaudeCliError["reason"] | null {
     s.includes("authentication_error") ||
     s.includes("failed to authenticate") ||
     s.includes("invalid api key") ||
-    s.includes("401") ||
+    /\b401\b/.test(s) ||
     s.includes("unauthorized")
   )
     return "auth";
-  if (s.includes("quota") || s.includes("insufficient credit") || s.includes("rate limit") || s.includes("402") || s.includes("429")) return "quota";
+  if (s.includes("quota") || s.includes("insufficient credit") || s.includes("rate limit") || /\b(?:402|429)\b/.test(s)) return "quota";
   return null;
 }
 
@@ -49,9 +49,10 @@ function gatewayFailureText(error: unknown, seen = new Set<unknown>()): string {
 }
 
 function isTransientGatewayStreamFailure(error: unknown): boolean {
+  if ((error as { generationStarted?: boolean } | null)?.generationStarted) return false;
   const text = gatewayFailureText(error);
   if (classifyFailure(text) || /\b(?:401|402|403|429)\b|authenticat|api[_ -]?key|invalid[_ -]?token|credit|rate[_ -]?limit|quota|billing|balance|budget|cancel|permission|forbidden|too many requests|abort|invalid[_ -]?request|bad request/i.test(text)) return false;
-  return /\b(?:408|425|502|503|504)\b|UPSTREAM_(?:UNAVAILABLE|TIMEOUT)|GATEWAY_UNAVAILABLE|fetch failed|ECONNRESET|socket hang up/i.test(text);
+  return /\b(?:408|425|502|503|504)\b|UPSTREAM_(?:UNAVAILABLE|TIMEOUT)|GATEWAY_UNAVAILABLE|fetch failed|ECONNRESET|socket hang up|\b(?:EPIPE|ETIMEDOUT|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)\b|other side closed/i.test(text);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -150,7 +151,7 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
   const runStream = async function* (
     messages: AnthropicLikeMessageParam[],
     tools: (typeof FETCH_URL_TOOL)[] | undefined,
-    onVisibleText: () => void
+    onOutput: (text: boolean) => void
   ): AsyncGenerator<RunEvent, AnthropicLikeMessage> {
     await assertNotCancelled();
     let thinkingStartedAt: number | null = null;
@@ -171,6 +172,7 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
         result = next.value;
         break;
       }
+      if (next.value.kind !== "token" || next.value.text) onOutput(next.value.kind === "token");
       if (next.value.kind === "thinking") {
         if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
         yield { kind: "thinking", text: next.value.text };
@@ -180,7 +182,6 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
           yield { kind: "thinking_end", durationMs: Date.now() - thinkingStartedAt };
         }
         if (next.value.text) {
-          onVisibleText();
           yield { kind: "token", text: next.value.text };
         }
       }
@@ -244,19 +245,21 @@ export async function* runClaudeSdk(userPrompt: string, systemPrompt: string, op
       throw new ClaudeCliError("generic", "Genkit exceeded FetchUrl tool round limit before producing a final answer.");
     }
 
-    const maxAttempts = transport && !transport.requestHeaders ? GATEWAY_STREAM_MAX_ATTEMPTS : 1;
+    const maxAttempts = transport?.requestHeaders || genkitTransport.maxRetries ? 1 : GATEWAY_STREAM_MAX_ATTEMPTS;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      let emittedVisibleText = false;
+      let emittedOutput = false;
+      let emittedText = false;
       try {
-        const response = yield* runStream([{ role: "user", content: userContent }], undefined, () => {
-          emittedVisibleText = true;
+        const response = yield* runStream([{ role: "user", content: userContent }], undefined, (text) => {
+          emittedOutput = true;
+          emittedText ||= text;
         });
-        if (!extractText(response) && !emittedVisibleText) {
+        if (!extractText(response) && !emittedText) {
           throw new ClaudeCliError("generic", `Genkit returned empty text (stop_reason=${response.stop_reason ?? "unknown"})`);
         }
         return;
       } catch (error) {
-        const retryable = !emittedVisibleText && attempt < maxAttempts && isTransientGatewayStreamFailure(error);
+        const retryable = !emittedOutput && attempt < maxAttempts && isTransientGatewayStreamFailure(error);
         if (!retryable) throw error;
         log.warn(
           {

@@ -26,6 +26,12 @@ describe("transport boundaries", () => {
     expect(canResume(failure(e.message, e))).toBe(false);
     expect(canResume({ message: "fetch failed", cause: e })).toBe(false);
   });
+  it("does not replay a dropped socket after a provider generation receipt", () => {
+    const recorded = Object.assign(new Error("socket hang up"), { generationStarted: true });
+    expect(canResume(recorded)).toBe(false);
+    expect(canResume(new Error("fetch failed", { cause: recorded }))).toBe(false);
+    expect(canResume(failure("API Error: 503", recorded))).toBe(false);
+  });
   it("does not infer retryability from the public code", () => {
     expect(canResume(new StudioAgentRuntimeError("MODEL_RUNTIME_INTERRUPTED", "unknown"))).toBe(false);
   });

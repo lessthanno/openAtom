@@ -1,3 +1,4 @@
+import type { ScopedCheckpoint } from "./turn/recovery-scope";
 import { Injectable } from "@nestjs/common";
 import {
   CAPABILITY_MANIFESTS,
@@ -47,16 +48,20 @@ export type StudioBuildTerminalOutcome = "completed" | "failed" | "cancelled";
 export class StudioBuildRuntimeService {
   constructor(private readonly executions: StudioBuildExecutionRepository) {}
 
-  async prepare(buildSessionId: string, checkpoint: StudioBuildCheckpoint, beforeSnapshot: WorkspaceSnapshot): Promise<StudioBuildCheckpoint> {
+  async prepare(buildSessionId: string, checkpoint: ScopedCheckpoint, beforeSnapshot: WorkspaceSnapshot): Promise<StudioBuildCheckpoint> {
     const existing = await this.executions.loadCheckpoint(checkpoint.executionId);
     if (existing) {
       if (existing.status !== "awaiting_runtime") return existing;
       const samePlan =
         JSON.stringify({ nodeStates: existing.nodeStates, artifacts: existing.artifacts, gates: existing.gates }) ===
         JSON.stringify({ nodeStates: checkpoint.nodeStates, artifacts: checkpoint.artifacts, gates: checkpoint.gates });
-      if (samePlan) return existing;
-      const upgraded: StudioBuildCheckpoint = {
+      const priorScope = (existing as ScopedCheckpoint).studioScope;
+      if (samePlan && (!checkpoint.studioScope || JSON.stringify(checkpoint.studioScope) === JSON.stringify(priorScope))) return existing;
+      // Saving a replacement graph must not reset an existing paid lease.
+      if ((priorScope || checkpoint.studioScope) && await this.executions.getExecutionStatus(checkpoint.executionId) !== "AWAITING_RUNTIME") return existing;
+      const upgraded: ScopedCheckpoint = {
         ...checkpoint,
+        ...(priorScope && !checkpoint.studioScope ? { studioScope: priorScope } : {}),
         revision: existing.revision + 1,
         updatedAt: new Date().toISOString(),
         beforeSnapshotId: existing.beforeSnapshotId ?? beforeSnapshot.id,

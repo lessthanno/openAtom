@@ -103,9 +103,12 @@ export function planningRetry(history: ChatMessage[], prompt: string) {
   if (!hasUnfinishedDiscussion(history) || lead?.agent?.key !== "lead" || lead.planDraft?.status === "approved" ||
       user?.content.trim() !== prompt.trim()) return;
   if (lead.skippedQuestions || lead.answers?.__skip_all === "true") return { skipped: true, pairs: [] };
-  const pairs = (lead.questions ?? []).flatMap(({ id, q }) => {
+  const pairs = (lead.questions ?? []).flatMap(({ id, q, type, options }) => {
     const answer = lead.answers?.[id];
-    return !id.startsWith("__") && typeof answer === "string" && answer.trim() ? [{ question: q, answer }] : [];
+    if (id.startsWith("__") || typeof answer !== "string" || !answer.trim()) return [];
+    const choices = type === "choice" && options && options.length >= 2 && options.length <= 20 &&
+      options.every(text => text.trim() && text.length <= 2000) ? options : undefined;
+    return [{ question: q, answer, ...(choices ? { options: choices } : {}) }];
   });
   return { skipped: false, pairs: pairs.length === lead.questions?.length ? pairs : [] };
 }

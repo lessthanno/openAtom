@@ -58,7 +58,7 @@ export function createRepairLoop(
     studioBuildGraph,
   } = ctx;
   const activeSession = session;
-  const taskActions = ctx.approvedPlan?.taskActions;
+  const taskActions = ctx.approvedPlan?.taskActions ?? ctx.taskActions;
   const needsTaskProof = Boolean(taskProofArgs(taskActions));
   const repairBuildGraph = studioBuildGraph;
   const repairBeforeSnapshot = beforeWorkspaceSnapshot;

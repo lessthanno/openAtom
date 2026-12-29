@@ -55,10 +55,24 @@ function buildGenerateOptions(request: GenerateStudioModelRequest, ai: Genkit) {
   };
 }
 
+// Preserve the original error chain and only the transport metadata needed
+// for retry decisions. Never include the raw request, headers or generation ID.
+function transportError(error: unknown, capture: GenerationCapture) {
+  if (!capture.networkCode && !capture.generationId && !(capture.status && capture.status >= 400)) return error;
+  if (!(error instanceof Error) || error.name === "AbortError") return error;
+  return Object.assign(new Error(error.message, { cause: error }), {
+    name: error.name,
+    ...(capture.networkCode ? { code: capture.networkCode } : {}),
+    ...(capture.status && capture.status >= 400 ? { status: capture.status } : {}),
+    ...(capture.generationId ? { generationStarted: true } : {}),
+  });
+}
+
 export async function generateStudioModelMessage(request: GenerateStudioModelRequest): Promise<GenerateStudioModelResult> {
   const { ai } = getGenkit(request.transport);
   const capture: GenerationCapture = { generationId: null };
-  const response = await generationCapture.run(capture, () => ai.generate(buildGenerateOptions(request, ai) as never));
+  const response = await generationCapture.run(capture, () => ai.generate(buildGenerateOptions(request, ai) as never))
+    .catch((error: unknown) => { throw transportError(error, capture); });
   if (request.signal?.aborted) {
     const error = new Error("Studio turn cancelled");
     error.name = "AbortError";
@@ -114,7 +128,7 @@ export async function* streamStudioModelMessage(request: GenerateStudioModelRequ
       }
       finalResponse = await response;
     } catch (error) {
-      failure = error;
+      failure = transportError(error, capture);
     } finally {
       finished = true;
       wake?.();
