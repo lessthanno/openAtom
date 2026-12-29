@@ -64,6 +64,7 @@ export function useStudioController({ initialSid, initialTab = "preview", initia
     setInput: sessionState.setInput,
     loading: sessionState.loading,
     loadingRef: sessionState.loadingRef,
+    conversationProblem: sessionState.lifecycleView.conversationProblem,
     retryableProblem: sessionState.retryableProblem,
     error: sessionState.error,
     activeTurnIdRef: sessionState.activeTurnIdRef,

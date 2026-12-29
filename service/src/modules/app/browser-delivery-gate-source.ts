@@ -1,8 +1,10 @@
+import { TASK_ACTION_PROBE_SOURCE } from "./task-action-proof";
 import { PROJECT_COVER_SOURCE } from "./project-cover-source";
 import { PROBE_WORKSPACE_SOURCE } from "./browser-probe-workspace";
 
 export const BROWSER_DELIVERY_GATE_SOURCE =
   PROBE_WORKSPACE_SOURCE +
+  TASK_ACTION_PROBE_SOURCE +
   PROJECT_COVER_SOURCE +
   String.raw`import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -11,6 +13,23 @@ import path from "node:path";
 
 const previewUrl = process.argv[2];
 const manifestPath = process.argv[3];
+const entryFile = manifestPath && ["main.ts", "main.js", "main.tsx"].map(file => path.join(path.dirname(manifestPath), "frontend/src", file)).find(file => existsSync(file));
+const mainEntry = entryFile && existsSync(entryFile) ? readFileSync(entryFile,"utf8") : "";
+const expectedStack = /from\s*["']vue["']/.test(mainEntry) ? "vue"
+  : /from\s*["']@angular\/platform-browser["']/.test(mainEntry) ? "angular"
+  : /from\s*["']svelte["']/.test(mainEntry) ? "svelte"
+  : /__studioMounted.*vanilla/.test(mainEntry) ? "vanilla" : "react";
+// Runs inside the inspected document. The service verifies the selected entry
+// independently, before accepting a native runtime signal or its bridge.
+function hasMounted(stack) {
+  const root = document.getElementById("root");
+  if (stack==="vue") return !!root?.__vue_app__?.version?.startsWith("3.") &&
+    root.__vue_app__._container===root && root._vnode?.component?.isMounted===true;
+  if (stack==="angular") return !!root?.getAttribute("ng-version")?.startsWith("20.") && root.childElementCount>0;
+  if (stack==="svelte" || stack==="vanilla") return root?.__studioMounted===stack && root.childElementCount>0;
+  return [...document.querySelectorAll("*")].some(element =>
+    Object.keys(element).some(key=>key.startsWith("__reactFiber$") || key.startsWith("__reactProps$")));
+}
 const previous = process.argv[4] === "interactions-only";
 const gateMode = previous ? "all" : process.argv[4] || "all";
 let verifiedContract = false;
@@ -151,7 +170,11 @@ async function readBoard(page) {
       .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden")
       .map(el => el.innerText.trim());
     return {
-      cells: visible("[data-resume-cell]"),
+      // Only accept one visible integer. Ignore adjacent decorative pictograms,
+      // never concatenate digit fragments or read a hidden data attribute.
+      cells: visible("[data-resume-cell]").map(text =>
+        text.match(/^(?:\p{Extended_Pictographic}\uFE0F?\s*)*(\d+)(?:\s*\p{Extended_Pictographic}\uFE0F?)*$/u)?.[1] ?? text
+      ),
       current: visible("[data-resume-score]")[0],
       best: visible("[data-resume-best]")[0],
     };
@@ -297,11 +320,7 @@ try {
   await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
   await page
     .waitForFunction(
-      () =>
-        [...document.querySelectorAll("*")].some((element) =>
-          Object.keys(element).some((key) => key.startsWith("__reactFiber$") || key.startsWith("__reactProps$"))
-        ),
-      undefined,
+      hasMounted, expectedStack,
       { timeout: 10_000 }
     )
     .catch(() => {});
@@ -344,12 +363,9 @@ try {
     return null;
   });
 
-  const documentEvidence = await page.evaluate(() => {
+  const documentEvidence = await page.evaluate((hydrated) => {
     const bodyRect = document.body?.getBoundingClientRect();
     const visibleText = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
-    const hydrated = [...document.querySelectorAll("*")].some((element) =>
-      Object.keys(element).some((key) => key.startsWith("__reactFiber$") || key.startsWith("__reactProps$"))
-    );
     const stuckLoading = [...document.querySelectorAll("body *")]
       .filter((element) => {
         const text = (element.textContent || "").trim();
@@ -367,14 +383,17 @@ try {
       hydrated,
       stuckLoading,
     };
-  });
+  }, await page.evaluate(hasMounted, expectedStack));
   Object.assign(evidence, documentEvidence);
 
-  const manifest = readManifest();
-  const needsProbes = manifest?.persistence?.length || (gateMode !== "persistence-only" && (manifest?.interactions?.length || manifest?.downloads?.length));
+  const manifest = readManifest() || {};
+  const editTasks = gateMode !== "persistence-only" && process.argv.includes("--verify-task-edit");
+  const clearTasks = gateMode !== "persistence-only" && process.argv.includes("--verify-task-clear");
+  const needsProbes = editTasks || clearTasks || manifest?.persistence?.length || (gateMode !== "persistence-only" && (manifest?.interactions?.length || manifest?.downloads?.length));
   if (!needsProbes) await captureProjectCover(page, null).catch(() => {});
   if (needsProbes) {
     const origin = await startProbeWorkspace(manifestPath);
+    if (editTasks || clearTasks) evidence.taskActions = await checkTaskActions(browser, origin, editTasks, clearTasks);
     await protectProbeOrigin(page, origin);
     await resetPage(page, origin);
     await captureProjectCover(page, origin).catch(() => {});

@@ -64,7 +64,9 @@ const DOWNLOAD_RE = /(?:\bdownload\s*=|URL\.createObjectURL\s*\(|new\s+Blob\s*\(
 export function detectBrowserDeliveryRequirements(sourceByPath: Record<string, string>): BrowserDeliveryRequirements {
   const sources = Object.values(sourceByPath).join("\n");
   return {
-    interaction: INTERACTION_RE.test(sources),
+    interaction: INTERACTION_RE.test(sources) || Object.entries(sourceByPath).some(([path,text]) =>
+      path.startsWith("frontend/") && /(?:\bon(?:click|input|submit|change|keydown|keyup|pointerdown|touchstart)\b["']?\s*(?=[:=,}])|(?:@|v-on:)(?:click|input|submit|change|keydown|keyup|pointerdown|touchstart)(?:\.\w+)*\s*=|\bv-model\b|\bon:(?:click|submit|input)|\((?:click|submit|input|change|keydown|keyup|ngSubmit)\)\s*=|\baddEventListener\s*\(\s*["'](?:click|submit|input|change|keydown|keyup|touchstart|pointerdown)["'])/i.test(text)),
+
     persistence: MUTATION_RE.test(sources),
     download: DOWNLOAD_RE.test(sources),
   };
@@ -97,7 +99,7 @@ export function assessBrowserDeliveryEvidence(evidence: BrowserDeliveryEvidence,
   if (evidence.mainVisibleTextLength === 0 || evidence.mainWidth === 0 || evidence.mainHeight === 0) {
     issues.push("Browser rendered only an application shell; the main content region was missing, empty, or zero-sized.");
   }
-  if (!evidence.hydrated) issues.push("React did not hydrate in Chromium; the Preview would remain an inert server-rendered shell.");
+  if (!evidence.hydrated) issues.push("The frontend did not hydrate in Chromium; the Preview would remain an inert server-rendered shell.");
   if (evidence.stuckLoading.length > 0) issues.push(`Browser remained in a loading state: ${bounded(evidence.stuckLoading).join(" | ")}`);
   const blockingConsoleErrors = evidence.consoleErrors.filter((value) => !GENERIC_RESOURCE_LOAD_CONSOLE_RE.test(value));
   if (blockingConsoleErrors.length > 0) issues.push(`Browser console errors:\n${bounded(blockingConsoleErrors).join("\n")}`);

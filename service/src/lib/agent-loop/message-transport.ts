@@ -1,3 +1,4 @@
+import { transportVerdict } from "../confirmed-transport";
 import type Anthropic from "@anthropic-ai/sdk";
 import { generateStudioModelMessage, type AnthropicLikeMessageParam, type AnthropicLikeTool } from "@atoms-demo/harness";
 import type { AppRuntimeEnv, SseSend } from "../app-runtime";
@@ -140,8 +141,8 @@ export async function createClaudeMessageWithRetry(params: ClaudeMessageRetryPar
 }
 
 function isRetryableClaudeRequestError(err: { name?: string; message?: string; status?: number; code?: string }): boolean {
-  if (err.name === "AbortError") return false;
-  if (err.status && [408, 409, 425, 429, 500, 502, 503, 504].includes(err.status)) {
+  if (!err || transportVerdict(err) === "stop") return false;
+  if (err.status && [408, 425, 502, 503, 504].includes(err.status)) {
     return true;
   }
 

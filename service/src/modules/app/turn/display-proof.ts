@@ -69,7 +69,7 @@ export async function onlyStaticHeadingChanged(before: WorkspaceSnapshot, after:
   const previous = new Map(before.files.map(f => [f.path, f]));
   if (!previous.has(".atoms-delivery.json") || !previous.has("backend/src/db.ts")) return;
   // DOM text can itself be an input to event handling or persistence.
-  if (after.files.some(file => /^frontend\/.+\.[jt]sx?$/.test(file.path) &&
+  if (after.files.some(file => /^frontend\/.+\.(?:[jt]sx?|svelte|vue)$/.test(file.path) &&
       (!file.text || /\b(textContent|innerText|innerHTML|outerHTML|MutationObserver|contentEditable)\b|document\s*\.\s*title/.test(file.text)))) return;
   try {
     let changed = false;

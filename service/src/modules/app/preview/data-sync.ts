@@ -32,41 +32,77 @@ export function lockPreviewData(id: string) {
   return acquireStudioRuntimeLease(getRuntimeRedis(), "atoms:preview-data:" + id, { ttlMs: 60000 });
 }
 
+function previewOrigin(url: string | undefined) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  try { return new URL(url).origin; } catch { return null; }
+}
+
 // Only the current authenticated preview may request a checkpoint. Neither
 // the iframe nor the HTTP caller supplies bytes or a sandbox address.
 export async function syncPreviewData(resources: PreviewResources, id: string, user: AuthUser,
   body: { runtimeSessionId?: string; previewUrl?: string }) {
   const started = performance.now();
+  const origin = previewOrigin(body?.previewUrl);
   const resolve = async () => {
     const { session, buildSessionId } = await resources.refs.resolveRuntimeSessionRef(id, user);
     if (buildSessionId !== id || !session || session.state === "restoring" || session.state === "expired" ||
-        session.sessionId !== body?.runtimeSessionId || typeof body?.previewUrl !== "string" ||
-        new URL(session.previewUrl).origin !== new URL(body.previewUrl).origin) {
+        session.sessionId !== body?.runtimeSessionId || !origin || previewOrigin(session.previewUrl) !== origin) {
       throw new ConflictException("Preview changed.");
     }
     return session;
   };
   const session = await resolve();
-  const lease = await lockPreviewData(id);
-  if (!lease) throw new ConflictException("Preview sync busy.");
+  // Wait only for this project's checkpoint lease, never replay a write or a build.
+  // Keep the restore path fail-fast. Leave room for the dump within the 33s client timeout.
+  // A hung worker must not renew a dump lock forever. Restoration retains its longer renewable lease.
+  const acquire = () => acquireStudioRuntimeLease(getRuntimeRedis(), "atoms:preview-data:" + id,
+    { ttlMs: 60000, autoRenew: false });
+  let lease = await acquire();
+  for (let attempt = 0; !lease && attempt < 9; attempt++) {
+    const delay = Math.min(150 * 2 ** attempt, 750) + Math.floor(Math.random() * 100);
+    if (performance.now() - started + delay > 6500) break;
+    await new Promise<void>((done) => setTimeout(done, delay));
+    lease = await acquire();
+  }
+  const ensureSamePreview = async () => {
+    if ((await resolve()).sandboxId !== session.sandboxId) throw new ConflictException("Preview changed.");
+  };
+  if (!lease) {
+    await ensureSamePreview();
+    throw new ConflictException({ code: "PREVIEW_SYNC_BUSY", message: "Preview sync busy.", retryable: true });
+  }
+  // Reserve time for commit and cleanup. Do not begin work after a delayed Redis response.
+  const budget = (limit: number) => {
+    const left = Math.floor(29000 - (performance.now() - started));
+    if (left < 500) throw new Error();
+    return Math.min(left, limit);
+  };
   let sandbox: Sandbox | undefined;
   try {
+    await ensureSamePreview();
     const apiKey = loadAppRuntimeEnv(resources.configService).E2B_API_KEY;
-    const info = await Sandbox.getInfo(session.sandboxId, { apiKey, requestTimeoutMs: 4000 });
+    const info = await Sandbox.getInfo(session.sandboxId, { apiKey, requestTimeoutMs: budget(4000) });
     if (info.state !== "running") throw new Error();
-    sandbox = await Sandbox.connect(session.sandboxId, { apiKey, requestTimeoutMs: 4000 });
-    const result = await sandbox.commands.run(dump, { timeoutMs: 22500, requestTimeoutMs: 24000 });
+    sandbox = await Sandbox.connect(session.sandboxId, { apiKey, requestTimeoutMs: budget(4000) });
+    if (!await lease.isCurrent()) throw new Error();
+    const result = await sandbox.commands.run(dump, { timeoutMs: 22500, requestTimeoutMs: budget(24000) });
     if (result.exitCode !== 0) throw new Error();
-    const bytes = await sandbox.files.read("/tmp/oa-preview-data.gz", { format: "bytes", requestTimeoutMs: 10000 });
-    if ((await resolve()).sandboxId !== session.sandboxId || !await lease.isCurrent()) throw new Error();
+    const bytes = await sandbox.files.read("/tmp/oa-preview-data.gz", { format: "bytes", requestTimeoutMs: budget(10000) });
+    await ensureSamePreview();
+    if (!await lease.isCurrent()) throw new Error();
+    budget(500);
     await savePreviewData(resources.prisma, id, user.id, session.sessionId, Buffer.from(bytes));
     void localStage(id, "preview-data-saved", Math.round(performance.now() - started));
     return { saved: true };
-  } catch {
+  } catch (error) {
+    if (error instanceof ConflictException) throw error;
     void localStage(id, "preview-data-failed", Math.round(performance.now() - started));
     throw new ServiceUnavailableException("Could not back up preview data.");
   } finally {
-    if (sandbox) await sandbox.files.remove("/tmp/oa-preview-data.gz").catch(() => {});
+    // A successor may now own the shared dump file. Never remove its snapshot.
+    if (sandbox && await lease.isCurrent().catch(() => false) && performance.now() - started < 45000) {
+      await sandbox.files.remove("/tmp/oa-preview-data.gz", { requestTimeoutMs: 1500 }).catch(() => {});
+    }
     await lease.release().catch(() => {});
   }
 }

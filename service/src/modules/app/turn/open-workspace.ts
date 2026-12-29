@@ -1,3 +1,4 @@
+import { selectStack, stackNotice } from "./stack-selection";
 import { localStage } from "../local-stage";
 import { isConfirmedSandboxLoss } from "../studio-sandbox-recovery";
 import { STUDIO_PAUSE_ON_TIMEOUT } from "../studio-sandbox-lifetime";
@@ -147,6 +148,15 @@ export async function openTurnWorkspace(ctx: TurnContext) {
     return;
   }
 
+  if (!session && !restoreFromSid && !isReadOnlyStudioInstruction(params.message)) {
+    const choice = selectStack(params.message);
+    if (!choice.ok) {
+      result.unsupportedStack = result.error = stackNotice(choice.reason, responseLanguage);
+      emit.agentSpeak("lead", result.error);
+      return;
+    }
+  }
+
   if (!session) {
     let warm: ReturnType<typeof prewarmForTurn> | undefined;
     let createdSandbox: Sandbox | null;
@@ -157,6 +167,10 @@ export async function openTurnWorkspace(ctx: TurnContext) {
         const approvalOnly = requestsStudioPlanApproval(params.message) && !requestsStudioClarification(params.message) && !params.planningRetry;
         try {
           initialPlan = await requestTurnPlan(ctx, approvalOnly);
+          if (initialPlan.stackSelection?.ok === false) {
+            result.unsupportedStack = result.error = initialPlan.summary;
+            return;
+          }
         } catch (error) {
           if (error instanceof StudioTurnCancelledError) await emitCancelled();
           else result.error = "The plan was not approved. Retry to request a new plan.";

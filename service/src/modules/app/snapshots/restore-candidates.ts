@@ -41,10 +41,9 @@ export async function restoreSandboxFromCandidates(
 export async function isDefaultWebScaffold(resources: StudioSnapshotResources, sandbox: Sandbox, workDir = "/home/user/app"): Promise<boolean> {
   try {
     const result = await sandbox.commands.run(
-      "test -f frontend/src/App.tsx && " +
-        "grep -q 'ATOMS_TRANSIENT_SCAFFOLD_V1' frontend/src/App.tsx && " +
-        "grep -q 'data-atoms-transient-scaffold' frontend/src/App.tsx && " +
-        "echo DEFAULT_SCAFFOLD || true",
+      // The plain JS starter has no HTML attribute. All five share the source marker.
+      "for file in frontend/src/App.tsx frontend/src/App.vue frontend/src/App.svelte frontend/src/app.component.ts frontend/src/render.js; do " +
+        "if test -f \"$file\" && grep -q 'ATOMS_TRANSIENT_SCAFFOLD_V1' \"$file\"; then echo DEFAULT_SCAFFOLD; break; fi; done",
       {
         cwd: workDir,
         timeoutMs: 5_000,

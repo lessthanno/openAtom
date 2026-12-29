@@ -259,4 +259,20 @@ describe("runClaudeSdk transport injection", () => {
     await assertion;
     expect(streamCalls).toHaveLength(1);
   });
+
+  it.each([
+    [401, "fetch failed", "auth"], [402, "socket hang up", "quota"], [403, "fetch failed", "auth"],
+    [429, "fetch failed", "quota"], [503, "no credits", "quota"], [500, "unknown", "generic"],
+    [401, "fetch failed", "auth", "cause"], [429, "socket hang up", "quota", "response"],
+    [403, "fetch failed", "auth", "error"],
+  ] as const)("stops on %s %s without another call", async (status, text, reason, key?: string) => {
+    streamFailures.push(Object.assign(new Error(text), key ? { [key]: { status } } : { status }));
+    const consume = async () => {
+      for await (const _event of runClaudeSdk("hi", "system", {
+        anthropicTransport: { apiKey: "fixture", baseURL: "http://127.0.0.1:3501/api/llm-gateway" },
+      })) { /* Consume mocked events. */ }
+    };
+    await expect(consume()).rejects.toMatchObject({ reason });
+    expect(streamCalls).toHaveLength(1);
+  });
 });

@@ -1,3 +1,6 @@
+import { isStudioImplementationTransportInterruption } from "./implementation-policy";
+import { installEnvironment } from "./web-environment";
+import { webStacks } from "./stack-selection";
 import { progressStarter } from "./progress-starter";
 import type { VerifiedCode, VerifiedDatabase } from "./verification-proof";
 import { isTurnCancellationRequested } from "@/lib/session-events";
@@ -77,9 +80,21 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
     }
   }
 
-  const starter = ctx.restoreBoard && !directPatchMode && !ctx.existingDeliveryManifestText
-    ? progressStarter(ctx.beforeWorkspaceSnapshot.files) : [];
+  const { target, frontend } = ctx;
+  const starter = (target==="react" || target==="vue") && ctx.restoreBoard && !directPatchMode && !ctx.existingDeliveryManifestText
+    ? progressStarter(ctx.beforeWorkspaceSnapshot.files, target==="vue") : [];
+  const seed = async () => {
+    const write = async (files: {path: string; data: string}[]) => {
+      if (files.length) await workspace.sandbox.files.write(files.map(({ path, data }) => ({ path: session.workDir + "/" + path, data })));
+    };
+    if (frontend.length) {
+      await installEnvironment(workspace.sandbox.files, session.workDir, frontend, ctx.beforeWorkspaceSnapshot.files,
+        () => services.runtime.syncDependenciesForManifestChange(workspace.sandbox, session, ctx.send, "bootstrap"));
+    }
+    await write(starter);
+  };
   const implPrompt = buildStudioImplementationPrompt({
+    target, legacyVue: ctx.legacyVue,
     progressStarter: starter.length > 0,
     legacyNext: isLegacyNextWorkspace(ctx.beforeWorkspaceSnapshot.files),
     lastImplSummary,
@@ -100,12 +115,8 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
   const runImplAndVerify = createRepairLoop({ ...ctx, repair, implementationPriorHistory });
   try {
     if (shouldRunStudioImplementation) {
-      const seed = async () => {
-        if (starter.length) await workspace.sandbox.files.write(starter.map(({ path, data }) => ({
-          path: session.workDir + "/" + path, data,
-        })));
-      };
       try {
+        if (target) emit.log("Preview environment: Vite + " + webStacks[target].title + " / Node Hono.\n");
         await seed();
         implResult = await runImplAndVerify(implPrompt);
       } catch (error) {
@@ -139,7 +150,7 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
       return;
     }
     if (e instanceof StudioAgentRuntimeError && e.code === "MODEL_RUNTIME_INTERRUPTED") {
-      if (!repair.checkpoint?.afterSnapshot) {
+      if (!repair.checkpoint?.afterSnapshot || !isStudioImplementationTransportInterruption(e)) {
         result.error = "The coding runtime ended before the task finished.";
         result.errorCode = "STUDIO_RUNTIME_INTERRUPTED";
         await failStudioBuild("implementation-runtime-interrupted", result.error);
@@ -183,6 +194,7 @@ export async function implementBuild(ctx: AuthorizeImplementationResult) {
     try {
       const resumeFromDurableSource = Boolean(repair.checkpoint?.afterSnapshot);
       await recoverStudioSandboxWithinTurn(new Error("E2B sandbox was reaped"));
+      if (!resumeFromDurableSource) await seed();
       autoRecovered = true;
       implResult = await runImplAndVerify(implPrompt, {
         verifyCurrentWorkspaceFirst: resumeFromDurableSource,

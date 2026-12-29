@@ -38,18 +38,7 @@ const api = `
   });
 `;
 
-const client = `import { useEffect, useRef, useState } from "react";
-
-type Position = { board: number[][]; score: number; best: number; gameOver: boolean };
-
-export function useSavedGame<T extends Position>(start: () => T) {
-  const [game, setGame] = useState<T | null>(null);
-  const [error, setError] = useState(false);
-  const version = useRef(0);
-  const initial = useRef(start);
-  const player = useRef("");
-
-  async function write(id: string, body: string) {
+const write = `  async function write(id: string, body: string) {
     const key = "pending:" + id;
     try {
       const res = await fetch("/api/progress", { method: "PUT", keepalive: true, body,
@@ -62,8 +51,8 @@ export function useSavedGame<T extends Position>(start: () => T) {
     } catch { if (localStorage.getItem(key) === body) setError(true); }
   }
 
-  useEffect(() => {
-    let active = true;
+`;
+const load = `    let active = true;
     async function load() {
       try {
         const id = localStorage.getItem("playerId") || crypto.randomUUID();
@@ -91,16 +80,57 @@ export function useSavedGame<T extends Position>(start: () => T) {
       if (body) void write(id, body);
     };
     window.addEventListener("online", retry);
-    return () => { active = false; window.removeEventListener("online", retry); };
+`;
+const save = `    const state = { ...next, best: Math.max(game.best, next.best, next.score) };
+    const body = JSON.stringify({ revision: ++version.current, state });
+    try { localStorage.setItem("pending:" + player.current, body); }
+    catch { setError(true); return; }
+`;
+const vueClient = `import { onMounted, onUnmounted, shallowRef, ref } from "vue";
+
+type Position = { board: number[][]; score: number; best: number; gameOver: boolean };
+
+export function useSavedGame<T extends Position>(start: () => T) {
+  const position = shallowRef<T | null>(null);
+  const error = ref(false);
+  const setError = (value: boolean) => { error.value = value; };
+  const setGame = (value: T) => { position.value = value; };
+  const version = { current: 0 }, initial = { current: start }, player = { current: "" };
+${write}
+  let dispose = () => {};
+  onMounted(() => {
+${load}    dispose = () => { active = false; window.removeEventListener("online", retry); };
+  });
+  onUnmounted(() => dispose());
+
+  function saveGame(next: T) {
+    const game = position.value;
+    if (!game || !player.current || next === game) return;
+${save}    setGame(state);
+    void write(player.current, body);
+  }
+  return { game: position, saveGame, error };
+}
+`;
+
+const client = `import { useEffect, useRef, useState } from "react";
+
+type Position = { board: number[][]; score: number; best: number; gameOver: boolean };
+
+export function useSavedGame<T extends Position>(start: () => T) {
+  const [game, setGame] = useState<T | null>(null);
+  const [error, setError] = useState(false);
+  const version = useRef(0);
+  const initial = useRef(start);
+  const player = useRef("");
+
+${write}  useEffect(() => {
+${load}    return () => { active = false; window.removeEventListener("online", retry); };
   }, []);
 
   function saveGame(next: T) {
     if (!game || !player.current || next === game) return;
-    const state = { ...next, best: Math.max(game.best, next.best, next.score) };
-    const body = JSON.stringify({ revision: ++version.current, state });
-    try { localStorage.setItem("pending:" + player.current, body); }
-    catch { setError(true); return; }
-    setGame(state);
+${save}    setGame(state);
     void write(player.current, body);
   }
 
@@ -126,7 +156,7 @@ const manifest = {
   }],
 };
 
-export function progressStarter(files: readonly Pick<WorkspaceSnapshot["files"][number], "path" | "text">[]) {
+export function progressStarter(files: readonly Pick<WorkspaceSnapshot["files"][number], "path" | "text">[], vue = false) {
   const contents = new Map(files.map(f => [f.path, f.text]));
   const db = contents.get("backend/src/db.ts");
   const routes = contents.get("backend/src/routes.ts");
@@ -139,7 +169,7 @@ export function progressStarter(files: readonly Pick<WorkspaceSnapshot["files"][
   return [
     { path: "backend/src/db.ts", data: db.replace(end, migration + end) },
     { path: "backend/src/routes.ts", data: routes.slice(0, routes.lastIndexOf("}")) + api + "}\n" },
-    { path: "frontend/src/useSavedGame.ts", data: client },
+    { path: "frontend/src/useSavedGame.ts", data: vue ? vueClient : client },
     { path: ".atoms-delivery.json", data: JSON.stringify(manifest, null, 2) + "\n" },
   ];
 }

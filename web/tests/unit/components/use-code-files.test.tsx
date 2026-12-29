@@ -25,9 +25,16 @@ function View({ tab, turnId }: { tab: string; turnId?: string }) {
     fileSheetOpen: tab === "file",
     h5Sheet: tab === "sheet" ? "code" : null,
     lifecycle: { attempt: { turnId, execution: turnId ? "completed" : "running" } },
-    setCodeFiles, codeSelected, setCodeSelected, setCodeContent,
+    setCodeFiles,
+    codeSelected,
+    setCodeSelected,
+    setCodeContent,
   } as unknown as Parameters<typeof useCodeFiles>[0]);
-  return <div>{files.map(file => file.path).join(",")}|{codeSelected}|{content}</div>;
+  return (
+    <div>
+      {files.map((file) => file.path).join(",")}|{codeSelected}|{content}
+    </div>
+  );
 }
 
 beforeEach(() => {
@@ -36,9 +43,12 @@ beforeEach(() => {
   root = createRoot(host);
   requests = [];
   // Deliberately resolve even aborted fetches, as a response body may already be decoding.
-  vi.mocked(apiFetch).mockImplementation((path, init) => new Promise<Response>(resolve => {
-    requests.push({ path, signal: init!.signal!, reply: payload => resolve(Response.json(payload)) });
-  }));
+  vi.mocked(apiFetch).mockImplementation(
+    (path, init) =>
+      new Promise<Response>((resolve) => {
+        requests.push({ path, signal: init!.signal!, reply: (payload) => resolve(Response.json(payload)) });
+      })
+  );
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -51,12 +61,17 @@ function show(tab: string, turnId?: string) {
 }
 function finish(index: number, text: string) {
   return act(async () => {
-    requests[index].reply({ files: [{ path: app, size: 10 }, { path: text + ".css", size: 1 }] });
+    requests[index].reply({
+      files: [
+        { path: app, size: 10 },
+        { path: text + ".css", size: 1 },
+      ],
+    });
     requests[index + 1].reply({ content: text });
   });
 }
 
-it.each(["code", "sheet"])("reloads the same file after approval and completion away from %s", async tab => {
+it.each(["code", "sheet"])("reloads the same file after approval and completion away from %s", async (tab) => {
   await show(tab);
   await finish(0, "before");
   expect(host.textContent).toBe(app + ",before.css|" + app + "|before");
@@ -77,7 +92,7 @@ it("keeps only the latest completed turn when directory and content return out o
   await finish(2, "first");
   await show("code", "second");
   expect(host.textContent).toBe("|" + app + "|");
-  expect(requests.slice(0, 4).every(r => r.signal.aborted)).toBe(true);
+  expect(requests.slice(0, 4).every((r) => r.signal.aborted)).toBe(true);
   await finish(4, "second");
   await finish(0, "obsolete");
   await show("code", "second");
@@ -97,3 +112,24 @@ it("loads the file sheet over Preview without selecting a directory default", as
   await act(async () => requests[1].reply({ content: "after" }));
   expect(host.textContent).toBe("|" + app + "|after");
 });
+
+it.each(["App.vue", "app.component.ts", "App.svelte", "render.js"])(
+  "selects the generated component %s after the transient React starter is retired",
+  async (name) => {
+    await show("code");
+    const path = "frontend/src/" + name;
+    await act(async () =>
+      requests[0].reply({
+        files: [
+          { path: "README.md", size: 2 },
+          { path, size: 10 },
+        ],
+      })
+    );
+    expect(requests[1].signal.aborted).toBe(true);
+    expect(requests[2].path).toContain("?path=" + encodeURIComponent(path));
+    await act(async () => requests[2].reply({ content: "real component" }));
+    await act(async () => requests[1].reply({ content: "stale starter" }));
+    expect(host.textContent).toBe("README.md," + path + "|" + path + "|real component");
+  }
+);

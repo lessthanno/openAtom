@@ -95,7 +95,9 @@ export function useCodeFiles(
         // selection immediately overwritten by this fetch's default pick.
         setCodeSelected((prev) => {
           if (prev && withVirtualSkill.some((f) => f.path === prev)) return prev;
-          const appFile = withVirtualSkill.find((f) => f.path === "frontend/src/App.tsx") ?? withVirtualSkill.find((f) => f.path === "app/page.tsx");
+          const appFile = ["frontend/src/App.vue", "frontend/src/App.svelte", "frontend/src/app.component.ts", "frontend/src/App.tsx", "frontend/src/render.js", "app/page.tsx"]
+            .map((path) => withVirtualSkill.find((f) => f.path === path))
+            .find(Boolean);
           const skillFile = withVirtualSkill.find((f) => /^skill\.md$/i.test(f.path));
           return appFile?.path ?? skillFile?.path ?? withVirtualSkill[0]?.path ?? null;
         });

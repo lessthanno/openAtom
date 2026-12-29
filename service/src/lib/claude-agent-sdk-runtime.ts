@@ -158,6 +158,7 @@ export class ClaudeAgentSdkRuntime implements StudioAgentRuntime {
       // makes the context (and Gateway pre-authorization) grow exponentially.
       // Only the first SDK turn receives a bounded migration snapshot.
       for (;;) {
+        finalResult = null;
         const iterationTextGate = new StreamingTextGate();
         const stream = sdk.query({
           prompt: queryPrompt,
@@ -239,7 +240,7 @@ export class ClaudeAgentSdkRuntime implements StudioAgentRuntime {
       await sessionStore.resetSession(projectKey, sdkSessionId).catch((resetError) => {
         logger.error(`Failed to reset incomplete Agent SDK session ${sdkSessionId}: ${resetError instanceof Error ? resetError.message : String(resetError)}`);
       });
-      throwStableSdkFailure(message, !budgetExpired);
+      throwStableSdkFailure(message, !budgetExpired, error);
       return {
         turns: finalResult?.num_turns ?? 0,
         stopReason: "budget_exceeded",

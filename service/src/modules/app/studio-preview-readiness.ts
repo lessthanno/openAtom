@@ -37,7 +37,7 @@ export interface WaitForStudioPreviewReadinessOptions extends StudioPreviewReadi
 const FIRST_API_PENDING = `
   elif sha256sum backend/src/routes.ts 2>/dev/null | grep -q "^c2ef1f263b406f2d448ce415d0f8a1afa328b5eaff76ced5a073912bee592407 " &&
        sha256sum backend/src/index.ts 2>/dev/null | grep -q "^88a4a32bfc309cd219cfdd43bd05918ad43070dbaf86f54aa453695ea1ee1698 " &&
-       grep -rhoIE --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" "/api/[a-zA-Z0-9_-]+" frontend/src | grep -qvx "/api/health"; then
+       grep -rhoIE --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --include="*.svelte" --include="*.vue" "/api/[a-zA-Z0-9_-]+" frontend/src | grep -qvx "/api/health"; then
     echo DEFAULT_SCAFFOLD`;
 
 const HTTP_STATUS_MARKER = "__ATOMS_HTTP_STATUS__=";
@@ -124,7 +124,7 @@ export async function verifyStudioPreviewReadiness(
     }
     const source = await sandbox.commands.run(
       `bash -lc 'cd /home/user/app || exit 0
-  if grep -q ATOMS_TRANSIENT_SCAFFOLD_V1 frontend/src/App.tsx; then
+  if grep -q ATOMS_TRANSIENT_SCAFFOLD_V1 frontend/src/App.tsx frontend/src/render.js frontend/src/App.svelte frontend/src/App.vue frontend/src/app.component.ts 2>/dev/null; then
     echo DEFAULT_SCAFFOLD${options.waitForFirstApi ? FIRST_API_PENDING : ""}
   fi'`,
       { timeoutMs: 4_000, requestTimeoutMs: 8_000 }

@@ -45,10 +45,14 @@ it("does not wake a paused preview", async () => {
   await expect(sync()).rejects.toMatchObject({status:503});
   expect(m.connect).not.toHaveBeenCalled();
 });
-it("rejects a late upload after a VM change within one session", async () => {
-  m.resolve.mockResolvedValueOnce(runtime).mockResolvedValueOnce({ ...runtime, session: { ...session, sandboxId: "replacement" } });
-  await expect(sync()).rejects.toMatchObject({status:503});
+it.each([false, true])("rejects stale transfers before committing after a VM change (during dump=%s)", async duringDump => {
+  m.resolve.mockResolvedValueOnce(runtime);
+  if (duringDump) m.resolve.mockResolvedValueOnce(runtime);
+  m.resolve.mockResolvedValueOnce({ ...runtime, session: { ...session, sandboxId: "replacement" } });
+  await expect(sync()).rejects.toMatchObject({status:409, message:"Preview changed."});
+  expect(m.run).toHaveBeenCalledTimes(duringDump ? 1 : 0);
   expect(m.save).not.toHaveBeenCalled();
+  expect(m.release).toHaveBeenCalledOnce();
 });
 it("keeps the last good backup on a failed export", async () => {
   m.run.mockResolvedValue({exitCode:1});

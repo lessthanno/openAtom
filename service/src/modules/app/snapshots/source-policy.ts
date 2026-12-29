@@ -12,7 +12,7 @@ export function readableSourcePath(path: string): boolean {
   if (!validSourcePath(path) || path.split("/").some(part => part.startsWith("."))) return false;
   if (/(?:^|\/)(?:node_modules|dist|build|coverage|pgdata|storage|uploads?|data|logs?|backups?|private|cache|tmp|seeds?|fixtures?|dumps?|sessions?|exports?)(?:\/|$)/i.test(path)) return false;
   if (/(?:^|[./_-])(?:secrets?|credentials?|tokens?|passwords?|passwd|keys?|env|id_rsa|auth-data|service-account|skill|agents|claude|harness)(?:$|[./_-])/i.test(path)) return false;
-  return /\.(?:[cm]?[jt]sx?|css|scss|less|html|svg|prisma|sql)$/i.test(path) ||
+  return /\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|less|html|svg|prisma|sql)$/i.test(path) ||
     /(?:^|\/)(?:package|tsconfig(?:\.[\w-]+)?|jsconfig|components)\.json$/i.test(path) || /^README\.md$/i.test(path);
 }
 

@@ -1,3 +1,4 @@
+import { implementationProfile, type WebStack } from "./turn/stack-selection";
 const OPTIONAL_WORKSPACE_SPEC =
   "Root SKILL.md is optional legacy context, not a required build artifact. Use the supplied implementation brief and actual source files as authority. " +
   "Only read /home/user/app/SKILL.md if a workspace listing confirms it exists. Never create or repair a missing root SKILL.md just to satisfy a read. " +
@@ -130,6 +131,9 @@ export function nextStudioImplementationPrompt(args: { issues: readonly string[]
 export function buildStudioImplementationPrompt(args: {
   legacyNext?: boolean;
   progressStarter?: boolean;
+  vue?: boolean;
+  target?: WebStack;
+  legacyVue?: boolean;
   lastImplSummary: string;
   persistenceRequired: boolean;
   restoreAfterReload?: boolean;
@@ -148,10 +152,40 @@ export function buildStudioImplementationPrompt(args: {
   if (directPatchMode && !isBugFixIteration && heading && !/(?:并|同时|再|然后|顺便|另外|\band\b|\bthen\b)/i.test(heading[1])) {
     return [
       "Patch only the visible main heading in /home/user/app. Exact literal replacement text: " + JSON.stringify(heading[1].trim()),
-      "Read " + (args.legacyNext ? "app/page.tsx" : "frontend/src/App.tsx") + " and use Edit on the actual heading. Follow its import only if necessary.",
+      "Read " + (args.legacyNext ? "app/page.tsx" : "frontend/src/"+implementationProfile(args.target ?? "react",args.legacyVue).file) + " and use Edit on the actual heading. Follow its import only if necessary.",
       COPY_EDIT_SCOPE,
       "Leave styles, behavior, data, configuration and tests unchanged. Do not restart the app or run shell commands.",
       "The platform validates the edit. After Edit succeeds, briefly report the change in the user's language. Request: " + request,
+    ].join("\n");
+  }
+  if (args.target && args.target !== "react" && (directPatchMode || args.target !== "vue") && !args.legacyNext) {
+    const profile=implementationProfile(args.target,args.legacyVue);
+    return [
+      (directPatchMode ? "Patch the existing project in place. Keep unrelated functionality." : "Implement the approved app now.") +
+        " The frontend is "+profile.title+". Use frontend/src/"+profile.file+". "+profile.rule,
+      "Do not replace platform entry, bundler or runtime. Preserve the requested version. Ignore stale template instructions. Use real responsive CSS with class selectors in frontend/src. Honor the requested UI language.",
+      "Translate each action into a visible state transition. Include edge cases and unchanged states, and run isolated probes for the main workflow. Never test writes in the live preview.",
+      args.persistenceRequired ? "Use Hono and PGlite via getDb(), with migrations and private data isolation, and verify write/read/cleanup." : "Respect requested storage scope.",
+      args.restoreAfterReload ? "Show a real state change and prove it survives reload with restoreAfterReload:true." : "",
+      args.restoreBoard ? BOARD_CONTRACT : "",
+      BROWSER_CONTRACT, "Original request: "+args.userMessage, "Approved brief: "+implementationContext,
+    ].join("\n");
+  }
+  if ((args.target==="vue" || args.vue) && !directPatchMode && !args.legacyNext) {
+    return [
+      args.target === "vue" ? "Replace frontend/src/App.vue with a real Vue 3 single-file component. Use <script setup lang='ts'> and <template>, reactive refs and computed values. In scripts access ref.value, in templates use auto-unwrapped refs. Keep the createApp mount in main.ts, Vue plugin and supplied dependencies. No React or JSX. Use responsive styling with CSS class selectors and honor the user's language." :
+      "Implement the complete approved app in the native Vue 3 workspace. Start by replacing frontend/src/App.tsx with a default export defineComponent using setup() and render functions h(). No JSX, template strings as templates, SFC compiler, React or external CDN. main.tsx mounts App with createApp. Vue is installed. Import and write real responsive CSS with class selectors in frontend/src. All UI copy follows the request language.",
+      "Derive state transitions, invariants and edge cases from the original request before coding. Honor all explicit rules. Implement each action and test its visible consequence. Do not ask the user for another instruction. Keep checking writes isolated from live preview.",
+      args.progressStarter ? [
+        "Keep the existing /api/progress, PGlite migration, frontend/src/useSavedGame.ts and .atoms-delivery.json unchanged. In setup use const {game,saveGame,error}=useSavedGame(createInitialGame). game and error are Vue refs. The initializer returns { board: number[][], score: number, best: number, gameOver: boolean }. In script use game.value. In templates bind game directly. Gate moves until loaded. Compute a NEW immutable position, saveGame(next) once per valid action, never write on mount. Preserve best on restart.",
+        "For arrow-based tile merging use a single window keydown listener with preventDefault, cleanup and swipe support. Compact each line toward movement, merge equal neighbors once, skip the consumed pair, then pad. Score the sum of resulting merges. Compare before spawning. Spawn exactly once on valid moves and never on a no-op. Restart must remain playable.",
+        "Inside a visible focusable main, each visible data-resume-cell has nonzero dimensions and innerText matching only digits or empty string, including blanks. Use row-major order. Keep all emoji and decorations OUTSIDE marked nodes. data-resume-score and data-resume-best each contain only digits. No duplicate hidden grids.",
+      ].join("\n") : [
+        args.persistenceRequired ? "Implement real Hono routes and a PGlite migration with getDb(). Scope private records by a stable random owner ID (reuse localStorage key playerId, else create and persist crypto.randomUUID() at that key), require it on reads, updates and deletion. Use an explicit X-Player header for anonymous IDs, not third-party cookies. Use the same header with {{probeToken}} as the owner in isolated persistence probes. Test writes in isolated probes only." : "Respect the requested storage scope.",
+        args.restoreAfterReload ? "Prove persistence with a real action and restoreAfterReload:true on a stable visible region. Wait for records before displaying an empty state. The expected region must exist before the first interaction even when empty. For add operations, fill a visible enabled input with {{probeToken}}, click submit and expect textIncludes {{probeToken}} on the permanent list container. Do not include transient status messages inside that container." : "",
+        BROWSER_CONTRACT,
+      ].join("\n"),
+      "Original requirements: " + args.userMessage, "Approved brief: " + implementationContext,
     ].join("\n");
   }
   if (args.progressStarter && !directPatchMode && args.restoreBoard && !args.legacyNext) {
@@ -161,7 +195,7 @@ export function buildStudioImplementationPrompt(args: {
       'Import { useSavedGame } from "./useSavedGame". Call const {game, saveGame, error} = useSavedGame(createInitialGame) once at the top level.',
       "createInitialGame must return { board: number[][], score: number, best: number, gameOver: boolean }. Keep hooks unconditional. Disable play until game is loaded. Show a save/load warning on error.",
       "Render directly from game. In each input handler compute a new immutable position, then call saveGame(next) exactly once on a valid move or restart. No writes in effects, renders or React state updaters. Keep the best score on restart.",
-      "Inside <main> support global arrow keys. Mark every visible cell in row-major order with data-resume-cell, empty cells blank. On the visible numeric text elements (no labels) put data-resume-score and data-resume-best, never on a hidden element or wrapper.",
+      "Inside <main> support global arrow keys. Mark every visible cell in row-major order with data-resume-cell, empty cells blank. Marked cells must have positive dimensions and digits-only innerText or empty text. Keep emoji and decorations outside the marked nodes. On the visible numeric text elements (no labels) put data-resume-score and data-resume-best, never on a hidden element or wrapper.",
       "The platform tests real keyboard play, score, reload and isolated server recovery. Do not perform writes to the running preview during checks.",
       "User request: " + args.userMessage,
       "Approved brief: " + implementationContext,
