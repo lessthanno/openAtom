@@ -153,9 +153,12 @@ function observeProbeWrites(page, origin) {
 
 // Snapshot only the selected UI in the isolated probe. Never include values in evidence.
 // Keep each cell separate: two boards can have the same visible text in different positions.
-async function readProgress(page, selector) {
+async function readProgress(page, selector, initialToken) {
   if (!selector) throw new Error("restoreAfterReload needs a stable expect.selector");
   const target = page.locator(selector).first();
+  // A row named with this run's fresh token can first appear during the steps.
+  // Only its initial baseline may be absent. Later reads still require visibility.
+  if (initialToken && selector.includes(initialToken) && await target.count() === 0) return null;
   await target.waitFor({ state: "visible", timeout: 5000 });
   return target.evaluate(root => JSON.stringify([root, ...root.querySelectorAll("*")]
     .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden")
@@ -468,7 +471,7 @@ try {
   const needsProbes = editTasks || clearTasks || manifest?.persistence?.length || (gateMode !== "persistence-only" && (manifest?.interactions?.length || manifest?.downloads?.length));
   if (!needsProbes) await captureProjectCover(page, null).catch(() => {});
   if (needsProbes) {
-    const origin = await startProbeWorkspace(manifestPath);
+    const origin = await startProbeWorkspace(manifestPath, manifest?.progressContract === "cas-v1" || editTasks || clearTasks);
     if (editTasks || clearTasks) evidence.taskActions = await checkTaskActions(browser, origin, editTasks, clearTasks);
     await protectProbeOrigin(page, origin);
     await resetPage(page, origin);
@@ -484,11 +487,18 @@ try {
         const verifyProgress = probe?.restoreAfterReload === true;
         const selector = verifyProgress ? replaceToken(probe.expect?.selector, token) : undefined;
         const verifyBoard = verifyProgress && probe.restoreBoard === true;
-        const initial = verifyBoard ? await readBoard(page) : verifyProgress ? await readProgress(page, selector) : null;
+        const insertsToken = !verifyBoard && verifyProgress && Array.isArray(probe.steps) &&
+          probe.steps.some(step => step?.action === "fill" && typeof step.value === "string" && step.value.includes("{{probeToken}}"));
+        const initial = verifyBoard ? await readBoard(page) : verifyProgress ? await readProgress(page, selector, insertsToken ? token : undefined) : null;
         if (Array.isArray(probe?.steps) && probe.steps.length > 0) {
           for (const step of probe.steps) {
             await runInteractionStep(page, step, token);
-            if (verifyBoard) await waitForWrites();
+            if (verifyBoard) {
+              await waitForWrites();
+              // Saving and drawing are independent. Pace direction keys like a player
+              // so the next key does not land inside the previous move's transition.
+              if (step.action === "press" && /^Arrow(Up|Down|Left|Right)$/.test(step.value)) await delay(350);
+            }
           }
         } else {
           if (!probe?.selector) throw new Error("selector or non-empty steps are required");

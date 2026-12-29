@@ -7,6 +7,7 @@ export function taskProofArgs(actions?: TaskActions) {
 export function taskActionInstruction(actions?: TaskActions) {
   if (!taskProofArgs(actions)) return "";
   return [
+    "Use a stable random operation ID for each add and reuse it across a lost reply. Deduplicate per owner and operation on the server, never by title. Send only changed fields on edits. Reject stale edits with a conditional version check and show the current row on conflict. Do not silently overwrite a newer tab.",
     "Approved task actions must work in the visible UI and survive reload. Keep all other requested features and delivery probes.",
     "Expose these data-testid values on real controls: title (new title input), add (button), task-row (each row containing its visible title). New tasks must be addable by title alone using sensible defaults.",
     actions?.edit && "Support renaming a task in its task-row via edit (button), edit-title (input), save-edit (button). Replace the original title, do not duplicate the task.",
@@ -50,7 +51,8 @@ async function checkTaskActions(browser, origin, edit, clearCompleted) {
       await settle();
       await page.reload({waitUntil:"domcontentloaded",timeout:10000});
     };
-    await page.goto(origin, {waitUntil:"domcontentloaded",timeout:10000});
+    // The first task form may still be loading its saved rows on DOMContentLoaded.
+    await resetPage(page, origin);
     const before = token+"old", after = token+"new";
     if (edit) {
       try {
