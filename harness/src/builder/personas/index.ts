@@ -7,6 +7,7 @@
  */
 
 import type { AgentPersona } from "../../types";
+import type { StudioResponseLanguage } from "../../studio/response-language";
 import { CAPABILITY_MANIFESTS } from "../build-graph";
 import { PLANNER } from "./planner";
 import { DESIGNER } from "./designer";
@@ -18,6 +19,12 @@ export const PERSONA_REGISTRY: Record<string, AgentPersona> = {
 
 export function getPersona(key: string): AgentPersona | undefined {
   return PERSONA_REGISTRY[key];
+}
+
+/** Display labels are per turn. Never change the shared profile or its routing key. */
+export function localizePersona(persona: AgentPersona, language: StudioResponseLanguage): AgentPersona {
+  if (language === "English") return persona;
+  return { ...persona, role: persona.phase === "design" ? "设计" : "规划" };
 }
 
 /**

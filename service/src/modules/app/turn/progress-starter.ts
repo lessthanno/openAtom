@@ -2,7 +2,7 @@ import type { WorkspaceSnapshot } from "@atoms-demo/harness";
 
 // Seed the actual save path and its tests together, before the first model write.
 // There is no game logic or simulated result here. The UI must still pass a real reload.
-const migration = '  "002_player_progress": `CREATE TABLE IF NOT EXISTS player_progress (player TEXT PRIMARY KEY, revision BIGINT NOT NULL, state JSONB NOT NULL);`,\n';
+const migration = '  "002_player_progress": `CREATE TABLE IF NOT EXISTS player_progress (player TEXT PRIMARY KEY, revision BIGINT NOT NULL, state JSONB NOT NULL, stamp TEXT NOT NULL);`,\n';
 
 const api = `
   // A random per-browser capability, never a URL parameter or a shared default.
@@ -10,25 +10,34 @@ const api = `
   app.get("/api/progress", async c => {
     const id = player(c.req.header("X-Player"));
     if (!id) return c.json({ error: "Missing player" }, 400);
-    const { rows } = await (await getDb()).query("SELECT state, revision::text FROM player_progress WHERE player=$1", [id]);
+    const { rows } = await (await getDb()).query("SELECT state, revision::text, stamp FROM player_progress WHERE player=$1", [id]);
     c.header("Cache-Control", "no-store");
-    return c.json(rows[0] ?? { state: null, revision: "0" });
+    return c.json(rows[0] ?? { state: null, revision: "0", stamp: "" });
   });
   app.put("/api/progress", async c => {
     const id = player(c.req.header("X-Player"));
     const body = await c.req.json().catch(() => null);
     if (!id || !Number.isSafeInteger(body?.revision) || body.revision < 1 || !Array.isArray(body.state?.board) ||
+        typeof body.stamp !== "string" || !player(body.stamp) || typeof body.previous !== "string" ||
+        (body.revision === 1 ? body.previous !== "" : !player(body.previous)) || body.stamp === body.previous ||
         !Number.isSafeInteger(body.state.score) || !Number.isSafeInteger(body.state.best) ||
         body.state.score < 0 || body.state.best < body.state.score || typeof body.state.gameOver !== "boolean") {
       return c.json({ error: "Invalid save" }, 400);
     }
     const state = JSON.stringify(body.state);
     if (state.length > 32768) return c.json({ error: "Save too large" }, 413);
-    const { rows } = await (await getDb()).query(
-      "INSERT INTO player_progress VALUES ($1,$2,$3) ON CONFLICT (player) DO UPDATE SET state=EXCLUDED.state,revision=EXCLUDED.revision " +
-      "WHERE player_progress.revision < EXCLUDED.revision OR (player_progress.revision = EXCLUDED.revision AND player_progress.state = EXCLUDED.state) RETURNING revision",
-      [id, body.revision, state]);
-    return rows.length ? c.json({ saved: true }) : c.json({ error: "Stale save" }, 409);
+    // A revision number alone cannot distinguish two writers that both proposed N+1.
+    // The next save must descend from the exact position that actually committed.
+    const db = await getDb();
+    const args = [id, body.revision, state, body.stamp];
+    const result = body.revision === 1
+      ? await db.query("INSERT INTO player_progress (player,revision,state,stamp) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING revision", args)
+      : await db.query("UPDATE player_progress SET revision=$2,state=$3,stamp=$4 WHERE player=$1 AND revision=$2::bigint-1 AND stamp=$5 RETURNING revision", [...args, body.previous]);
+    // Retry after a lost acknowledgement is safe only for the same committed operation.
+    if (!result.rows.length && !(await db.query("SELECT 1 FROM player_progress WHERE player=$1 AND revision=$2 AND state=$3 AND stamp=$4", args)).rows.length) {
+      return c.json({ error: "Stale save" }, 409);
+    }
+    return c.json({ saved: true, revision: body.revision, stamp: body.stamp });
   });
   app.delete("/api/progress", async c => {
     const id = player(c.req.header("X-Player"));
@@ -38,103 +47,164 @@ const api = `
   });
 `;
 
-const write = `  async function write(id: string, body: string) {
-    const key = "pending:" + id;
-    try {
-      const res = await fetch("/api/progress", { method: "PUT", keepalive: true, body,
-        headers: { "Content-Type": "application/json", "X-Player": id } });
-      if (!res.ok) throw new Error("Save failed");
-      if (localStorage.getItem(key) === body) {
-        localStorage.removeItem(key);
-        setError(false);
-      }
-    } catch { if (localStorage.getItem(key) === body) setError(true); }
+const shared = `// @atoms-progress-cas-v1
+type Position = { board: number[][]; score: number; best: number; gameOver: boolean };
+type Version = { revision: number; stamp: string };
+type Save<T> = Version & { previous: string; state: T };
+
+function openSession<T extends Position>(
+  start: () => T, show: (position: T) => void, setError: (value: boolean) => void, setConflict: (value: boolean) => void,
+) {
+  let active = true, writing = false, locked = false, read = 0;
+  let player = "";
+  let current: T | null = null;
+  let committed: Version = { revision: 0, stamp: "" };
+  // Keep one immutable request in flight and only the latest position behind it.
+  const queue: Save<T>[] = [];
+  const prefix = () => "pending:" + player + ":";
+  function forget(item: Save<T>) {
+    try { localStorage.removeItem(prefix() + item.stamp); } catch { /* A confirmed or superseded operation cannot be replayed. */ }
   }
 
-`;
-const load = `    let active = true;
-    async function load() {
+  async function flush() {
+    if (!active || locked || writing || !queue.length) return;
+    writing = true;
+    try {
+      while (active && queue.length) {
+        const item = queue[0];
+        const response = await fetch("/api/progress", {
+          method: "PUT", keepalive: true, body: JSON.stringify(item),
+          headers: { "Content-Type": "application/json", "X-Player": player },
+        });
+        if (!active) return;
+        if (response.status === 409) {
+          // Never renumber an old branch to force it through. Only reload unlocks this tab.
+          locked = true;
+          queue.splice(0).forEach(forget);
+          setError(true);
+          setConflict(true);
+          await load();
+          return;
+        }
+        if (!response.ok) throw new Error("Save failed");
+        const ack = await response.json();
+        if (!active) return;
+        if (ack?.saved !== true || ack.stamp !== item.stamp || ack.revision !== item.revision) throw new Error("Unconfirmed save");
+        committed = item;
+        queue.shift();
+        forget(item);
+      }
+      if (active) setError(false);
+    } catch { if (active) setError(true); }
+    finally { writing = false; }
+  }
+
+  function recover() {
+    // An interrupted tab can resume only requests derived from the current server position.
+    const pending: Save<T>[] = [];
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix())) continue;
       try {
+        const item: Save<T> = JSON.parse(localStorage.getItem(key) || "null");
+        if (!item || key !== prefix() + item.stamp || !Number.isSafeInteger(item.revision) || !Array.isArray(item.state?.board)) continue;
+        if (item.revision <= committed.revision) forget(item);
+        else pending.push(item);
+      } catch { /* Ignore a malformed entry without replacing the server position. */ }
+    }
+    let base = committed;
+    while (queue.length < 2) {
+      const next = pending.find(item => item.previous === base.stamp && item.revision === base.revision + 1);
+      if (!next) break;
+      queue.push(next);
+      base = next;
+    }
+  }
+
+  async function load() {
+    const ticket = ++read;
+    try {
+      if (!player) {
         const id = localStorage.getItem("playerId") || crypto.randomUUID();
         localStorage.setItem("playerId", id);
-        const res = await fetch("/api/progress", { headers: { "X-Player": id }, cache: "no-store" });
-        if (!res.ok) throw new Error("Load failed");
-        const saved = await res.json();
-        if (!active) return;
-        const key = "pending:" + id;
-        const raw = localStorage.getItem(key);
-        const pending = raw && JSON.parse(raw);
-        const newer = pending && pending.revision > Number(saved.revision);
-        player.current = id;
-        version.current = Number(newer ? pending.revision : saved.revision);
-        setGame(newer ? pending.state : saved.state ?? initial.current());
-        if (newer) void write(id, raw!);
-        else if (raw) localStorage.removeItem(key);
-      } catch { if (active) setError(true); }
-    }
-    void load();
-    const retry = () => {
-      const id = player.current;
-      if (!id) return void load();
-      const body = localStorage.getItem("pending:" + id);
-      if (body) void write(id, body);
-    };
-    window.addEventListener("online", retry);
-`;
-const save = `    const state = { ...next, best: Math.max(game.best, next.best, next.score) };
-    const body = JSON.stringify({ revision: ++version.current, state });
-    try { localStorage.setItem("pending:" + player.current, body); }
-    catch { setError(true); return; }
+        player = id;
+      }
+      const res = await fetch("/api/progress", { headers: { "X-Player": player }, cache: "no-store" });
+      if (!res.ok) throw new Error("Load failed");
+      const saved = await res.json();
+      if (!active || ticket !== read) return;
+      const revision = Number(saved.revision);
+      if (!Number.isSafeInteger(revision) || revision < 0 || typeof saved.stamp !== "string" ||
+          (revision === 0 ? saved.state !== null || saved.stamp !== "" : !saved.stamp || !Array.isArray(saved.state?.board))) {
+        throw new Error("Invalid progress");
+      }
+      committed = { revision, stamp: saved.stamp };
+      if (!locked) recover();
+      const position: T = queue.at(-1)?.state ?? saved.state ?? start();
+      current = position;
+      show(position);
+      if (!locked) {
+        setError(false);
+        if (queue.length) void flush();
+      }
+    } catch { if (active && ticket === read) setError(true); }
+  }
+
+  function save(next: T) {
+    if (!active || locked || !current || next === current) return;
+    const state = { ...next, best: Math.max(current.best, next.best, next.score) };
+    const base = queue[0] ?? committed;
+    try {
+      const item = { revision: base.revision + 1, previous: base.stamp, stamp: crypto.randomUUID(), state };
+      localStorage.setItem(prefix() + item.stamp, JSON.stringify(item));
+      if (queue.length > 1) forget(queue.pop()!);
+      queue.push(item);
+    } catch { setError(true); return; }
+    current = state;
+    show(state);
+    void flush();
+  }
+
+  const retry = () => {
+    if (locked) return;
+    if (!current) void load();
+    else if (queue.length) void flush();
+  };
+  window.addEventListener("online", retry);
+  void load();
+  return { save, dispose() { active = false; window.removeEventListener("online", retry); } };
+}
 `;
 const vueClient = `import { onMounted, onUnmounted, shallowRef, ref } from "vue";
 
-type Position = { board: number[][]; score: number; best: number; gameOver: boolean };
-
+${shared}
 export function useSavedGame<T extends Position>(start: () => T) {
-  const position = shallowRef<T | null>(null);
-  const error = ref(false);
-  const setError = (value: boolean) => { error.value = value; };
-  const setGame = (value: T) => { position.value = value; };
-  const version = { current: 0 }, initial = { current: start }, player = { current: "" };
-${write}
-  let dispose = () => {};
+  const game = shallowRef<T | null>(null);
+  const error = ref(false), conflict = ref(false);
+  let session: ReturnType<typeof openSession<T>> | undefined;
   onMounted(() => {
-${load}    dispose = () => { active = false; window.removeEventListener("online", retry); };
+    session = openSession(start, value => { game.value = value; }, value => { error.value = value; }, value => { conflict.value = value; });
   });
-  onUnmounted(() => dispose());
-
-  function saveGame(next: T) {
-    const game = position.value;
-    if (!game || !player.current || next === game) return;
-${save}    setGame(state);
-    void write(player.current, body);
-  }
-  return { game: position, saveGame, error };
+  onUnmounted(() => session?.dispose());
+  return { game, error, conflict, saveGame: (next: T) => session?.save(next) };
 }
 `;
 
 const client = `import { useEffect, useRef, useState } from "react";
 
-type Position = { board: number[][]; score: number; best: number; gameOver: boolean };
-
+${shared}
 export function useSavedGame<T extends Position>(start: () => T) {
   const [game, setGame] = useState<T | null>(null);
   const [error, setError] = useState(false);
-  const version = useRef(0);
+  const [conflict, setConflict] = useState(false);
   const initial = useRef(start);
-  const player = useRef("");
-
-${write}  useEffect(() => {
-${load}    return () => { active = false; window.removeEventListener("online", retry); };
+  const session = useRef<ReturnType<typeof openSession<T>> | null>(null);
+  useEffect(() => {
+    const instance = openSession(initial.current, value => setGame(value), setError, setConflict);
+    session.current = instance;
+    return () => { instance.dispose(); session.current = null; };
   }, []);
-
-  function saveGame(next: T) {
-    if (!game || !player.current || next === game) return;
-${save}    setGame(state);
-    void write(player.current, body);
-  }
-
-  return { game, saveGame, error };
+  return { game, error, conflict, saveGame: (next: T) => session.current?.save(next) };
 }
 `;
 
@@ -142,6 +212,7 @@ const token = "{{probeToken}}";
 const request = { url: "/api/progress", headers: { "X-Player": token } };
 const manifest = {
   version: 1,
+  progressContract: "cas-v1",
   interactions: [{
     name: "Resume saved progress", restoreAfterReload: true, restoreBoard: true,
     steps: Array.from({ length: 8 }, (_, i) => ({
@@ -150,7 +221,7 @@ const manifest = {
     expect: { selector: "[data-resume-score]" },
   }],
   persistence: [{
-    write: { ...request, method: "PUT", body: { revision: 1, state: { board: [[2, 0], [0, 2]], score: 0, best: 0, gameOver: false, tag: token } } },
+    write: { ...request, method: "PUT", body: { revision: 1, previous: "", stamp: token + "_save", state: { board: [[2, 0], [0, 2]], score: 0, best: 0, gameOver: false, tag: token } } },
     read: request,
     cleanup: { ...request, method: "DELETE", body: { player: token } },
   }],

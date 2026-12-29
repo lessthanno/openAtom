@@ -27,7 +27,7 @@ export function requestTurnPlan(ctx: TurnContext, approvalOnly = false) {
         timeoutSeconds: 30 * 60,
         isCancellationRequested: () => isTurnCancellationRequested(runtimeSessionId, turnId),
       });
-      if (!response) throw new Error("Timed out waiting for a planning decision.");
+      if (!response) throw new Error(responseLanguage === "Chinese" ? "等待确认计划超时。" : "Timed out waiting for a planning decision.");
       const parsed = JSON.parse(response[1] ?? "{}") as { answers?: Record<string, string> };
       return parsed.answers ?? {};
     },

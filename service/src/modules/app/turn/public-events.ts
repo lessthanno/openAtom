@@ -39,9 +39,9 @@ export function sanitizeStudioPublicValue(value: unknown, depth = 0): unknown {
 }
 
 export function studioPublicControlMessage(code: string, language: StudioResponseLanguage): string {
-  if (code === "QUOTA_INSUFFICIENT") return "The model service is out of credit. Your saved work is preserved.";
-  if (code === "MODEL_PROVIDER_UNAVAILABLE") return "AI service is temporarily unavailable. Please retry.";
-  if (code === "STUDIO_RUNTIME_INTERRUPTED") return "The coding runtime ended before the task finished. Please retry.";
+  if (code === "QUOTA_INSUFFICIENT") return language === "Chinese" ? "模型服务额度不足，已保存的内容仍然保留。" : "The model service is out of credit. Your saved work is preserved.";
+  if (code === "MODEL_PROVIDER_UNAVAILABLE") return language === "Chinese" ? "AI 服务暂时不可用，请稍后重试。" : "AI service is temporarily unavailable. Please retry.";
+  if (code === "STUDIO_RUNTIME_INTERRUPTED") return language === "Chinese" ? "任务完成前，编程环境已停止运行。请重试。" : "The coding runtime ended before the task finished. Please retry.";
   return buildStudioFailureSummary(undefined, language);
 }
 
@@ -75,11 +75,11 @@ export function sanitizeStudioPublicEvent(data: Record<string, unknown>, languag
   if (next.type === "agent_tool" && next.tool === "cli.error") {
     next.meta = {
       reason: "execution_failed",
-      message: "This build step did not complete. Diagnostic details were retained in server logs.",
+      message: language === "Chinese" ? "此构建步骤未完成，诊断信息已保存在服务器日志中。" : "This build step did not complete. Diagnostic details were retained in server logs.",
     };
   }
   if (typeof data.toolError === "string" && data.toolError.trim()) {
-    next.toolError = "A build command did not complete. Diagnostic details were retained in server logs.";
+    next.toolError = language === "Chinese" ? "构建命令未完成，诊断信息已保存在服务器日志中。" : "A build command did not complete. Diagnostic details were retained in server logs.";
   }
   if (next.type === "turn_completed" && next.terminalStatus === "failed") {
     const classified = classifyStudioFailure(typeof data.error === "string" ? data.error : typeof data.summary === "string" ? data.summary : undefined);
@@ -95,4 +95,15 @@ export function sanitizeStudioPublicEvent(data: Record<string, unknown>, languag
     delete next.cause;
   }
   return next;
+}
+
+export function studioStopSummary(language: StudioResponseLanguage, readOnly = false): string {
+  if (readOnly) {
+    return language === "Chinese"
+      ? "本轮只读检查已停止。完整执行记录均已保留。"
+      : "This read-only check was stopped. The full activity history is preserved.";
+  }
+  return language === "Chinese"
+    ? "本轮执行已停止。完整执行记录和已保存的工作均已保留。"
+    : "This run was stopped. The full activity history and saved work are preserved.";
 }

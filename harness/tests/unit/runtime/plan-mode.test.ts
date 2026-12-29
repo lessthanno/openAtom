@@ -49,6 +49,38 @@ describe("planMode LLM-driven loop", () => {
     vi.useRealTimers();
   });
 
+  it("uses the current instruction for every decision round, including after an English choice value", async () => {
+    const create = vi
+      .fn<PlanModeLlmClient["create"]>()
+      .mockResolvedValueOnce(
+        mockMessage([
+          toolUseBlock("emit_decision", {
+            decision: { type: "choose", id: "style", prompt: "请选择样式", options: [{ value: "plain", label: "简洁" }], multi: false },
+          }),
+        ])
+      )
+      .mockResolvedValueOnce(mockMessage([toolUseBlock("finish", {})]));
+    const events = await collect(
+      planMode(
+        { ...baseReq, input: "Approved implementation brief", rawInput: "帮我做个英文网站" },
+        { llmClient: { create }, awaitAnswer: async () => "plain" }
+      )
+    );
+    expect(create).toHaveBeenCalledTimes(2);
+    for (const [request] of create.mock.calls) {
+      expect(request.system).toContain("Respond to the user in Chinese");
+      expect(request.system).toContain("prompt, placeholder, label");
+    }
+    expect(events[0]).toMatchObject({ type: "agent_decision", decision: { options: [{ value: "plain", label: "简洁" }] } });
+    expect(events[1]).toMatchObject({ type: "agent_done", summary: "计划已确认。" });
+  });
+
+  it("uses a localized safe planning error for a Chinese request", async () => {
+    const create = vi.fn().mockRejectedValue(new Error("internal connection error"));
+    const events = await collect(planMode({ ...baseReq, input: "继续" }, { llmClient: { create } }));
+    expect(events).toEqual([{ type: "error", message: "规划时未能收到模型回复，请稍后重试。" }]);
+  });
+
   it("does not start a model request when the turn is already cancelled", async () => {
     const create = vi.fn<PlanModeLlmClient["create"]>();
 

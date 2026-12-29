@@ -1,3 +1,4 @@
+import { studioStopSummary } from "./public-events";
 import { selectStack, stackNotice } from "./stack-selection";
 import { localStage } from "../local-stage";
 import { isConfirmedSandboxLoss } from "../studio-sandbox-recovery";
@@ -47,7 +48,7 @@ export async function openTurnWorkspace(ctx: TurnContext) {
   let cancellationEventSent = false;
   const emitCancelled = async (candidate?: Sandbox): Promise<void> => {
     terminalOutcome.status = "cancelled";
-    result.summary ??= "This run was stopped. The full activity history and saved work are preserved.";
+    result.summary ??= studioStopSummary(ctx.responseLanguage);
     if (allocation.pending && candidate) {
       await candidate.kill().catch(() => {});
     }
@@ -58,7 +59,7 @@ export async function openTurnWorkspace(ctx: TurnContext) {
       cancellationEventSent = true;
       send({
         phase: "cancelled",
-        message: "Build stopped.",
+        message: ctx.responseLanguage === "Chinese" ? "构建已停止。" : "Build stopped.",
         cancelled: true,
       });
     }
@@ -384,7 +385,7 @@ export async function openTurnWorkspace(ctx: TurnContext) {
       });
       if (inspectionResult.stopReason === "cancelled") {
         terminalOutcome.status = "cancelled";
-        result.summary = "This read-only inspection was stopped. The full activity history is preserved.";
+        result.summary = studioStopSummary(ctx.responseLanguage, true);
         send({
           phase: "cancelled",
           message: "Inspection stopped.",

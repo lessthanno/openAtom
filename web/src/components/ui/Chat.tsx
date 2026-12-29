@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 
 // ── StreamingCursor ──────────────────────────────────────
 // Inline blinking block — Claude/Grok-style "model is still typing" signal
@@ -30,6 +31,7 @@ export function StreamingCursor() {
 // ── MessageActions ───────────────────────────────────────
 
 export interface MessageActionsProps {
+  language?: StudioUiLanguage;
   onCopy?: () => void;
   onRegenerate?: () => void;
   onLike?: () => void;
@@ -41,7 +43,8 @@ export interface MessageActionsProps {
   liked?: boolean | null;
 }
 
-export function MessageActions({ onCopy, onRegenerate, onLike, onDislike, onEdit, extra, liked = null }: MessageActionsProps) {
+export function MessageActions({ onCopy, onRegenerate, onLike, onDislike, onEdit, extra, liked = null, language = "en" }: MessageActionsProps) {
+  const zh = language === "zh";
   const [copied, setCopied] = React.useState(false);
   const handleCopy = () => {
     onCopy?.();
@@ -51,7 +54,7 @@ export function MessageActions({ onCopy, onRegenerate, onLike, onDislike, onEdit
   return (
     <div className="mt-0.5 inline-flex items-center gap-0.5 p-0.5">
       {onCopy && (
-        <ActionBtn label={copied ? "Copied" : "Copy"} onClick={handleCopy}>
+        <ActionBtn label={zh ? copied ? "已复制" : "复制" : copied ? "Copied" : "Copy"} onClick={handleCopy}>
           {copied ? (
             "✓"
           ) : (
@@ -63,7 +66,7 @@ export function MessageActions({ onCopy, onRegenerate, onLike, onDislike, onEdit
         </ActionBtn>
       )}
       {onEdit && (
-        <ActionBtn label="Edit message" onClick={onEdit}>
+        <ActionBtn label={zh ? "编辑消息" : "Edit message"} onClick={onEdit}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 20h9" />
             <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
@@ -71,7 +74,7 @@ export function MessageActions({ onCopy, onRegenerate, onLike, onDislike, onEdit
         </ActionBtn>
       )}
       {onRegenerate && (
-        <ActionBtn label="Regenerate" onClick={onRegenerate}>
+        <ActionBtn label={zh ? "重新生成" : "Regenerate"} onClick={onRegenerate}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="23 4 23 10 17 10" />
             <polyline points="1 20 1 14 7 14" />
@@ -80,7 +83,7 @@ export function MessageActions({ onCopy, onRegenerate, onLike, onDislike, onEdit
         </ActionBtn>
       )}
       {onLike && (
-        <ActionBtn label="Helpful" onClick={onLike} active={liked === true}>
+        <ActionBtn label={zh ? "有帮助" : "Helpful"} onClick={onLike} active={liked === true}>
           <svg
             width="14"
             height="14"
@@ -96,7 +99,7 @@ export function MessageActions({ onCopy, onRegenerate, onLike, onDislike, onEdit
         </ActionBtn>
       )}
       {onDislike && (
-        <ActionBtn label="Not helpful" onClick={onDislike} active={liked === false}>
+        <ActionBtn label={zh ? "没有帮助" : "Not helpful"} onClick={onDislike} active={liked === false}>
           <svg
             width="14"
             height="14"

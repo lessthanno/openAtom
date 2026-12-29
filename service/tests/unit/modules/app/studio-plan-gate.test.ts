@@ -32,14 +32,14 @@ describe("studio plan gate", () => {
       .fn()
       .mockResolvedValueOnce(
         JSON.stringify({
-          intro: "Confirm the scope first.",
+          intro: "先确认一下功能范围。",
           questions: [
-            { id: "scope", q: "How complete should this be?", type: "choice", options: ["Core", "Standard"] },
-            { id: "audience", q: "Who is this for?", type: "text" },
+            { id: "scope", q: "第一版做到什么程度？", type: "choice", options: ["基础版", "标准版"] },
+            { id: "audience", q: "给谁使用？", type: "text" },
           ],
         })
       )
-      .mockResolvedValueOnce(JSON.stringify({ summary: "Build a standard todo app.", brief: "Implement creating and completing todos." }));
+      .mockResolvedValueOnce(JSON.stringify({ summary: "制作日常待办应用。", brief: "支持新增待办和勾选完成。" }));
 
     const result = await runStudioPlanGate({
       message: "做一个待办",
@@ -70,11 +70,13 @@ describe("studio plan gate", () => {
     expect(generate.mock.calls[1][0].system).toContain("per-user storage on the server");
     expect(waits).toEqual(["req_1", "req_2"]);
     expect(result.skipped).toBe(true);
-    expect(result.brief).toContain("todo");
+    expect(result.brief).toContain("新增待办");
+    expect(result.answers).toEqual({ scope: "基础版", audience: "使用默认设置" });
+    expect(result.clarifications).toContain("已跳过问卷");
     expect(events.some((event) => event.type === "agent_question")).toBe(true);
     expect(events.some((event) => event.type === "plan" && (event.plan as { status?: string }).status === "awaiting_approval")).toBe(true);
     expect(events.some((event) => event.type === "agent_speak" && String(event.content).includes("@Alex"))).toBe(true);
-    expect(events.some((event) => event.type === "agent_speak" && String(event.content).includes("Implement creating"))).toBe(false);
+    expect(events.some((event) => event.type === "agent_speak" && String(event.content).includes("新增待办"))).toBe(false);
   });
 });
 

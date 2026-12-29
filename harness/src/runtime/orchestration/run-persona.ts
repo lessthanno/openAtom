@@ -1,4 +1,5 @@
 import { ClaudeCliError, type RunEvent } from "../../llm/claude-cli";
+import type { StudioResponseLanguage } from "../../studio/response-language";
 import type { AgentPersona, OrchestratorEvent } from "../../types";
 import { query, type AgentRuntimeState, type AgentRuntimeRunner, type AgentRuntimeQueryResult } from "../runtime";
 import { type ImageAttachmentInput } from "./orchestration-context";
@@ -15,22 +16,26 @@ interface PersonaRunResult {
 // Helpers
 // ────────────────────────────────────────────────────────────
 
-export function userFacingCliError(err: ClaudeCliError): string {
+export function userFacingCliError(err: ClaudeCliError, language: StudioResponseLanguage): string {
+  const zh = language === "Chinese";
   switch (err.reason) {
     case "auth":
-      return "openAtom couldn't connect to the AI service. Retry this instruction in a moment.";
+      return zh ? "openAtom 无法连接到 AI 服务，请稍后重试。" : "openAtom couldn't connect to the AI service. Retry this instruction in a moment.";
     case "quota":
-      return "The AI service is temporarily busy. Retry this instruction in a moment.";
+      return zh ? "AI 服务暂时繁忙，请稍后重试。" : "The AI service is temporarily busy. Retry this instruction in a moment.";
     case "cli_missing":
-      return "openAtom's build service is temporarily unavailable. Retry this instruction in a moment.";
+      return zh ? "openAtom 构建服务暂时不可用，请稍后重试。" : "openAtom's build service is temporarily unavailable. Retry this instruction in a moment.";
     default:
-      return "openAtom couldn't complete this model request. Your conversation is safe; retry this instruction.";
+      return zh
+        ? "模型未能完成本次请求。对话已保留，请重试。"
+        : "openAtom couldn't complete this model request. Your conversation is safe; retry this instruction.";
   }
 }
 
 export async function* runPersona(
   persona: AgentPersona,
   userMessage: string,
+  rawInput: string,
   mission: string,
   runner: AgentRuntimeRunner,
   state: AgentRuntimeState,
@@ -42,6 +47,7 @@ export async function* runPersona(
   try {
     const runtimeQuery = query({
       userMessage,
+      rawInput,
       systemPrompt: persona.systemPrompt,
       ...(allowedFetchUrls.length > 0 ? { allowedFetchUrls } : {}),
       ...(Array.isArray(imageAttachments) && imageAttachments.length > 0 ? { imageAttachments } : {}),
@@ -66,13 +72,9 @@ export async function* runPersona(
       }
       const event = step.value as RunEvent;
       if (event.kind === "boot") {
-        yield {
-          type: "agent_tool",
-          agentKey: persona.key,
-          tool: "cli.boot",
-          state: "running",
-          meta: { text: event.text },
-        };
+        // Provider boot text can include untranslated internal status or stderr.
+        // The orchestrator already emits a design-requested milestone.
+        continue;
       } else if (event.kind === "thinking") {
         // Never publish provider reasoning. Public progress is emitted only
         // from verified lifecycle boundaries in the orchestrator.

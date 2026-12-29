@@ -1,3 +1,4 @@
+import type { BuildQuotaReservation } from "@/modules/quota/build-quota.service";
 import type { BuildAppDto } from "../dto";
 import type { PrismaService } from "@/infra/prisma/prisma.service";
 import { type AppRuntimeEnv, type SseSend } from "@/lib/app-runtime";
@@ -30,6 +31,8 @@ export interface TurnServices {
   builderAnswerKey: (sessionId: string, requestId: string) => string;
 }
 export type TurnRequest = {
+  /** Server-owned, bound to this one turn. Never read this from a request body. */
+  reservation?: BuildQuotaReservation | null;
   runtimeSessionId: string;
   turnId: string;
   session: SessionRecord | null;

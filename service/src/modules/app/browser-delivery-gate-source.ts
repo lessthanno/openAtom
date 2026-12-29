@@ -87,6 +87,10 @@ function readManifest() {
   try {
     const bytes = readFileSync(manifestPath);
     const manifest = JSON.parse(bytes.toString("utf8"));
+    const hook = path.join(path.dirname(manifestPath), "frontend/src/useSavedGame.ts");
+    if (existsSync(hook) && readFileSync(hook, "utf8").includes("@atoms-progress-cas-v1") && manifest?.progressContract !== "cas-v1") {
+      throw new Error("Keep the supplied progressContract cas-v1 and its board verification.");
+    }
     if (previous) {
       const digest = createRequire(import.meta.url)("node:crypto").createHash("sha256").update(bytes).digest("hex");
       verifiedContract = process.argv.includes("--verified-contract=" + digest);
@@ -213,6 +217,78 @@ async function verifyBoardReadback(page, origin, expected) {
     }
   } finally {
     await reader.close();
+  }
+}
+
+// A disposable client on the isolated probe origin. Expected network failures
+// must never be injected in the preview, or hidden from the regular checks.
+async function verifyProgressRecovery(browser, origin, token, source) {
+  const player = await source.evaluate(() => localStorage.getItem("playerId"));
+  const original = await requestJson(source, { url: "/api/progress", headers: { "X-Player": player } });
+  if (!original.ok || !original.data?.state?.board) throw new Error("Missing persisted position for the progress conflict probe.");
+  const state = original.data.state;
+  const client = await browser.newContext({
+    serviceWorkers: "block",
+    storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: "playerId", value: token }] }] },
+  });
+  try {
+    const tab = await client.newPage();
+    const settle = observeProbeWrites(tab, origin);
+    let offline = true, failed = 0, reads = 0;
+    const writes = [];
+    await tab.route("**/*", route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === "/api/progress" && req.method() === "GET" && offline) {
+        failed++;
+        return route.abort("internetdisconnected");
+      }
+      return route.continue();
+    });
+    tab.on("response", response => {
+      if (new URL(response.url()).pathname !== "/api/progress") return;
+      if (response.request().method() === "GET" && response.ok()) reads++;
+      if (response.request().method() === "PUT") writes.push(response.status());
+    });
+    await tab.goto(origin, { waitUntil: "domcontentloaded", timeout: 30000 });
+    const warning = tab.locator("[data-progress-error]").first();
+    await warning.waitFor({ state: "visible", timeout: 5000 }).catch(() => {
+      throw new Error("Show [data-progress-error] when the first save read fails, even before game loads.");
+    });
+    offline = false;
+    await tab.evaluate(() => window.dispatchEvent(new Event("online")));
+    await warning.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {
+      throw new Error("Clear the stale save warning after a successful online read.");
+    });
+    if (!failed || !reads || writes.length) throw new Error("Recover progress on online without writing an initial board.");
+    await readBoard(tab);
+
+    // A second writer wins revision 1. A stale tab must stop on 409, including
+    // later key presses and online events. The existing isolated data is never touched.
+    const req = { url: "/api/progress", headers: { "X-Player": token } };
+    const body = { revision: 1, previous: "", stamp: token + "_winner", state };
+    const winner = await requestJson(tab, { ...req, method: "PUT", body });
+    if (!winner.ok || !winner.data?.saved) throw new Error("Could not store a concurrent progress save.");
+    writes.length = 0;
+    for (const key of ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"]) {
+      await tab.locator("main").first().press(key, { timeout: 5000 });
+      await settle();
+    }
+    await tab.evaluate(() => window.dispatchEvent(new Event("online")));
+    await settle();
+    if (writes.length !== 1 || writes[0] !== 409 || !await warning.isVisible()) {
+      throw new Error("After a conflicting save, show [data-progress-error] and block further writes until refresh.");
+    }
+    const stale = await requestJson(tab, { ...req, method: "PUT", body: {
+      revision: 2, previous: token + "_loser", stamp: token + "_next", state: { ...state, best: state.best + 4 },
+    } });
+    const saved = await requestJson(tab, req);
+    if (stale.status !== 409 || !saved.ok || saved.data?.stamp !== body.stamp || Number(saved.data?.revision) !== 1 ||
+        JSON.stringify(saved.data?.state) !== JSON.stringify(state)) {
+      throw new Error("Use the exact acknowledged progress version. Renumbering a stale branch must never overwrite another tab.");
+    }
+  } finally {
+    await client.close();
   }
 }
 
@@ -433,6 +509,10 @@ try {
           if (verifyBoard) {
             if (JSON.stringify(await readBoard(page)) !== JSON.stringify(changed)) throw new Error("Board or scores reset on reload.");
             await verifyBoardReadback(page, origin, changed);
+            if (manifest.progressContract === "cas-v1") {
+              await verifyProgressRecovery(browser, origin, token, page);
+              result.verifiedProgressRecovery = true;
+            }
             result.restoredBoard = true;
           } else if (await readProgress(page, selector) !== changed) {
             throw new Error("Visible progress reset after reload. Restore stored state before writing defaults.");

@@ -50,6 +50,10 @@ export interface BuildQuotaReservation {
   /** The turn was accepted: keep the daily count and hold the slot until release(). */
   commit(): void;
   readonly committed: boolean;
+  /** The worker must claim the dispatch before doing model or workspace work. */
+  started(): Promise<void>;
+  /** A failed turn with no delivery returns the original charge exactly once. */
+  fail(): Promise<void>;
   /** The turn never started: give back both the daily count and the slot. */
   refund(): Promise<void>;
   /** Release the slot. Only a committed turn retains its daily charge. */
@@ -99,13 +103,14 @@ export class BuildQuotaService {
     let retries = 0;
     let committed = false;
     let closing = false;
+    let failed = false;
     let settling: Promise<void> | undefined;
     const settleRedis = async (): Promise<void> => {
       for (let attempt = 0; attempt < 3; attempt++) {
         let timer: NodeJS.Timeout | undefined;
         try {
           await Promise.race([
-            this.redis.eval(SETTLE_SCRIPT, 4, ...keys, slot, committed ? "0" : "1", DAY_KEY_TTL_SECONDS),
+            this.redis.eval(SETTLE_SCRIPT, 4, ...keys, slot, committed && !failed ? "0" : "1", DAY_KEY_TTL_SECONDS),
             new Promise<never>((_, reject) => {
               timer = setTimeout(() => reject(new Error("Quota settlement timed out")), 500);
             }),
@@ -162,6 +167,14 @@ export class BuildQuotaService {
       },
       get committed() {
         return committed;
+      },
+      started: async () => {
+        if (!committed || closing) throw new Error("Build reservation expired.");
+      },
+      fail: () => {
+        // Hold the first terminal decision across delayed Lua replies and retry timers.
+        if (!closing) failed = true;
+        return settle();
       },
       refund: () => (committed ? Promise.resolve() : settle()),
       release: settle,

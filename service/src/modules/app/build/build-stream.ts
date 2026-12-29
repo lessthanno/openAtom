@@ -104,7 +104,8 @@ export function openStream(
       return;
     }
 
-    if (sess || !log?.currentTurn?.active) {
+    // With no sandbox yet only the verified project's pending turn can be replayed.
+    if (sess || !runtime.buildSessionId || !log?.currentTurn?.active) {
       try {
         await resources.refs.assertRuntimeOwner(actor, runtimeSessionId, sess);
       } catch {

@@ -173,7 +173,7 @@ export type { StudioActivityWorkGroup } from "./activity/group-tools";
 export type { StudioActivityGroup } from "./activity/group-tools";
 export { isStudioBackgroundPersistProgress } from "./activity/group-tools";
 export { isStudioBackgroundPersistActivity } from "./activity/group-tools";
-export function projectStudioActivityTimeline(events: StudioActivityEvent[]) {
-  return groupPublicActivity(withoutStudioLivePhaseActivity(events), visibleProgress);
+export function projectStudioActivityTimeline(events: StudioActivityEvent[], language: StudioUiLanguage = "en") {
+  return groupPublicActivity(withoutStudioLivePhaseActivity(events), visibleProgress, language);
 }
 export { summarizeStudioToolGroup } from "./activity/group-tools";

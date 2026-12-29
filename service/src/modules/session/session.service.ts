@@ -223,27 +223,33 @@ export class SessionService {
     // time, so `publishedAgent` is the canonical join. Phase-2 backfill seeded
     // historical rows. Falls back to a one-shot Agent lookup for legacy data
     // that never made it through either path (no BuildSession-main-line link).
-    const publishedAgent = "publishedAgent" in session ? (session as { publishedAgent: unknown }).publishedAgent : null;
-    const agent = publishedAgent ? publishedAgent : session.builtAgentId ? await this.repo.findAgentById(session.builtAgentId) : null;
+    const publishedAgent = byId?.publishedAgent?.creatorId === user.id ? byId.publishedAgent : null;
+    const agent = publishedAgent ?? (session.builtAgentId ? await this.repo.findAgentById(session.builtAgentId, user.id) : null);
     const normalizedAgent = agent
       ? {
           ...(agent as Record<string, unknown>),
           deployedUrl: rewriteFlyDevUrl((agent as { deployedUrl?: string | null }).deployedUrl ?? null, null, process.env.FLY_PUBLIC_APPS_DOMAIN),
         }
       : null;
-    const runtimeSessionId = typeof session.runtimeSessionId === "string" && session.runtimeSessionId.trim() ? session.runtimeSessionId.trim() : null;
+    const runtimeSessionId = session.buildType === "app" ? session.runtimeSessionId?.trim() || null : null;
     const [runtimeSession, turnStatus] = runtimeSessionId
       ? await Promise.all([getRuntimeSession(runtimeSessionId), getTurnStatusEnvelope(runtimeSessionId).catch(() => null)])
       : [null, null];
+    if (runtimeSession && ((runtimeSession.userId && runtimeSession.userId !== user.id) ||
+      (runtimeSession.buildSessionId && runtimeSession.buildSessionId !== session.id))) {
+      throw new ForbiddenException();
+    }
     // A completed app build can have a durable AppSnapshot even when Agent
     // metadata was never published. Preview recovery is BuildSession-driven,
     // so expose that fact instead of forcing the web client to infer it from
     // builtAgentId or an expired runtime id.
-    const hasRestorableSnapshot = session.buildType === "app" ? await this.repo.hasRestorableAppSource(session.id, session.builtAgentId) : false;
+    const hasRestorableSnapshot = session.buildType === "app" ? await this.repo.hasRestorableAppSource(session.id, agent?.id) : false;
 
     return {
       session: {
         ...session,
+        publishedAgent,
+        runtimeSessionId,
         history: await recoverVerifiedTurns(session.history, (ids) => this.repo.deliveredTurns(session.id, ids)),
         agent: normalizedAgent,
         ...(session.buildType === "app" && normalizedAgent ? { builtAgentUrl: normalizedAgent.deployedUrl } : {}),
@@ -276,7 +282,6 @@ export class SessionService {
     }
   ) {
     const buildType: "agent" | "app" = body.buildType === "agent" ? "agent" : "app";
-    const runtimeSessionId = typeof body.runtimeSessionId === "string" && body.runtimeSessionId.trim() ? body.runtimeSessionId.trim() : null;
     const runtimeState = compactRuntimeStateForSave(body.runtimeState && typeof body.runtimeState === "object" ? body.runtimeState : null);
     const history = normalizeHistoryForSave(body.history);
     const builtAgent = normalizeBuiltAgentForSave(body.builtAgent);
@@ -287,12 +292,8 @@ export class SessionService {
     // Without this, a page-reload before chat state rehydrated would write
     // 5× null and orphan the AppSnapshot/Agent already produced by build.
     const existing = await this.repo.findById(sid);
-    const existingRuntimeSessionId =
-      existing && existing.userId === user.id && typeof existing.runtimeSessionId === "string" ? existing.runtimeSessionId.trim() || null : null;
-    // Page-hide / refresh flushes can run before React state has observed the
-    // X-Session-Id response. Those PUTs must not erase the durable pointer to
-    // the still-running E2B runtime; explicit close/delete uses app APIs.
-    const stickyRuntimeSessionId = runtimeSessionId ?? existingRuntimeSessionId;
+    if (existing && existing.userId !== user.id) throw new ForbiddenException();
+    if (!existing) this.normalizeRequestedSid(sid);
     let stickyBuiltAgent = builtAgent ?? null;
     if (!stickyBuiltAgent) {
       if (existing && existing.userId === user.id && existing.builtAgentId) {
@@ -306,7 +307,7 @@ export class SessionService {
       }
     }
     if (stickyBuiltAgent && existing && existing.userId === user.id) {
-      const rawAgentPublishedUrl = extractPublishedAgentUrl("publishedAgent" in existing ? existing.publishedAgent : null);
+      const rawAgentPublishedUrl = extractPublishedAgentUrl(existing.publishedAgent?.creatorId === user.id ? existing.publishedAgent : null);
       const existingPublishedUrl = isStablePublishedUrl(existing.builtAgentUrl ?? "") ? (existing.builtAgentUrl ?? "") : "";
       const agentPublishedUrl = isStablePublishedUrl(rawAgentPublishedUrl) ? rawAgentPublishedUrl : "";
       const durablePublishedUrl = agentPublishedUrl || existingPublishedUrl;
@@ -346,9 +347,7 @@ export class SessionService {
           buildType,
           history: history as unknown,
           title,
-          // App runtime ownership belongs to build/restore. Even writing back the
-          // previously read value could undo a concurrent restore.
-          ...(buildType === "app" || existing?.buildType === "app" ? {} : { runtimeSessionId: stickyRuntimeSessionId }),
+          // Runtime ownership belongs to build/restore, never to an editor PUT.
           runtimeState,
           builtAgentId: stickyBuiltAgent?.id ?? null,
           builtAgentSlug: stickyBuiltAgent?.slug ?? null,
@@ -392,7 +391,7 @@ export class SessionService {
         message: "Forbidden",
       });
     }
-    await this.repo.delete(sid);
+    await this.repo.delete(sid, user.id);
     return { ok: true };
   }
 

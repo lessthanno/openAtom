@@ -13,6 +13,7 @@ import type {
   StudioPlanEvent,
 } from "./events/studio-events";
 import type { StudioBuildCheckpoint } from "./runtime/studio-build-runtime";
+import type { StudioResponseLanguage } from "./studio/response-language";
 
 export interface Message {
   role: "user" | "assistant" | "system";
@@ -109,6 +110,10 @@ export interface OrchestratorAttachment {
 
 export interface OrchestratorRequest {
   input: string;
+  /** Original instruction without generated context. Defaults to input for standalone callers. */
+  rawInput?: string;
+  /** Language resolved before the service adds briefs, diagnostics or implementation instructions. */
+  responseLanguage?: StudioResponseLanguage;
   buildType: "agent" | "app";
   hasGithubUrl: boolean;
   /**

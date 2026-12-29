@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { STUDIO_CAPABILITY_IDS } from "./build-graph";
+import { resolveStudioResponseLanguage, type StudioResponseLanguage } from "../studio/response-language";
 
 /**
  * The canonical capability keys — literal type so the schema validates
@@ -161,20 +162,24 @@ export function fallbackPlan(
   input: string,
   productType: "agent" | "web",
   // Kept for signature stability; researcher persona retired in C2b.
-  _hasGithubUrl: boolean
+  _hasGithubUrl: boolean,
+  language: StudioResponseLanguage = resolveStudioResponseLanguage(input)
 ): BuildPlan {
-  const roster: RosterStep[] = [{ personaKey: "planner", mission: "Decide the build shape" }];
+  const zh = language === "Chinese";
+  const roster: RosterStep[] = [{ personaKey: "planner", mission: zh ? "确定实现方案" : "Decide the build shape" }];
   if (productType === "web") {
-    roster.push({ personaKey: "designer", mission: "Set visual direction" });
+    roster.push({ personaKey: "designer", mission: zh ? "确定界面风格" : "Set visual direction" });
   }
   return {
-    intent: input.slice(0, 200),
+    intent: input.trim().slice(0, 200) || (zh ? "继续当前任务" : "Continue the current task"),
     productType,
     changeMode: "create",
     roster,
     constraints: [],
-    acceptanceCriteria: ["Implement the requested behavior without unrelated changes", "Run the applicable build and verification checks"],
+    acceptanceCriteria: zh
+      ? ["实现本次要求的功能，保留其他行为", "运行适用的构建和验证检查"]
+      : ["Implement the requested behavior without unrelated changes", "Run the applicable build and verification checks"],
     riskFlags: [],
-    rationale: "Using the minimum internal execution path because planning output was unavailable.",
+    rationale: zh ? "未能获取完整计划，将按基本步骤继续。" : "Using the minimum internal execution path because planning output was unavailable.",
   };
 }

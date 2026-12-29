@@ -14,12 +14,12 @@ describe("studioLivePhase", () => {
     const stages = ["connecting-sandbox", "creating-sandbox", "restoring-source", "installing-deps", "starting-preview", "loading-preview"];
     const copies = stages.map((code) => studioPreviewLoadingCopy("raw shell output", "zh", "environment", code).detail);
     expect(copies).toEqual([
-      "Connecting to sandbox…",
-      "Starting sandbox…",
-      "Restoring files and dependencies…",
-      "Installing dependencies…",
-      "Starting preview server…",
-      "Loading page…",
+      "正在连接沙箱…",
+      "正在启动沙箱…",
+      "正在恢复文件和依赖…",
+      "正在安装依赖…",
+      "正在启动预览服务…",
+      "正在加载页面…",
     ]);
     expect(studioPreviewLoadingCopy("private narration", "en", "files", "agent_thinking").detail).toBe("Waiting for the first page…");
     expect(studioPreviewLoadingCopy("private narration", "en", "environment", "__proto__").detail).toBe("Preparing environment…");
@@ -27,18 +27,18 @@ describe("studioLivePhase", () => {
   it("never presents model thinking as preview environment progress", () => {
     for (const phase of [undefined, "", "Thinking…", "Working…", "Calling Atoms team…"]) {
       expect(studioPreviewLoadingCopy(phase, "en").detail).toBe("Loading preview…");
-      expect(studioPreviewLoadingCopy(phase, "zh").detail).toBe("Loading preview…");
+      expect(studioPreviewLoadingCopy(phase, "zh").detail).toBe("正在加载预览…");
       expect(studioPreviewLoadingCopy(phase, "en", "environment").detail).toBe("Preparing environment…");
-      expect(studioPreviewLoadingCopy(phase, "zh", "files").detail).toBe("Waiting for the first page…");
+      expect(studioPreviewLoadingCopy(phase, "zh", "files").detail).toBe("正在等待首页生成…");
     }
-    expect(studioPreviewLoadingCopy("Booting sandbox…", "zh", "environment").detail).toBe("Preparing environment…");
+    expect(studioPreviewLoadingCopy("Booting sandbox…", "zh", "environment").detail).toBe("正在准备环境…");
     expect(studioPreviewLoadingCopy("Writing app/page.tsx…", "en", "files").detail).toBe("Waiting for the first page…");
   });
   it("keeps right-side status stable across narration and individual file events", () => {
     for (const phase of ["Thinking…", "Writing app/page.tsx…", "Updated app/page.tsx", "I will build the price display first."]) {
-      expect(studioPreviewLoadingCopy(phase, "zh", "files")).toEqual({ title: "Waiting for the first page…", detail: "Waiting for the first page…" });
+      expect(studioPreviewLoadingCopy(phase, "zh", "files")).toEqual({ title: "正在等待首页生成…", detail: "正在等待首页生成…" });
     }
-    expect(studioPreviewLoadingCopy("Starting preview…", "zh", "files").detail).toBe("Loading preview…");
+    expect(studioPreviewLoadingCopy("Starting preview…", "zh", "files").detail).toBe("正在加载预览…");
   });
   it("updates real file activity without overwriting environment boot", () => {
     expect(studioFileActivityPhase("Thinking…", "app/page.tsx", "pending")).toBe("Writing app/page.tsx…");
@@ -56,15 +56,15 @@ describe("studioLivePhase", () => {
   });
   it("keeps preview boot copy instead of collapsing it to Thinking", () => {
     expect(parseStudioLivePhase("Starting Next.js dev server", "en", false).text).toBe("Starting preview…");
-    expect(parseStudioLivePhase("Starting preview…", "zh", false).text).toBe("Starting preview…");
+    expect(parseStudioLivePhase("Starting preview…", "zh", false).text).toBe("正在启动预览…");
     expect(isStudioRuntimeBootPhase("Starting preview…")).toBe(true);
     expect(isStudioRuntimeBootPhase("Thinking…")).toBe(false);
   });
 
   it("uses the same boot sentence on the Preview overlay", () => {
     expect(studioPreviewLoadingCopy("Starting preview…", "zh")).toEqual({
-      title: "Loading preview…",
-      detail: "Loading preview…",
+      title: "正在加载预览…",
+      detail: "正在加载预览…",
     });
   });
 

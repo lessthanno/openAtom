@@ -33,7 +33,7 @@ describe("buildImplCompletionSummary", () => {
       "Chinese"
     );
 
-    expect(summary).toContain("The requested changes are complete");
+    expect(summary).toContain("已更新");
     expect(summary).toContain("`app/page.tsx`");
     expect(summary).toContain("`components/Panel.tsx`");
   });

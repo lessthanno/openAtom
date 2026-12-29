@@ -224,6 +224,8 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
           ? planMode(
               {
                 input: orchestrateInput,
+                rawInput: params.message,
+                responseLanguage: ctx.responseLanguage,
                 buildType: "app",
                 hasGithubUrl: false,
               },
@@ -232,6 +234,8 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
           : orchestrate(
               {
                 input: orchestrateInput,
+                rawInput: params.message,
+                responseLanguage: ctx.responseLanguage,
                 buildType: "app",
                 hasGithubUrl: false,
                 // Signal iteration mode to Planner + Engineer when a SKILL.md

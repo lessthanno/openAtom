@@ -6,6 +6,7 @@
 // Plan-driven internal capability orchestrator.
 export { orchestrate, type AskUser, type OrchestratorOptions } from "./runtime/orchestrator";
 export { planMode } from "./runtime/plan-mode";
+export { resolveStudioResponseLanguage, studioLanguageDirective, type StudioResponseLanguage } from "./studio/response-language";
 export { runClaudeSdk } from "./llm/claude-sdk";
 export {
   generateStudioModelMessage,

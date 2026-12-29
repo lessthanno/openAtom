@@ -100,6 +100,7 @@ export class SessionRepository {
       include: {
         publishedAgent: {
           select: {
+            creatorId: true,
             id: true,
             sid: true,
             slug: true,
@@ -112,9 +113,9 @@ export class SessionRepository {
     });
   }
 
-  findAgentById(idOrSid: string) {
+  findAgentById(idOrSid: string, userId: string) {
     return this.prisma.agent.findFirst({
-      where: { OR: [{ id: idOrSid }, { sid: idOrSid }] },
+      where: { creatorId: userId, OR: [{ id: idOrSid }, { sid: idOrSid }] },
       select: {
         id: true,
         sid: true,
@@ -128,7 +129,7 @@ export class SessionRepository {
 
   findByRuntimeSessionId(runtimeSessionId: string, userId: string) {
     return this.prisma.buildSession.findFirst({
-      where: { runtimeSessionId, userId },
+      where: { runtimeSessionId, userId, buildType: "app" },
       orderBy: { updatedAt: "desc" },
     });
   }
@@ -203,7 +204,7 @@ export class SessionRepository {
       data: { ...(data as any), historyRevision: { increment: 1 } },
     });
     if (updateResult.count > 0) {
-      return this.prisma.buildSession.findUniqueOrThrow({ where: { id } });
+      return this.prisma.buildSession.findUniqueOrThrow({ where: { id, userId } });
     }
 
     const existing = await this.prisma.buildSession.findUnique({ where: { id } });
@@ -239,8 +240,8 @@ export class SessionRepository {
     }
   }
 
-  delete(id: string) {
-    return this.prisma.buildSession.delete({ where: { id } });
+  delete(id: string, userId: string) {
+    return this.prisma.buildSession.deleteMany({ where: { id, userId } });
   }
 
   saveDecisionAnswer(input: { sessionId: string; decisionId: string; question: string; options: unknown; userChoice: unknown }) {

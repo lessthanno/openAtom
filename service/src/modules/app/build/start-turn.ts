@@ -1,7 +1,7 @@
 import { sseStream } from "@/lib/app-runtime";
 import { getSession, markSessionStateIfCurrent, type SessionRecord } from "@/lib/e2b-sessions";
 import { getRuntimeRedis } from "@/lib/runtime-redis";
-import { beginTurn, getActiveTurn, getLog, TurnInProgressError } from "@/lib/session-events";
+import { beginTurn, endTurn, getActiveTurn, getLog, TurnInProgressError } from "@/lib/session-events";
 import { type BuildQuotaReservation } from "@/modules/quota/build-quota.service";
 import { BadRequestException, HttpException, HttpStatus } from "@nestjs/common";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -341,9 +341,19 @@ export async function startBuildTurn(
     }
   }
 
-  opts.reservation?.commit();
+  // Never start model work until the charge and unexpired lease are both durable.
+  try {
+    await opts.reservation?.commit();
+  } catch (error) {
+    await opts.reservation?.refund();
+    await endTurn(runtimeSessionId, { turnId, status: "failed", error: "Build admission failed." }).catch(() => {});
+    await runtimeLease.release().catch(() => {});
+    await runtimeRedis.del(buildLockKey).catch(() => {});
+    throw error;
+  }
   void resources.turns
     .runBuildTurnTask({
+      reservation: opts.reservation,
       runtimeSessionId,
       turnId,
       session: turnExistingSession,
@@ -358,14 +368,19 @@ export async function startBuildTurn(
       // provisional runtime ID before a sandbox SessionRecord exists.
       planBeforeWorkspace: Boolean(buildSessionPlan && !buildSessionBuiltAgentId && !turnExistingSession && !turnRestoreFromSid),
     })
+    .catch(async (error) => {
+      // Startup and worker failures can escape before a TurnContext exists.
+      // A previously settled receipt cannot be refunded or released twice.
+      await opts.reservation?.fail();
+      await endTurn(runtimeSessionId, { turnId, status: "failed", error: "STUDIO_RUN_FAILED" }).catch(() => {});
+      resources.log.error({ err: error, sid: runtimeSessionId }, "detached build turn failed");
+    })
     .finally(() => {
       void opts.reservation?.release();
       void runtimeLease.release().catch(() => {});
       void runtimeRedis.del(buildLockKey).catch(() => {});
     })
-    .catch((error) => {
-      resources.log.error({ err: error, sid: runtimeSessionId }, "detached build turn failed");
-    });
+    .catch((error) => resources.log.error({ err: error, sid: runtimeSessionId }, "build cleanup failed"));
 
   const headers = studioBuildSseHeaders(runtimeSessionId, turnId);
 

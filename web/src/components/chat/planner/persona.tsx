@@ -1,15 +1,18 @@
-export function plannerPersonaLabel(personaKey: string): string {
+import { studioRoleLabel } from "@/lib/agentIdentity";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
+
+export function plannerPersonaLabel(personaKey: string, language: StudioUiLanguage = "en"): string {
   switch (personaKey.trim().toLowerCase()) {
     case "planner":
-      return "Planner";
+      return studioRoleLabel("Planner", language);
     case "backend":
-      return "Backend";
+      return studioRoleLabel("Backend", language);
     case "eng":
-      return "Engineer";
+      return studioRoleLabel("Engineer", language);
     case "qa":
-      return "QA";
+      return studioRoleLabel("QA", language);
     case "pm":
-      return "PM";
+      return studioRoleLabel("PM", language);
     default:
       return personaKey;
   }

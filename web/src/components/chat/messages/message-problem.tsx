@@ -1,6 +1,7 @@
 import { useId, useRef } from "react";
 import { CircleAlert, RotateCcw, X } from "lucide-react";
 import { type StudioUiLanguage } from "@/lib/studioActivityTimeline";
+import { localizeLegacyStudioChromeCopy, localizeLegacyStudioProblemCopy } from "@/lib/studioLegacyChromeCopy";
 import type { ChatMessage } from "@/lib/types";
 import { toRenderableText } from "./message-content";
 
@@ -41,7 +42,7 @@ function parseProblemFromContent(content: string): ChatMessage["problem"] | unde
 
 export function safeTopLevelStudioError(error: unknown, language: StudioUiLanguage): string {
   const content = toRenderableText(error).trim();
-  const fallback = "Could not complete this action. Try again.";
+  const fallback = localizeLegacyStudioChromeCopy("Could not complete this action. Try again.", language);
   if (!content) return fallback;
 
   // The transport error is not a diagnostic surface. Provider names,
@@ -51,9 +52,13 @@ export function safeTopLevelStudioError(error: unknown, language: StudioUiLangua
 
   const problem = parseProblemFromContent(content);
   if (problem?.kind === "studio-error") {
-    return `${problem.title}. ${problem.message}`;
+    const { title, message } = localizeLegacyStudioProblemCopy(problem, language);
+    return language === "zh" ? `${title}。${message}` : `${title}. ${message}`;
   }
-  return content;
+  if (/^(?:Failed to fetch|NetworkError|Load failed|Network request failed)\.?$/i.test(content)) {
+    return language === "zh" ? "连接失败，请检查网络后重试。" : "Connection failed. Check your network and try again.";
+  }
+  return localizedErrorCopy(content, language, fallback);
 }
 
 export function safeFailedTerminalContent(content: string, problem: Extract<NonNullable<ChatMessage["problem"]>, { kind: "studio-error" }>): string {
@@ -72,25 +77,29 @@ export function InlineErrorAlert({
   title,
   message,
   onRetry,
-  retryLabel = "Retry",
+  language = "en",
+  retryLabel,
 }: {
   title?: string;
   message: string;
   onRetry?: () => void;
+  language?: StudioUiLanguage;
   retryLabel?: string;
 }) {
+  const caption = title && localizedErrorCopy(title, language, language === "zh" ? "请求失败" : "Request failed");
+  const detail = safeTopLevelStudioError(message, language);
   return (
     <div role="alert" className="x-inline-error-alert grid w-full animate-[x-inline-alert-enter_220ms_var(--ease-out)_both] grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] bg-[color-mix(in_srgb,var(--bg-surface)_94%,var(--brand))] px-3.5 py-[13px] text-[var(--text-primary)] shadow-[0_8px_24px_rgb(28_25_23_/_5%)] max-[560px]:grid-cols-[28px_minmax(0,1fr)]">
       <span className="x-inline-error-icon grid size-8 place-items-center rounded-full border border-[color-mix(in_srgb,var(--danger)_42%,transparent)] bg-[var(--bg-surface)] max-[560px]:size-7" aria-hidden="true">
         <span className="size-[7px] rounded-full bg-[var(--danger)] shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_10%,transparent)]" />
       </span>
       <span className="x-inline-error-copy grid min-w-0 gap-0.5 text-[13px] leading-[1.45]">
-        {title && <strong className="text-[13.5px] font-[650] tracking-[-0.015em]">{title}</strong>}
-        <span className="text-[var(--text-secondary)]">{message}</span>
+        {caption && <strong className="text-[13.5px] font-[650] tracking-[-0.015em]">{caption}</strong>}
+        <span className="text-[var(--text-secondary)]">{detail}</span>
       </span>
       {onRetry && (
         <button type="button" onClick={onRetry} className="x-inline-error-action inline-flex min-h-10 shrink-0 items-center justify-center rounded-full border border-[var(--text-primary)] bg-[var(--text-primary)] px-3.5 text-[13px] font-semibold text-[var(--bg-surface)] hover:-translate-y-px hover:border-[var(--brand)] hover:bg-[var(--brand)] hover:text-[#10120f] max-[560px]:col-start-2 max-[560px]:min-h-9 max-[560px]:w-fit">
-          {retryLabel}
+          {retryLabel ?? (language === "zh" ? "重试" : "Retry")}
         </button>
       )}
     </div>
@@ -98,13 +107,15 @@ export function InlineErrorAlert({
 }
 
 export function compactStudioFailureReason(message: string, language: StudioUiLanguage = "en"): string {
-  if (/^(?:The build environment stopped|构建环境在任务完成前)/.test(message)) return "The build environment stopped. Try again.";
-  if (/^(?:The AI service connection ended|AI 服务连接在任务完成前)/.test(message)) return "The AI service connection ended. Try again.";
-  if (/^(?:The execution connection timed out|执行连接在任务完成前)/.test(message)) return "The execution connection timed out or ended. Try again.";
-  if (/^(?:This run ended before (?:Atoms|open[Aa]tom) received|本轮执行在收到详细失败原因前)/.test(message))
-    return "This run ended before a detailed failure reason arrived.";
+  const short = (text: string) => localizeLegacyStudioChromeCopy(text, language);
+  if (/^(?:The build environment stopped|构建环境在任务完成前|任务完成前，构建环境)/.test(message)) return short("The build environment stopped. Try again.");
+  if (/^(?:The AI service connection ended|AI 服务连接在任务完成前|任务完成前，与 AI 服务)/.test(message)) return short("The AI service connection ended. Try again.");
+  if (/^(?:The execution connection timed out|执行连接在任务完成前|任务完成前，连接)/.test(message)) return short("The execution connection timed out or ended. Try again.");
+  if (/^(?:This run ended before (?:Atoms|open[Aa]tom) received|本轮执行在收到详细失败原因前|本次任务提前结束)/.test(message))
+    return short("This run ended before a detailed failure reason arrived.");
   // Keep a specific user-safe cause; omit the repeated saved-work reassurance.
-  return message.trim().match(/^[\s\S]*?[。！？.!?](?=\s|$)/)?.[0] ?? message.trim();
+  const value = short(message.trim());
+  return value.match(/^[\s\S]*?(?:[。！？]|[.!?](?=\s|$))/)?.[0] ?? value;
 }
 
 const PRIVATE_DETAIL = /(?:https?:\/\/|\b(?:bearer|authorization|cookie|password|token|api[_-]?key|secret)\b|\bsk-[\w-]+|\b[\w.+-]+@[\w.-]+\.\w+|\/Users\/|\/home\/|\bat .+\(.+:\d+:\d+\)|^\s*[{[])/i;
@@ -112,24 +123,35 @@ const PRIVATE_DETAIL = /(?:https?:\/\/|\b(?:bearer|authorization|cookie|password
 function publicReason(message: string) {
   const value = message.trim();
   if (!value || INTERNAL_ERROR_DIAGNOSTIC_RE.test(value) || PRIVATE_DETAIL.test(value) || parseProblemFromContent(value))
-    return "This run could not finish. Try again.";
+    return "";
   return value;
 }
 
-function failureLabel(message: string, title: string) {
-  if (/^TypeScript check failed/i.test(message)) return "TypeScript check failed";
-  if (/^Browser (?:verification|check) failed/i.test(message)) return "Browser check failed";
-  if (/^Render verification failed/i.test(message)) return "Render check failed";
-  if (/^The execution connection timed out/i.test(message)) return "Connection interrupted";
-  if (/^The build environment stopped/i.test(message)) return "Environment stopped";
-  if (/^The AI service connection ended/i.test(message)) return "AI connection ended";
-  if (/^The generated app did not pass interaction/i.test(message)) return "App check failed";
-  return title.length <= 40 && publicReason(title) === title ? title : "Build interrupted";
+// Older sessions and network failures may contain a system error in the other
+// language. Only localize error copy here, never model replies or tool output.
+function localizedErrorCopy(text: string, language: StudioUiLanguage, fallback: string) {
+  const copy = localizeLegacyStudioChromeCopy(publicReason(text), language);
+  if (!copy || /\p{Script=Han}/u.test(copy) !== (language === "zh")) return fallback;
+  return copy;
+}
+
+function failureLabel(message: string, title: string, language: StudioUiLanguage) {
+  const zh = language === "zh";
+  if (/^(?:前端 |后端 )?TypeScript (?:check failed|检查未通过)/i.test(message)) return zh ? "TypeScript 检查未通过" : "TypeScript check failed";
+  if (/^(?:Browser (?:verification|check) failed|浏览器验证未通过)/i.test(message)) return zh ? "浏览器验证未通过" : "Browser check failed";
+  if (/^(?:Render verification failed|渲染验证未通过)/i.test(message)) return zh ? "渲染验证未通过" : "Render check failed";
+  if (/^(?:The execution connection timed out|执行连接在任务完成前|任务完成前，连接)/i.test(message)) return zh ? "连接中断" : "Connection interrupted";
+  if (/^(?:The build environment stopped|构建环境在任务完成前|任务完成前，构建环境)/i.test(message)) return zh ? "构建环境已停止" : "Environment stopped";
+  if (/^(?:The AI service connection ended|AI 服务连接在任务完成前|任务完成前，与 AI 服务)/i.test(message)) return zh ? "AI 服务连接中断" : "AI connection ended";
+  if (/^(?:The generated app did not pass interaction|生成的应用未通过交互)/i.test(message)) return zh ? "应用检查未通过" : "App check failed";
+  const fallback = zh ? "构建中断" : "Build interrupted";
+  return title.length <= 40 ? localizedErrorCopy(title, language, fallback) : fallback;
 }
 
 export function TerminalProblemSummary({
   problem,
   onRetry,
+  language = "en",
 }: {
   problem: NonNullable<ChatMessage["problem"]>;
   onRetry?: () => void;
@@ -138,8 +160,10 @@ export function TerminalProblemSummary({
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   if (!isConversationProblemVisible(problem)) return null;
-  const reason = publicReason(problem.message);
-  const label = failureLabel(reason, problem.title);
+  const zh = language === "zh";
+  const safe = publicReason(problem.message);
+  const label = failureLabel(safe, problem.title, language);
+  const reason = localizedErrorCopy(safe, language, zh ? "本轮未能完成，请重试。" : "This run could not finish. Try again.");
   const diagnosticId = problem.diagnosticId && /^[a-zA-Z0-9_-]{1,64}$/.test(problem.diagnosticId) ? problem.diagnosticId : null;
   const canRetry = onRetry && (!problem.action || problem.action === "retry-turn") && problem.state !== "resolving";
   return (
@@ -151,12 +175,12 @@ export function TerminalProblemSummary({
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <button type="button" aria-haspopup="dialog" className="min-h-[30px] text-[var(--text-secondary)] hover:underline pointer-coarse:min-h-11"
           onClick={() => dialog.current?.showModal()}>
-          Details
+          {zh ? "详情" : "Details"}
         </button>
         {canRetry && (
           <button type="button" className="inline-flex min-h-[30px] items-center gap-1 font-medium hover:underline pointer-coarse:min-h-11" onClick={onRetry}>
             <RotateCcw size={13} aria-hidden />
-            Retry
+            {zh ? "重试" : "Retry"}
           </button>
         )}
       </div>
@@ -164,12 +188,12 @@ export function TerminalProblemSummary({
         className="m-auto w-80 max-w-[calc(100%-2rem)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 text-[var(--text-primary)] shadow-lg backdrop:bg-black/15">
         <div className="flex items-center justify-between gap-2">
           <strong id={titleId}>{label}</strong>
-          <button type="button" aria-label="Close details" className="grid size-8 place-items-center pointer-coarse:size-11" onClick={() => dialog.current?.close()}>
+          <button type="button" aria-label={zh ? "关闭详情" : "Close details"} className="grid size-8 place-items-center pointer-coarse:size-11" onClick={() => dialog.current?.close()}>
             <X size={16} aria-hidden />
           </button>
         </div>
         <p className="mt-1 whitespace-pre-wrap text-[var(--text-secondary)] [overflow-wrap:anywhere]">{reason}</p>
-        {diagnosticId && <p className="mt-2 text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">Diagnostic ID {diagnosticId}</p>}
+        {diagnosticId && <p className="mt-2 text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">{zh ? "诊断编号" : "Diagnostic ID"} {diagnosticId}</p>}
       </dialog>
     </div>
   );

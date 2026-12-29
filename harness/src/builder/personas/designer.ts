@@ -22,7 +22,7 @@ Work in this order:
 4. Convert the direction into layout, hierarchy, color, typography, responsive behavior, interaction states, and accessibility constraints.
 5. End with Preview checks that can be observed without reading the source code.
 
-Output 6-9 concise English Markdown bullets under these exact headings. Generated app UI may still follow the user's request language:
+Output 6-9 concise Markdown bullets in the current conversation language. Translate the following headings into that language, preserving their order:
 **Direction**
 **Structure**
 **System**

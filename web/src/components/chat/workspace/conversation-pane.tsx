@@ -1,3 +1,4 @@
+import { resolveStudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { StudioLiveTail } from "../messages/run-activity";
 import { MentionAgentContext, type MentionHandle } from "@/components/shared/MentionInput";
 import { useRef, useState } from "react";
@@ -46,6 +47,8 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
     builtAgent,
     appName,
   } = studio;
+  const language = resolveStudioUiLanguage(input, displayHistory);
+  const zh = language === "zh";
   const composerNode = useRef<HTMLDivElement>(null);
   const editor = useRef<MentionHandle>(null);
   const insertDraft = (text: string) => editor.current?.insert(text);
@@ -158,6 +161,7 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
 
         {loading && !showConversationSkeleton && (
           <StudioLiveTail
+            responseLanguage={resolveStudioUiLanguage(postInFlight ? input : "", displayHistory)}
             message={displayHistory.at(-1)}
             startedAt={activeTurnStartedAt ?? undefined}
             phase={phase}
@@ -171,20 +175,20 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
           className="h5-composer relative w-full px-3 pt-1.5 pb-[max(9px,env(safe-area-inset-bottom),var(--keyboard-offset,0px))]"
         >
           {builtAgent && !composerBusy && !input && !showConversationSkeleton && (
-            <StudioSuggestions project={builtAgent.name || appName} onInsert={insertDraft} />
+            <StudioSuggestions language={language} project={builtAgent.name || appName} onInsert={insertDraft} />
           )}
-          <Composer
+          <Composer language={language}
             editorRef={editor}
             onTrigger={togglePicker}
             bottomLeftSlot={
               <>
-                <StudioAttachments query={mentionFilter} onMention={(agent) => editor.current?.mention(agent)} onInsert={insertDraft} disabled={composerBusy} />
+                <StudioAttachments language={language} query={mentionFilter} onMention={(agent) => editor.current?.mention(agent)} onInsert={insertDraft} disabled={composerBusy} />
                 {awayFromTail && (
                   <button
                     className="oa-jump ml-1 inline-flex size-[30px] items-center justify-center rounded-lg text-[#60605d] hover:bg-[#efefed]"
                     type="button"
-                    title="Jump to latest"
-                    aria-label="Jump to latest"
+                    title={zh ? "跳到最新消息" : "Jump to latest"}
+                    aria-label={zh ? "跳到最新消息" : "Jump to latest"}
                     onClick={jumpToLatest}
                   >
                     <StudioIcon name="latest" />
@@ -197,9 +201,9 @@ export function ConversationPane({ studio }: { studio: StudioController }) {
             onSubmit={() => {
               void send();
             }}
-            placeholder={isRestoring && !composerBusy ? "Source is restoring. You can send now; it will run after restore." : composerHint(displayHistory)}
+            placeholder={isRestoring && !composerBusy ? (zh ? "正在恢复源码。现在可以发送，恢复后会执行。" : "Source is restoring. You can send now; it will run after restore.") : composerHint(displayHistory, language)}
             disabled={composerBusy}
-            stopLabel={studio.awaitingInput || pendingDecisions.length ? "Stop waiting" : "Stop generating"}
+            stopLabel={studio.awaitingInput || pendingDecisions.length ? (zh ? "停止等待" : "Stop waiting") : (zh ? "停止生成" : "Stop generating")}
             generating={composerBusy && !turnCancellationPending}
             onStop={() => {
               void stopBuildTurn();

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useState, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { ReviewCard, answerField, primaryAction, secondaryAction } from "@/components/ui/ReviewCard";
 
 const planText: Components = {
@@ -15,12 +16,13 @@ const planText: Components = {
     if (typeof children !== "string" || children.includes("\n") || children.length < 120 || !Intl.Segmenter) {
       return <p>{children}</p>;
     }
-    const sentences = new Intl.Segmenter("en", { granularity: "sentence" }).segment(children);
+    const sentences = new Intl.Segmenter(/\p{Script=Han}/u.test(children) ? "zh" : "en", { granularity: "sentence" }).segment(children);
     return <>{Array.from(sentences, ({ index, segment }) => <p key={index}>{segment}</p>)}</>;
   },
 };
 
 export function PlanDraftCard({
+  language = "en",
   summary,
   status,
   historyOnly,
@@ -28,6 +30,7 @@ export function PlanDraftCard({
   onApprove,
   onRevise,
 }: {
+  language?: StudioUiLanguage;
   summary: ReactNode;
   status: "awaiting_approval" | "approved";
   historyOnly?: boolean;
@@ -39,11 +42,13 @@ export function PlanDraftCard({
   const [feedback, setFeedback] = useState("");
   const approved = status === "approved";
   const history = Boolean(historyOnly || approved);
+  const zh = language === "zh";
+  const detail = approved ? zh ? "已批准" : "Approved" : history ? undefined : zh ? "等待批准" : "Awaiting approval";
   return (
-    <ReviewCard key={history ? "history" : "active"} title="Plan" history={history} detail={approved ? "Approved" : history ? undefined : "Awaiting approval"}>
+    <ReviewCard key={history ? "history" : "active"} title={zh ? "计划" : "Plan"} history={history} detail={detail}>
       <div
         role="region"
-        aria-label="Plan details"
+        aria-label={zh ? "计划详情" : "Plan details"}
         tabIndex={0}
         className="max-h-[min(35dvh,20rem)] min-w-0 overflow-y-auto rounded-sm text-[14px] leading-[1.65] whitespace-pre-wrap [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4362f6]"
       >
@@ -59,25 +64,26 @@ export function PlanDraftCard({
             <textarea
               className={answerField}
               autoFocus
-              aria-label="Plan revisions"
+              aria-label={zh ? "计划修改意见" : "Plan revisions"}
               value={feedback}
               disabled={loading}
               onChange={(event) => setFeedback(event.currentTarget.value)}
-              placeholder="Describe what to change…"
+              placeholder={zh ? "请说明想修改的地方…" : "Describe what to change…"}
               rows={3}
             />
           )}
           <div className="flex items-center justify-between gap-2 whitespace-nowrap @max-[275px]:[&_button]:px-2 @max-[230px]:[&_button]:text-xs">
             <button type="button" disabled={loading || !onRevise} className={secondaryAction} onClick={() => setRevising(!revising)}>
-              {revising ? "Cancel" : <>Revise<span className="whitespace-pre @max-[230px]:sr-only"> plan</span></>}
+              {zh ? revising ? "取消" : "修改计划"
+                : revising ? "Cancel" : <>Revise<span className="whitespace-pre @max-[230px]:sr-only"> plan</span></>}
             </button>
             {revising ? (
               <button type="button" disabled={loading || !feedback.trim()} className={primaryAction} onClick={() => onRevise?.(feedback.trim())}>
-                {loading ? "Revising…" : "Submit revision"}
+                {zh ? loading ? "正在修改…" : "提交修改" : loading ? "Revising…" : "Submit revision"}
               </button>
             ) : (
               <button type="button" disabled={loading || !onApprove} className={primaryAction} onClick={onApprove}>
-                {loading ? "Submitting…" : "Approve and start"}
+                {zh ? loading ? "正在提交…" : "批准并开始" : loading ? "Submitting…" : "Approve and start"}
               </button>
             )}
           </div>

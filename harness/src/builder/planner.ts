@@ -5,7 +5,8 @@
  */
 
 import { runClaude } from "../llm/claude-cli";
-import { PLANNER } from "./personas";
+import { PLANNER, localizePersona } from "./personas";
+import { resolveStudioResponseLanguage, studioLanguageDirective, type StudioResponseLanguage } from "../studio/response-language";
 import { parsePlannerResponse, fallbackPlan, type BuildPlan } from "./build-plan";
 import { createRuntimeState, query, type AgentRuntimeState } from "../runtime/runtime";
 
@@ -13,6 +14,7 @@ const PLANNER_MODEL = process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? "claude-haiku
 
 export interface RunPlannerRequest {
   input: string;
+  responseLanguage?: StudioResponseLanguage;
   productType: "agent" | "web";
   hasGithubUrl: boolean;
 }
@@ -33,21 +35,25 @@ export interface RunPlannerOptions {
 
 export async function runPlanner(req: RunPlannerRequest, options: RunPlannerOptions = {}): Promise<RunPlannerResult> {
   const runner = options.runner ?? runClaude;
+  const language = req.responseLanguage ?? resolveStudioResponseLanguage(req.input, options.runtimeState?.messages);
+  const planner = localizePersona(PLANNER, language);
   const userPrompt = buildPlannerUserPrompt(req);
   let raw = "";
   try {
     const runtimeState = createRuntimeState(options.runtimeState);
     const runtimeQuery = query({
       userMessage: userPrompt,
-      systemPrompt: PLANNER.systemPrompt,
+      rawInput: req.input,
+      responseLanguage: language,
+      systemPrompt: planner.systemPrompt + "\n\n" + studioLanguageDirective(language),
       model: PLANNER_MODEL,
       runner,
       state: runtimeState,
       mode: "query",
       agent: {
-        key: PLANNER.key,
-        name: PLANNER.name,
-        role: PLANNER.role,
+        key: planner.key,
+        name: planner.name,
+        role: planner.role,
       },
     });
     while (true) {
@@ -60,7 +66,7 @@ export async function runPlanner(req: RunPlannerRequest, options: RunPlannerOpti
     }
   } catch {
     return {
-      plan: fallbackPlan(req.input, req.productType, req.hasGithubUrl),
+      plan: fallbackPlan(req.input, req.productType, req.hasGithubUrl, language),
       fromPlanner: false,
     };
   }
@@ -71,7 +77,7 @@ export async function runPlanner(req: RunPlannerRequest, options: RunPlannerOpti
   // orchestrator.ts, which loops via askUser.)
   if (response.kind !== "plan") {
     return {
-      plan: fallbackPlan(req.input, req.productType, req.hasGithubUrl),
+      plan: fallbackPlan(req.input, req.productType, req.hasGithubUrl, language),
       fromPlanner: false,
       rawOutput: raw,
     };

@@ -1,3 +1,4 @@
+import { studioLanguageDirective } from "@atoms-demo/harness/studio/response-language";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AppRuntimeEnv, SseSend } from "../app-runtime";
 import type { SessionRecord } from "../e2b-sessions";
@@ -41,9 +42,7 @@ export function prepareMessages(session: SessionRecord, userMessage: string, env
   const totalBudgetMs = opts.totalBudgetMs ?? DEFAULT_TOTAL_BUDGET_MS;
   const toolDefs = pickTools(opts.toolNames);
   const responseLanguage = opts.responseLanguage ?? resolveStudioResponseLanguage(userMessage, opts.priorHistory);
-  const communicationGuidance = `CONVERSATION LANGUAGE
-- Write all user-facing narration, progress explanations, and the final summary in English.
-- Keep code identifiers and tool names unchanged. This rule controls the Studio conversation only; it does not override the generated app UI language requirements below.
+  const communicationGuidance = `${studioLanguageDirective(responseLanguage)}
 
 PRIVATE REASONING BOUNDARY
 - Never expose chain-of-thought, hidden analysis, decision rationale, or a restatement beginning with phrases such as "The user's question is", "The user is asking", or "The fix is".

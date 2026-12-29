@@ -2,7 +2,7 @@
 import type { CodeTarget } from "@/components/chat/workspace/code-target";
 import { useState } from "react";
 import { MessageActions } from "@/components/ui";
-import { resolveStudioUiLanguage } from "@/lib/studioActivityTimeline";
+import { resolveStudioUiLanguage, type StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import {
   groupStudioConversationTurns,
   studioAssistantHasVisibleStream,
@@ -10,7 +10,6 @@ import {
   studioTurnHasLaterUserPrompt,
   studioTurnHasVisibleStream,
 } from "@/lib/studioConversationTurns";
-import { localizeLegacyStudioProblemCopy } from "@/lib/studioLegacyChromeCopy";
 import { projectStudioTerminalProblem } from "@/lib/studioTurnProjection";
 import type { ChatMessage, OptionCard } from "@/lib/types";
 import { toRenderableText } from "./messages/message-content";
@@ -78,12 +77,15 @@ export function ChatResult({
   const pendingSubmission = Boolean(loading && pendingUserContent?.trim());
   const latestMessageProblem = latestMessage?.role === "assistant" ? latestMessage.problem : undefined;
   const showTopLevelError = Boolean(toRenderableText(error)) && !isConversationProblemVisible(latestMessageProblem);
-  const topLevelErrorLanguage = resolveStudioUiLanguage([...history].reverse().find((message) => message.role === "user")?.content ?? "");
+  const pendingLanguage = resolveStudioUiLanguage(pendingUserContent, history);
   const conversationTurns = groupStudioConversationTurns(history);
+  // Neutral follow-ups (for example "2") can inherit only an earlier request.
+  // A later switch of language must not relabel the preceding conversation.
+  const priorRequests: ChatMessage[] = [];
   let lastDate = "";
 
   const bubbleLayout = "flex min-w-0 max-w-[86%] flex-col items-end @max-[390px]:max-w-[92%]";
-  const renderUserRow = (msg: ChatMessage, i: number) => {
+  const renderUserRow = (msg: ChatMessage, i: number, language: StudioUiLanguage) => {
     const content = toRenderableText(msg.content);
     return (
       <div
@@ -92,6 +94,7 @@ export function ChatResult({
         <div className={editingUserIndex === i ? "w-full min-w-0" : bubbleLayout}>
           {editingUserIndex === i ? (
             <UserMessageEditor
+              language={language}
               originalContent={content}
               value={editedUserContent}
               onChange={setEditedUserContent}
@@ -107,9 +110,10 @@ export function ChatResult({
             />
           ) : (
             <>
-              <UserMessageBubble content={content} />
+              <UserMessageBubble content={content} language={language} />
               <div className="x-msg-actions mt-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 max-[641px]:hidden">
                 <MessageActions
+                  language={language}
                   onCopy={() => {
                     void navigator.clipboard.writeText(content);
                   }}
@@ -130,21 +134,14 @@ export function ChatResult({
     );
   };
 
-  const renderAssistant = (msg: ChatMessage, i: number, isLast: boolean) => {
+  const renderAssistant = (msg: ChatMessage, i: number, isLast: boolean, responseLanguage: StudioUiLanguage) => {
     const content = toRenderableText(msg.content);
-    const responseLanguage = resolveStudioUiLanguage(
-      [...history]
-        .slice(0, i)
-        .reverse()
-        .find((message) => message.role === "user")?.content ?? ""
-    );
     const persistedProblem = msg.turnStatus === "failed" && !msg.problem ? projectStudioTerminalProblem("", undefined, responseLanguage) : msg.problem;
-    const localizedProblem = persistedProblem?.kind === "studio-error" ? localizeLegacyStudioProblemCopy(persistedProblem) : persistedProblem;
-    const problem = isLast && !studioTurnHasLaterUserPrompt(history, i) && isConversationProblemVisible(localizedProblem)
-      ? localizedProblem : undefined;
+    const problem = isLast && !studioTurnHasLaterUserPrompt(history, i) && isConversationProblemVisible(persistedProblem)
+      ? persistedProblem : undefined;
     const canRetryFailed = msg.turnStatus === "failed" && !loading && Boolean(problem);
     if (problem?.kind === "studio-error" && msg.turnStatus !== "failed") {
-      return <InlineErrorAlert key={i} title={problem.title} message={problem.message} onRetry={loading ? undefined : onRetry} />;
+      return <InlineErrorAlert key={i} language={responseLanguage} title={problem.title} message={problem.message} onRetry={loading ? undefined : onRetry} />;
     }
 
     return (
@@ -194,24 +191,29 @@ export function ChatResult({
   return (
     <div className="flex flex-col gap-4">
       {conversationTurns.map((turn, turnIndex) => {
+        const language = resolveStudioUiLanguage(turn.user?.content, priorRequests);
+        if (turn.user) priorRequests.push(turn.user);
         const start = turn.assistants.find(({ message }) => message.turnStartedAt)?.message.turnStartedAt;
-        const date = start && Number.isFinite(start) ? new Date(start).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "";
-        const showDate = date && date !== lastDate;
-        if (date) lastDate = date;
+        const date = start && Number.isFinite(start) ? new Date(start) : null;
+        const showDate = date && date.toDateString() !== lastDate;
+        if (date) lastDate = date.toDateString();
         const isLastTurn = turnIndex === conversationTurns.length - 1;
         const livePlaceholder = Boolean(loading && !pendingSubmission && isLastTurn && latestMessage?.role === "user");
         return (
           <div
             key={turn.userIndex ?? `lead-${turn.assistants[0]?.index ?? turnIndex}`}
+            lang={language}
             className={`x-studio-turn flex flex-col gap-3.5 [&+&]:mt-[26px]${studioTurnHasVisibleStream(turn) || livePlaceholder ? " has-sse" : ""}`}
           >
-            {showDate && <div className="oa-day flex items-center justify-center gap-2 text-xs text-[#9a9a97] before:h-px before:flex-1 before:bg-[#eeedeb] after:h-px after:flex-1 after:bg-[#eeedeb]">{date}</div>}
-            {turn.user && turn.userIndex != null ? renderUserRow(turn.user, turn.userIndex) : null}
+            {showDate && <div className="oa-day flex items-center justify-center gap-2 text-xs text-[#9a9a97] before:h-px before:flex-1 before:bg-[#eeedeb] after:h-px after:flex-1 after:bg-[#eeedeb]">
+              {date.toLocaleDateString(language === "zh" ? "zh-CN" : "en-US", { year: "numeric", month: "short", day: "numeric" })}
+            </div>}
+            {turn.user && turn.userIndex != null ? renderUserRow(turn.user, turn.userIndex, language) : null}
             {turn.assistants.map(({ message, index }, assistantIndex) => {
               const isLiveAssistant = isLastTurn && !pendingSubmission && !livePlaceholder && assistantIndex === turn.assistants.length - 1;
               const emptyCancelled = studioAssistantIsEmptyCancelled(message);
               const visible = studioAssistantHasVisibleStream(message) || (emptyCancelled ? !!message.content?.trim() : isLiveAssistant && loading);
-              return visible ? renderAssistant(message, index, isLiveAssistant) : null;
+              return visible ? renderAssistant(message, index, isLiveAssistant, language) : null;
             })}
             {livePlaceholder ? (
               <AssistantMsg
@@ -229,7 +231,7 @@ export function ChatResult({
                 onSubmitAnswers={onSubmitAnswers}
                 onOpenCode={onOpenCode}
                 plannerPlanJson={plannerPlanJson}
-                responseLanguage={resolveStudioUiLanguage(toRenderableText(latestMessage?.content))}
+                responseLanguage={language}
                 turnStartedAt={activeTurnStartedAt}
               />
             ) : null}
@@ -237,10 +239,10 @@ export function ChatResult({
         );
       })}
       {pendingSubmission && (
-        <div className="x-studio-turn has-sse flex flex-col gap-3.5">
+        <div lang={pendingLanguage} className="x-studio-turn has-sse flex flex-col gap-3.5">
           <div className="group x-user-row flex items-start justify-end">
             <div className={bubbleLayout}>
-              <UserMessageBubble content={pendingUserContent?.trim() ?? ""} />
+              <UserMessageBubble content={pendingUserContent?.trim() ?? ""} language={pendingLanguage} />
             </div>
           </div>
           <AssistantMsg
@@ -258,12 +260,12 @@ export function ChatResult({
             onSubmitAnswers={onSubmitAnswers}
             onOpenCode={onOpenCode}
             plannerPlanJson={plannerPlanJson}
-            responseLanguage={resolveStudioUiLanguage(pendingUserContent ?? "")}
+            responseLanguage={pendingLanguage}
             turnStartedAt={activeTurnStartedAt}
           />
         </div>
       )}
-      {showTopLevelError && <InlineErrorAlert message={safeTopLevelStudioError(error, topLevelErrorLanguage)} onRetry={!loading ? onRetry : undefined} />}
+      {showTopLevelError && <InlineErrorAlert language={pendingLanguage} message={safeTopLevelStudioError(error, pendingLanguage)} onRetry={!loading ? onRetry : undefined} />}
     </div>
   );
 }

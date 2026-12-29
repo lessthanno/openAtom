@@ -1,4 +1,6 @@
-/** Exact persisted Chinese Studio chrome strings mapped to the current English copy. */
+import type { StudioUiLanguage } from "./studioActivityTimeline";
+
+/** Only translate known system copy on display. User content and stored chat stay intact. */
 const LEGACY_STUDIO_CHROME_COPY: Record<string, string> = {
   "这次构建结束时还没有保存源码快照，预览无法恢复。请重新发送需求，再生成一次。":
     "This build finished without a saved source snapshot, so Preview cannot be restored. Send the request again.",
@@ -130,15 +132,76 @@ const LEGACY_STUDIO_CHROME_COPY: Record<string, string> = {
     "The generated app did not pass interaction and render verification, so this run was not marked complete. Studio preserved the full activity history and any work that was saved. Retry to continue fixing the latest source.",
 };
 
-export function localizeLegacyStudioChromeCopy(text: string | undefined): string {
+const CHINESE_COPY = new Map(Object.entries(LEGACY_STUDIO_CHROME_COPY).map(([zh, en]) => [en, zh]));
+// New status labels are keyed by their stable English display text. Some
+// differ in English but intentionally share one concise Chinese label.
+const STATUS_ZH: Record<string, string> = {
+  "Planning was interrupted": "计划制定中断",
+  "Answer not confirmed": "回答尚未确认",
+  "We could not confirm your answer. Your choices are still here. Try again.": "未能确认你的回答。选项已保留，请再试一次。",
+  "The connection was lost. Reload to check the latest conversation before sending again.": "连接已中断。请刷新查看最新对话，再决定是否重新发送。",
+  "Connecting…": "正在连接…",
+  "Connecting to sandbox…": "正在连接沙箱…",
+  "Reconnecting to build…": "正在重新连接构建…",
+  "Stopping build…": "正在停止构建…",
+  "Build stopped.": "构建已停止。",
+  "Publishing your app…": "正在发布应用…",
+  "Opening sandbox + restoring source…": "正在打开沙箱并恢复源码…",
+  "Opening sandbox": "正在打开沙箱",
+  "Booting sandbox…": "正在启动沙箱…",
+  "Loading preview…": "正在加载预览…",
+  "Checking saved files…": "正在检查已保存的文件…",
+  "Preparing project files…": "正在准备项目文件…",
+  "Restoring files and dependencies…": "正在恢复文件和依赖…",
+  "Starting preview server…": "正在启动预览服务…",
+  "Loading page…": "正在加载页面…",
+  "Preparing environment…": "正在准备环境…",
+  "Waiting for the first page…": "正在等待首页生成…",
+  "App checks found issues.": "应用检查发现问题。",
+  "Attempted an automatic fix.": "已尝试自动修复。",
+  "App checks passed.": "应用检查已通过。",
+  "Reconnecting…": "正在重新连接…",
+  "Rechecking the app…": "正在重新检查应用…",
+  "Checking the app…": "正在检查应用…",
+  "Fixing issues found during checks…": "正在修复检查发现的问题…",
+  "Finalizing the app…": "正在完成应用的最后检查…",
+  "Reviewing your request…": "正在分析你的需求…",
+  "Preparing the plan…": "正在制定计划…",
+  "Designing the interface…": "正在设计界面…",
+  "Reviewing the design…": "正在检查设计…",
+  "Preparing the workspace…": "正在准备工作区…",
+  "Reading a file…": "正在读取文件…",
+  "Searching the project…": "正在搜索项目…",
+  "Updating files…": "正在更新文件…",
+  "Running a command…": "正在运行命令…",
+  "Running a tool…": "正在运行工具…",
+  "Implementing changes…": "正在实现修改…",
+  "Preparing the environment…": "正在准备运行环境…",
+  "Review the plan to start building": "请确认计划后开始构建",
+  "Answer the questions to continue": "请回答问题后继续",
+  "The build stopped before the preview was ready. Open Chat to review the last step and saved work.": "预览就绪前构建已停止。请在对话中查看最后一步和已保存的内容。",
+  "AI connection ended": "AI 连接中断",
+  "App check failed": "应用检查未通过",
+  "App save did not finish": "应用未保存完成",
+  "Reopen Preview before editing. Restoring source alone does not recover local records.": "请先重新打开预览再编辑。仅恢复源码无法找回本地记录。",
+  "The AI service connection ended before the task finished. Studio preserved the activity it received and any work that was saved. Try again in a moment.": "任务完成前 AI 连接中断。已保留收到的执行记录和保存的内容，请稍后重试。",
+  "openAtom encountered an error before this run could finish. Studio preserved the activity it received and any work that was saved. Try again from the latest available state.": "本轮执行遇到错误。已保留收到的执行记录和保存的内容，请从最新可用状态重试。",
+  "The model service is out of credit. Your saved work is preserved.": "模型服务额度不足，已保存的内容仍然保留。",
+  "AI service is temporarily unavailable. Please retry.": "AI 服务暂时不可用，请稍后重试。",
+  "The coding runtime ended before the task finished. Please retry.": "任务完成前，编程环境已停止运行。请重试。"
+};
+
+export function localizeLegacyStudioChromeCopy(text: string | undefined, language: StudioUiLanguage = "en"): string {
   if (typeof text !== "string" || !text) return text ?? "";
-  const mapped = LEGACY_STUDIO_CHROME_COPY[text] ?? LEGACY_STUDIO_CHROME_COPY[text.trim()];
-  return mapped ?? text;
+  if (language === "zh") {
+    return CHINESE_COPY.get(text.trim()) ?? (Object.hasOwn(STATUS_ZH, text.trim()) ? STATUS_ZH[text.trim()] : text);
+  }
+  return Object.hasOwn(LEGACY_STUDIO_CHROME_COPY, text.trim()) ? LEGACY_STUDIO_CHROME_COPY[text.trim()] : text;
 }
 
-export function localizeLegacyStudioProblemCopy<T extends { title?: string; message?: string }>(problem: T): T {
-  const title = typeof problem.title === "string" ? localizeLegacyStudioChromeCopy(problem.title) : problem.title;
-  const message = typeof problem.message === "string" ? localizeLegacyStudioChromeCopy(problem.message) : problem.message;
+export function localizeLegacyStudioProblemCopy<T extends { title?: string; message?: string }>(problem: T, language: StudioUiLanguage = "en"): T {
+  const title = typeof problem.title === "string" ? localizeLegacyStudioChromeCopy(problem.title, language) : problem.title;
+  const message = typeof problem.message === "string" ? localizeLegacyStudioChromeCopy(problem.message, language) : problem.message;
   if (title === problem.title && message === problem.message) return problem;
   return { ...problem, title, message };
 }

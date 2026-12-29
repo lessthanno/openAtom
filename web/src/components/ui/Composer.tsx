@@ -1,3 +1,4 @@
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { hasPromptBody } from "@/lib/agentMentions";
 import { MentionInput, type MentionHandle } from "@/components/shared/MentionInput";
 import * as React from "react";
@@ -5,6 +6,7 @@ import * as React from "react";
 // ── Composer ─────────────────────────────────────────────
 
 export interface ComposerProps {
+  language?: StudioUiLanguage;
   editorRef?: React.Ref<MentionHandle>;
   onTrigger?: (query: string | null) => void;
   value: string;
@@ -32,6 +34,7 @@ export interface ComposerProps {
 }
 
 export function Composer({
+  language,
   editorRef,
   onTrigger,
   value,
@@ -60,7 +63,8 @@ export function Composer({
         {leftSlot && <div className="inline-flex shrink-0 items-center pt-1">{leftSlot}</div>}
         <MentionInput
           ref={editorRef}
-          label="Message the team"
+          language={language}
+          label={language === "zh" ? "给团队发消息" : "Message the team"}
           onTrigger={onTrigger}
           value={value}
           onChange={onChange}
@@ -87,7 +91,7 @@ export function Composer({
               type="button"
               onClick={onSubmit}
               disabled={inputDisabled || !hasPromptBody(value)}
-              aria-label="Send"
+              aria-label={language === "zh" ? "发送" : "Send"}
               className={`inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] ${hasPromptBody(value) && !inputDisabled ? "cursor-pointer bg-[#252523] text-white" : "cursor-not-allowed bg-[#c7c7c5] text-white"}`}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">

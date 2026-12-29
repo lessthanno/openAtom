@@ -7,6 +7,7 @@
  */
 
 import { spawn } from "child_process";
+import type { StudioResponseLanguage } from "../studio/response-language";
 import { createLogger, getOpenObserveConfigFromEnv } from "@atoms-demo/logger";
 
 const log = createLogger({
@@ -50,6 +51,7 @@ export type RunEvent =
   | { kind: "llm_call"; generationId: string | null };
 
 export interface RunClaudeOptions {
+  responseLanguage?: StudioResponseLanguage;
   /** Cooperative cancellation probe supplied by the service turn runtime. */
   isCancellationRequested?: () => boolean | Promise<boolean>;
   /** Claude model override (e.g. "claude-haiku-4-5"). Defaults to CLI default. */
@@ -157,7 +159,7 @@ export async function* runClaude(userPrompt: string, systemPrompt: string, optio
   }
   delete env.ANTHROPIC_MODEL;
 
-  yield { kind: "boot", text: "Starting…" };
+  yield { kind: "boot", text: options.responseLanguage === "Chinese" ? "正在启动…" : "Starting…" };
 
   // `--tools ""` disables all built-in tools. Every caller of runClaude
   // (planner / designer / eng / qa) is a pure text-generation persona —
@@ -343,7 +345,7 @@ export async function* runClaude(userPrompt: string, systemPrompt: string, optio
         if (!firstToken && !waitingHintEmitted) {
           waitingHintEmitted = true;
           debugClaude("waiting-hint", { pid: child.pid ?? null });
-          yield { kind: "boot", text: "Waiting for response…" };
+          yield { kind: "boot", text: options.responseLanguage === "Chinese" ? "正在等待回复…" : "Waiting for response…" };
         }
         continue;
       }

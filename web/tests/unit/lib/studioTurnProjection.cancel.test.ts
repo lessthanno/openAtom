@@ -53,7 +53,7 @@ describe("StudioTurnProjection", () => {
 
     expect(cancelled.turnStatus).toBe("cancelled");
     expect(cancelled.activityEvents).toEqual([]);
-    expect(cancelled.content).toBe("This run was stopped. The full activity history and saved work are preserved.");
+    expect(cancelled.content).toBe("本轮执行已停止。完整执行记录和已保存的工作均已保留。");
   });
 
   it("fills empty cancelled history so refresh does not revive chrome", () => {

@@ -1,3 +1,4 @@
+import { resolveStudioResponseLanguage } from "@atoms-demo/harness/studio/response-language";
 import type { ChatMessage } from "@/lib/types";
 import { type StudioActivityEvent, completeStudioActivity, type StudioUiLanguage } from "../studioActivityTimeline";
 
@@ -186,10 +187,12 @@ export function studioAssistantContentForDisplay(input: string, events: StudioAc
   return sanitized;
 }
 
-/** Studio chrome is English. Generated apps and replies can still follow the request. */
-
-export function resolveStudioUiLanguage(_input?: string): StudioUiLanguage {
-  return "en";
+/** Use only the current request and its preceding user turns, never model text or browser locale. */
+export function resolveStudioUiLanguage(
+  input = "",
+  history: readonly { role: string; content?: unknown }[] = []
+): StudioUiLanguage {
+  return resolveStudioResponseLanguage(input, history) === "Chinese" ? "zh" : "en";
 }
 
 export function isAppChange(path: string): boolean {
@@ -207,8 +210,13 @@ export function visibleCompletionSummary(text: string): string {
   });
 }
 
-export function buildStudioCompletionFallback(files: ChatMessage["files"], _language: StudioUiLanguage): string {
+export function buildStudioCompletionFallback(files: ChatMessage["files"], language: StudioUiLanguage): string {
   const editedFileCount = new Set((files ?? []).map((file) => file.path).filter(isAppChange)).size;
+  if (language === "zh") {
+    return editedFileCount
+      ? `已完成修改，共更新 ${editedFileCount} 个文件。可在上方查看文件列表，或打开预览查看效果。`
+      : "本轮已结束。可在上方查看执行记录，或打开预览查看结果。";
+  }
   return editedFileCount > 0
     ? `The requested changes are complete. ${editedFileCount} ${editedFileCount === 1 ? "file was" : "files were"} updated; review the file list above and the result in Preview.`
     : "This run has finished. Review the activity above or the result in Preview.";

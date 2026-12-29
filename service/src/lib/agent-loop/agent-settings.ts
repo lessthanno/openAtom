@@ -1,3 +1,4 @@
+import { resolveStudioResponseLanguage, type StudioResponseLanguage } from "@atoms-demo/harness/studio/response-language";
 import type Anthropic from "@anthropic-ai/sdk";
 import { Logger } from "@nestjs/common";
 import { STUDIO_SANDBOX_LEASE_MS } from "@/modules/app/studio-sandbox-lifetime";
@@ -115,7 +116,7 @@ export interface ClaudeAnthropicTransportConfig {
   retryAttempts: number;
 }
 
-export type StudioResponseLanguage = "Chinese" | "English";
+export { resolveStudioResponseLanguage, type StudioResponseLanguage };
 
 export type StudioProgressState = "starting" | "thinking" | "continuing" | "waiting" | "retrying" | "network-retry";
 
@@ -129,10 +130,6 @@ const INTERNAL_STUDIO_REASONING_PREFIXES = [
 export function isInternalStudioReasoningNarration(input: string): boolean {
   const content = input.trim();
   return Boolean(content && INTERNAL_STUDIO_REASONING_PREFIXES.some((pattern) => pattern.test(content)));
-}
-
-export function resolveStudioResponseLanguage(_userMessage: string, _priorHistory: AgentModelOptions["priorHistory"] = []): StudioResponseLanguage {
-  return "English";
 }
 
 export function boundedStudioPriorHistory(history: NonNullable<AgentModelOptions["priorHistory"]>): NonNullable<AgentModelOptions["priorHistory"]> {
@@ -190,6 +187,6 @@ export function studioProgressMessage(
   _details: { elapsedSeconds?: number; attempt?: number; maxAttempts?: number; retryDelaySeconds?: number } = {}
 ): string {
   const working = state === "continuing";
-  void language;
+  if (language === "Chinese") return working ? "正在处理…" : "正在思考…";
   return working ? "Working…" : "Thinking…";
 }

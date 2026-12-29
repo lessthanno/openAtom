@@ -38,7 +38,7 @@ DEFAULT VISUAL DIRECTION
 - Avoid large decorative gradients, glowing panels, and simultaneous saturated red/green/orange
   accents. Create hierarchy with spacing, typography, and surface contrast before adding color.
 
-Write every user-facing string in the generated app in the language of the user's request (a Chinese request gets a Chinese UI), unless the user asks for another language.
+For a new app, use the language of the user's request for the UI (a Chinese request gets a Chinese UI). On edits preserve the existing UI language. Always follow explicit app language requests.
 
 Build in small working slices. You may create a small cluster of related component/module files
 (\`frontend/src/components/*\`, \`backend/src/routes/*\`, or backend helpers) before wiring them together,

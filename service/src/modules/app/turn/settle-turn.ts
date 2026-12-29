@@ -7,12 +7,19 @@ import { createPrismaStudioTerminalJournal, isMissingStudioLifecycleTable, persi
 import { settleStudioTurn, type StudioTurnInternalOutcome } from "../studio-turn-outcome";
 import { shouldIncrementTurnOnSettle } from "../studio-turn-settlement";
 import { hasStudioTurnSourceWrite, resolveStudioTerminalStatus } from "../studio-turn-support";
+import { studioStopSummary } from "./public-events";
 import { type TurnContext } from "./turn-context";
 
 export async function settleTurn(ctx: TurnContext) {
   const { runtimeSessionId, turnId, buildSessionId, responseLanguage, diagnosticId, result, recordTurnIncrement, turnStartedAt, terminalOutcome, services } =
     ctx;
   const { session } = ctx.current;
+  let preserveCharge = result.delivered === true;
+  // The detached worker generally resolves even on a failed build. Decide here
+  // from the authoritative terminal, before the browser can refresh its balance.
+  const refundFailure = async () => {
+    if (terminalOutcome.status === "failed" && !preserveCharge) await ctx.params?.reservation?.fail();
+  };
   try {
     terminalOutcome.status = resolveStudioTerminalStatus({
       status: terminalOutcome.status,
@@ -55,7 +62,7 @@ export async function settleTurn(ctx: TurnContext) {
             kind: "cancelled",
             stage: "implementation",
             reason: "user",
-            summary: result.summary ?? "This run was stopped. The full activity history and saved work are preserved.",
+            summary: result.summary ?? studioStopSummary(ctx.responseLanguage),
             context: outcomeContext,
           }
         : classifiedFailure
@@ -133,6 +140,7 @@ export async function settleTurn(ctx: TurnContext) {
       updateSession: async () => undefined,
       incrementTurnOnce: async () => undefined,
       publishTerminal: async (event) => {
+        await refundFailure();
         await endTurn(runtimeSessionId, {
           turnId: event.turnId,
           durationMs,
@@ -154,8 +162,12 @@ export async function settleTurn(ctx: TurnContext) {
         try {
           const row = await services.prisma.studioBuildExecution.findUnique({
             where: { executionId: settlementExecutionId },
-            select: { terminalEventId: true },
+            select: { terminalEventId: true, settlement: true, status: true },
           });
+          // A graph marked COMPLETED still needs a delivery. A persisted
+          // delivery or a previous successful terminal wins over a late error.
+          const prior = row?.settlement as { terminalStatus?: string } | null;
+          if (row?.status === "DELIVERED" || (row?.terminalEventId && prior?.terminalStatus !== "failed")) preserveCharge = true;
           return Boolean(row?.terminalEventId);
         } catch (error) {
           if (isMissingStudioLifecycleTable(error)) return false;
@@ -179,6 +191,7 @@ export async function settleTurn(ctx: TurnContext) {
       },
     });
   } catch (error) {
+    await refundFailure();
     services.log.error({ err: error, sid: runtimeSessionId, turnId, diagnosticId }, "failed to persist Studio terminal boundary");
   }
 }
@@ -187,11 +200,11 @@ export async function handleTurnError(ctx: TurnContext, error: unknown) {
   const { session } = ctx.current;
   if (error instanceof StudioSandboxToolCancelledError || (await isTurnCancellationRequested(runtimeSessionId, turnId))) {
     terminalOutcome.status = "cancelled";
-    result.summary ??= "This run was stopped. The full activity history and saved work are preserved.";
+    result.summary ??= studioStopSummary(ctx.responseLanguage);
     if (session) await markSessionStateIfCurrent(session.sessionId, "active", session.sandboxId).catch(() => false);
     send({
       phase: "cancelled",
-      message: "Build stopped.",
+      message: ctx.responseLanguage === "Chinese" ? "构建已停止。" : "Build stopped.",
       cancelled: true,
     });
     return;

@@ -31,7 +31,7 @@ describe("selected scope from the first conversation",()=>{
     if(fallback)generate.mockRejectedValueOnce(new Error("network"));
     else generate.mockResolvedValueOnce(JSON.stringify({summary:"Add tasks, filter and sort",brief:"Only add tasks"}));
     const waitForAnswers=vi.fn().mockResolvedValueOnce({scope:choices[2],who:"ordinary users"}).mockResolvedValueOnce({__plan_action:"approve"});
-    const plan=await runStudioPlanGate({firstBuild:true,language:"Chinese",message:request,env:{} as RunStudioPlanGateInput["env"],emit,generate,waitForAnswers});
+    const plan=await runStudioPlanGate({firstBuild:true,language:"English",message:request,env:{} as RunStudioPlanGateInput["env"],emit,generate,waitForAnswers});
     expect(generate.mock.calls[1][0].user).toContain("status filters and clear completed");
     expect(plan.summary).toContain("Edit a task title");
     expect(plan.brief).toContain("clearing all completed tasks");

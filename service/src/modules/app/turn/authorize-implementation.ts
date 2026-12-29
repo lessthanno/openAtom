@@ -1,3 +1,4 @@
+import { studioStopSummary } from "./public-events";
 import { requestHash, type ScopedCheckpoint } from "./recovery-scope";
 import { selectStack, stackNotice, webStacks } from "./stack-selection";
 import { mountedStack, environmentFiles } from "./web-environment";
@@ -136,11 +137,13 @@ export async function authorizeImplementation(ctx: PlanBuildResult) {
       if (durableTerminalOutcome === "failed") {
         result.error = awaitingStudioCheckpoint.error?.message || "The durable Studio execution failed before completion.";
       } else if (durableTerminalOutcome === "cancelled") {
-        result.summary = "This run was stopped. The full activity history and saved work are preserved.";
+        result.summary = studioStopSummary(ctx.responseLanguage);
       } else {
         result.delivered = true;
         const changedFiles = awaitingStudioCheckpoint.fileDiff.length;
-        result.summary = `This run is complete. The full activity history and ${changedFiles > 0 ? `code changes across ${changedFiles} file${changedFiles === 1 ? "" : "s"}` : "verification result"} were restored. Review the result in Preview.`;
+        result.summary = ctx.responseLanguage === "Chinese"
+          ? `本轮已完成。已恢复完整执行记录和${changedFiles > 0 ? `${changedFiles} 个文件的修改` : "验证结果"}。请在预览中查看。`
+          : `This run is complete. The full activity history and ${changedFiles > 0 ? `code changes across ${changedFiles} file${changedFiles === 1 ? "" : "s"}` : "verification result"} were restored. Review the result in Preview.`;
       }
     }
     await rememberTurnFileDiff(

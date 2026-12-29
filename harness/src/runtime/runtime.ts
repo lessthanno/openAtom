@@ -47,6 +47,9 @@ export type AgentRuntimeRunner = (userPrompt: string, systemPrompt: string, opti
 
 export interface AgentRuntimeQueryRequest {
   userMessage: string;
+  /** Keep internal instructions out of the saved conversation and subsequent language detection. */
+  rawInput?: string;
+  responseLanguage?: RunClaudeOptions["responseLanguage"];
   systemPrompt: string;
   /**
    * Leading slice of `systemPrompt` the SDK runner should wrap in a
@@ -146,15 +149,17 @@ export async function* query(request: AgentRuntimeQueryRequest): AsyncGenerator<
       ...(request.agent.mission ? { mission: request.agent.mission } : {}),
     };
   }
-  state.messages.push({ role: "user", content: request.userMessage });
+  const rawInput = request.rawInput ?? request.userMessage;
+  state.messages.push({ role: "user", content: rawInput });
   state.messages = trimMessages(state.messages);
   state.contextWindow = {
     ...(state.contextWindow ?? {}),
-    lastUserMessage: request.userMessage,
+    lastUserMessage: rawInput,
   };
 
   let text = "";
   for await (const event of request.runner(request.userMessage, request.systemPrompt, {
+    ...(request.responseLanguage ? { responseLanguage: request.responseLanguage } : {}),
     ...(request.model ? { model: request.model } : {}),
     ...(request.cacheablePrefix ? { cacheablePrefix: request.cacheablePrefix } : {}),
     ...(request.allowedFetchUrls ? { allowedFetchUrls: request.allowedFetchUrls } : {}),

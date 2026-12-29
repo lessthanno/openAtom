@@ -88,9 +88,9 @@ describe("StudioTurnProjection", () => {
     expect(failed.turnStatus).toBe("failed");
     expect(failed.problem).toMatchObject({
       kind: "studio-error",
-      title: "Verification found issues",
+      title: "检查发现问题",
     });
-    expect(JSON.stringify(failed)).not.toContain("Build interrupted");
+    expect(JSON.stringify(failed)).not.toContain("构建中断");
     expect(failed.activityEvents?.[0]).toMatchObject({ state: "error" });
     expect(failed.toolCalls?.[0]).toMatchObject({ state: "error" });
   });

@@ -38,7 +38,7 @@ export function isStudioBackgroundPersistActivity(events: StudioActivityEvent[] 
 
 /** Each public explanation owns the tools that follow it. Only the latest
  * stage can still be active when a replay omits an earlier closing event. */
-export function groupPublicActivity(events: StudioActivityEvent[], sanitize: (input: string) => string): {
+export function groupPublicActivity(events: StudioActivityEvent[], sanitize: (input: string) => string, language: StudioUiLanguage = "en"): {
   groups: StudioActivityGroup[];
   liveProgress: StudioProgressActivityEvent | null;
 } {
@@ -54,19 +54,21 @@ export function groupPublicActivity(events: StudioActivityEvent[], sanitize: (in
     if (event.kind === "progress") {
       liveProgress = event.state === "running" ? event : null;
     }
-    const content = event.kind === "progress" ? studioProgressNote(event) : sanitize(event.content).trim();
+    const content = event.kind === "progress" ? studioProgressNote(event, language) : sanitize(event.content).trim();
     if (!content) continue;
     groups.push({ kind: "work", id: event.id, narration: { kind: "text", id: event.id, content }, tools: [] });
   }
   return { groups, liveProgress };
 }
 
-export function summarizeStudioToolGroup(tools: StudioToolActivityEvent[], _language: StudioUiLanguage): string {
+export function summarizeStudioToolGroup(tools: StudioToolActivityEvent[], language: StudioUiLanguage): string {
   const counts: Record<StudioToolKind, number> = { read: 0, search: 0, edit: 0, run: 0, other: 0 };
   for (const tool of tools) {
     counts[classifyStudioToolKind(tool.name)] += 1;
   }
-  const labels: Record<StudioToolKind, string> = { read: "Read", search: "Search", edit: "Edit", run: "Run", other: "Action" };
+  const labels: Record<StudioToolKind, string> = language === "zh"
+    ? { read: "读取", search: "搜索", edit: "修改", run: "运行", other: "操作" }
+    : { read: "Read", search: "Search", edit: "Edit", run: "Run", other: "Action" };
   return (["read", "search", "edit", "run", "other"] as const)
     .filter((kind) => counts[kind] > 0)
     .map((kind) => `${labels[kind]} ${counts[kind]}`)

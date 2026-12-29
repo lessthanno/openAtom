@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type PlannerPlanData } from "./plan-data";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { plannerPersonaTheme, plannerPersonaLabel, plannerPersonaInitial } from "./persona";
 
 const BADGE_KEYFRAMES = `
@@ -32,7 +33,7 @@ const BADGE_KEYFRAMES = `
 
 const CLOSE_DURATION = 480;
 
-export function BadgeOverlay({ member, onClose }: { member: PlannerPlanData["roster"][number]; onClose: () => void }) {
+export function BadgeOverlay({ member, onClose, language = "en" }: { member: PlannerPlanData["roster"][number]; onClose: () => void; language?: StudioUiLanguage }) {
   const [animate, setAnimate] = useState(false);
   const [closing, setClosing] = useState(false);
   const injected = useRef(false);
@@ -74,7 +75,7 @@ export function BadgeOverlay({ member, onClose }: { member: PlannerPlanData["ros
   }, [closing]);
 
   const theme = plannerPersonaTheme(member.personaKey);
-  const label = plannerPersonaLabel(member.personaKey);
+  const label = plannerPersonaLabel(member.personaKey, language);
   const key = member.personaKey.trim().toUpperCase();
 
   return (
@@ -82,7 +83,7 @@ export function BadgeOverlay({ member, onClose }: { member: PlannerPlanData["ros
       onClick={triggerClose}
       role="dialog"
       aria-modal="true"
-      aria-label={`${label} role details`}
+      aria-label={language === "zh" ? `${label}的职责` : `${label} role details`}
       style={{
         position: "fixed",
         inset: 0,
@@ -281,7 +282,7 @@ export function BadgeOverlay({ member, onClose }: { member: PlannerPlanData["ros
                   flexShrink: 0,
                 }}
               >
-                Close
+                {language === "zh" ? "关闭" : "Close"}
               </button>
             </div>
           </div>

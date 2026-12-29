@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 import { type PlannerPlanData } from "./planner/plan-data";
 import { BadgeOverlay } from "./planner/PersonaBadge";
 import { plannerPersonaTheme, plannerPersonaLabel, plannerPersonaInitial } from "./planner/persona";
 
-export function PlannerPlanCard({ plan, style }: { plan: PlannerPlanData; style?: React.CSSProperties }) {
+export function PlannerPlanCard({ plan, style, language = "en" }: { plan: PlannerPlanData; style?: React.CSSProperties; language?: StudioUiLanguage }) {
+  const zh = language === "zh";
   const [selectedMember, setSelectedMember] = useState<PlannerPlanData["roster"][number] | null>(null);
   const [mounted, setMounted] = useState(false);
 
@@ -48,10 +50,10 @@ export function PlannerPlanCard({ plan, style }: { plan: PlannerPlanData; style?
               letterSpacing: "0.06em",
             }}
           >
-            <span>Team</span>
+            <span>{zh ? "团队" : "Team"}</span>
             <span aria-hidden>·</span>
             <span>
-              {memberCount} {memberCount === 1 ? "role" : "roles"}
+              {memberCount} {zh ? "个角色" : memberCount === 1 ? "role" : "roles"}
             </span>
           </div>
         ) : null}
@@ -71,25 +73,26 @@ export function PlannerPlanCard({ plan, style }: { plan: PlannerPlanData; style?
         {memberCount > 0 ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {plan.roster.map((member) => (
-              <RosterRow key={`${member.personaKey}-${member.mission}`} member={member} onClick={() => setSelectedMember(member)} />
+              <RosterRow key={`${member.personaKey}-${member.mission}`} language={language} member={member} onClick={() => setSelectedMember(member)} />
             ))}
           </div>
         ) : null}
-        {rationaleText ? <RationaleDisclosure text={rationaleText} /> : null}
+        {rationaleText ? <RationaleDisclosure language={language} text={rationaleText} /> : null}
       </div>
 
-      {mounted && selectedMember ? createPortal(<BadgeOverlay member={selectedMember} onClose={() => setSelectedMember(null)} />, document.body) : null}
+      {mounted && selectedMember ? createPortal(<BadgeOverlay language={language} member={selectedMember} onClose={() => setSelectedMember(null)} />, document.body) : null}
     </>
   );
 }
 
-function RosterRow({ member, onClick }: { member: PlannerPlanData["roster"][number]; onClick: () => void }) {
+function RosterRow({ member, onClick, language }: { member: PlannerPlanData["roster"][number]; onClick: () => void; language: StudioUiLanguage }) {
   const theme = plannerPersonaTheme(member.personaKey);
+  const label = plannerPersonaLabel(member.personaKey, language);
   return (
     <div
       role="button"
       tabIndex={0}
-      aria-label={`View ${plannerPersonaLabel(member.personaKey)} role details`}
+      aria-label={language === "zh" ? `查看${label}的职责` : `View ${label} role details`}
       onClick={onClick}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") onClick();
@@ -136,7 +139,7 @@ function RosterRow({ member, onClick }: { member: PlannerPlanData["roster"][numb
           flexShrink: 0,
         }}
       >
-        {plannerPersonaLabel(member.personaKey)}
+        {label}
       </span>
       <span aria-hidden style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs-size)", flexShrink: 0 }}>
         ·
@@ -160,7 +163,7 @@ function RosterRow({ member, onClick }: { member: PlannerPlanData["roster"][numb
   );
 }
 
-function RationaleDisclosure({ text }: { text: string }) {
+function RationaleDisclosure({ text, language }: { text: string; language: StudioUiLanguage }) {
   return (
     <details
       style={{
@@ -180,7 +183,7 @@ function RationaleDisclosure({ text }: { text: string }) {
           letterSpacing: "-0.005em",
         }}
       >
-        Why this split
+        {language === "zh" ? "分工原因" : "Why this split"}
       </summary>
       <div
         style={{

@@ -1,9 +1,10 @@
 import { MentionText } from "@/components/shared/MentionInput";
 import { useMemo, useState } from "react";
+import type { StudioUiLanguage } from "@/lib/studioActivityTimeline";
 
 const USER_BUBBLE_COLLAPSE_LINE_LIMIT = 20;
 
-export function UserMessageBubble({ content }: { content: string }) {
+export function UserMessageBubble({ content, language = "en" }: { content: string; language?: StudioUiLanguage }) {
   const lines = useMemo(() => content.split("\n"), [content]);
   const shouldCollapse = lines.length > USER_BUBBLE_COLLAPSE_LINE_LIMIT;
   const [expanded, setExpanded] = useState(false);
@@ -60,7 +61,8 @@ export function UserMessageBubble({ content }: { content: string }) {
               fontFamily: "inherit",
             }}
           >
-            {expanded ? "Collapse" : `Show ${hiddenLineCount} more ${hiddenLineCount === 1 ? "line" : "lines"}`}
+            {language === "zh" ? expanded ? "收起" : `再显示 ${hiddenLineCount} 行`
+              : expanded ? "Collapse" : `Show ${hiddenLineCount} more ${hiddenLineCount === 1 ? "line" : "lines"}`}
           </button>
         ) : null}
       </div>

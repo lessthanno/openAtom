@@ -64,7 +64,7 @@ export function useCancelTurn(
     rememberCancelledTurnId(turnId);
     rememberCancelledTurnId(lifecycleRef.current.attempt.turnId);
     const latestUserContent = [...historyRef.current].reverse().find((message) => message.role === "user")?.content;
-    const responseLanguage = resolveStudioUiLanguage(typeof latestUserContent === "string" ? latestUserContent : "");
+    const responseLanguage = resolveStudioUiLanguage(typeof latestUserContent === "string" ? latestUserContent : "", historyRef.current);
     setTurnCancellationPendingState(false);
     cancellationTurnIdRef.current = null;
     setFollowBuildStream(false);
