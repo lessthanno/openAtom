@@ -147,7 +147,7 @@ describe("conversation language in the planning gate", () => {
     expect(input.generate).toHaveBeenCalledOnce();
     expect(input.emit.agentQuestion).not.toHaveBeenCalled();
     expect(input.waitForAnswers).toHaveBeenCalledOnce();
-    expect(plan.taskActions).toEqual({ edit: true, clearCompleted: true });
+    expect(plan.taskActions).toEqual({ networkRecovery: true, edit: true, clearCompleted: true });
     expect(plan.stackSelection).toMatchObject({ stack: "vue" });
     for (const copy of [plan.summary, plan.brief]) {
       expect(copy).toContain("编辑任务标题");

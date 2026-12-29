@@ -1,4 +1,5 @@
 import { requestHash } from "./recovery-scope";
+import { isTaskList } from "../selected-scope";
 import { transportVerdict } from "@/lib/confirmed-transport";
 import { checkPreviewCommand } from "@/lib/agent-loop/sandbox-tools";
 import { isTurnCancellationRequested } from "@/lib/session-events";
@@ -138,7 +139,7 @@ export async function planBuild(ctx: PrepareBuildCheckpointResult) {
     try {
       let planGateCompleted = false;
       if (!resumeSkillMd) {
-        approvedPlan ??= await requestTurnPlan(ctx);
+        approvedPlan ??= await requestTurnPlan(ctx, false, isTaskList(params.message) ? !directPatchMode : params.planBeforeWorkspace);
         if (approvedPlan.stackSelection?.ok === false) {
           result.unsupportedStack = result.error = approvedPlan.summary;
           return;

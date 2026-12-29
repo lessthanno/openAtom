@@ -1,7 +1,7 @@
-export type TaskActions = { edit: boolean; clearCompleted: boolean };
+export type TaskActions = { edit: boolean; clearCompleted: boolean; networkRecovery?: true };
 
 export function taskProofArgs(actions?: TaskActions) {
-  return (actions?.edit ? " --verify-task-edit" : "") + (actions?.clearCompleted ? " --verify-task-clear" : "");
+  return (actions?.edit ? " --verify-task-edit" : "") + (actions?.clearCompleted ? " --verify-task-clear" : "") + (actions?.networkRecovery ? " --verify-task-network" : "");
 }
 
 export function taskActionInstruction(actions?: TaskActions) {
@@ -15,10 +15,31 @@ export function taskActionInstruction(actions?: TaskActions) {
   ].filter(Boolean).join("\n") + "\n";
 }
 
+type NetworkReport = { passed?: boolean; adds?: number; cases?: Record<string, unknown>[]; failedAt?: string };
+
+function verifiedRecovery(report?: NetworkReport) {
+  const cases = report?.cases;
+  if (report?.passed !== true || report.adds !== 1 || !Array.isArray(cases) || cases.length !== 4) return false;
+  const states = ["open", "checked", "checked", "removed"];
+  return states.every((state, i) => {
+    const row = cases[i];
+    const commit = i % 2 === 1;
+    return row?.action === (i < 2 ? "toggle" : "delete") && row.commit === commit &&
+      row.writes === 1 && row.forwarded === Number(commit) && row.falseSuccess === false &&
+      Number(row.failedReads) > 0 && Number(row.recoveryReads) > 0 && row.uiMatches === true &&
+      row.server === state && row.versionDelta === (i === 3 ? null : Number(commit));
+  });
+}
+
 // Only the runner sets this evidence. An app-authored manifest name is never proof.
 export function missingTaskActions(actions: TaskActions | undefined, evidence: unknown): string[] {
   const proof = (evidence as { taskActions?: Partial<TaskActions> } | undefined)?.taskActions;
+  const network = (evidence as { taskNetwork?: NetworkReport } | undefined)?.taskNetwork;
+  const stage = ["seed", "write", "unconfirmed", "server", "reconnect", "ui"].find(value => value === network?.failedAt) ?? "proof";
   return [
+    ...(actions?.networkRecovery && !verifiedRecovery(network)
+      ? [`Task network recovery failed (${stage}). On a toggle or deletion with unknown outcome, GET the task list. If GET fails, show a visible role=alert without claiming a successful read, suspend writes, and use only GET on window online to restore the saved rows. Never replay a write.`]
+      : []),
     ...(actions?.edit && proof?.edit !== true ? ["Task rename failed: add a task, use edit, edit-title and save-edit in the same task-row, and persist the replacement title across reload."] : []),
     ...(actions?.clearCompleted && proof?.clearCompleted !== true ? ["Bulk clear failed: after checking two tasks, clear-completed and confirm-clear must remove both and preserve the unfinished task after reload."] : []),
   ];

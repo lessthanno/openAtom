@@ -1,4 +1,5 @@
 import type { StudioPlanGateQuestion } from "./studio-plan-gate";
+import type { TaskActions } from "./task-action-proof";
 
 type Option = { title: string; detail: string };
 
@@ -40,8 +41,14 @@ export function resolveScope(question: StudioPlanGateQuestion, answer: string): 
   return inherited;
 }
 
-export function taskScope(request: string, answers: string, revisions: string[]) {
-  if (!/任务清单|待办|任务列表|\b(?:to-?do|task)\s*(?:list|app|planner|manager)\b/i.test(request)) return;
+export function isTaskList(request: string) {
+  return /任务清单|待办|任务列表|\b(?:to-?dos?|tasks?)[ -]?(?:list|app|planner|manager)\b/i.test(request);
+}
+
+// Never derive a new server probe from the model's draft, an old receipt, or
+// a workflow that excludes the add/check/delete controls this probe exercises.
+export function taskScope(request: string, answers: string, revisions: string[], newDatabaseApp = false): TaskActions | undefined {
+  if (!isTaskList(request)) return;
   let edit = false, clearCompleted = false;
   for (const text of [answers, request, ...revisions]) {
     for (const part of text.split(/[.,;，。；、\n]/u)) {
@@ -50,6 +57,10 @@ export function taskScope(request: string, answers: string, revisions: string[])
       if (/\b(?:clear|remove|delete)\s+(?:all\s+)?(?:completed|done|finished)\b|(?:清空|清除|批量删除)(?:所有)?已完成/i.test(part)) clearCompleted = enabled;
     }
   }
+  const scope = [request, answers, ...revisions].join("\n");
+  const display = /\b(?:read[- ]only|static|landing page|brochure|portfolio)\b|只读|静态|展示页|介绍页|宣传页|官网|作品集/i;
+  const excluded = /(?:不(?:用|要|需要|支持|能)|无需|禁止|去掉)(?:支持|允许|提供)?(?:新增|添加|删除|勾选)|\b(?:without|no|do not|don't|omit|exclude)\s+(?:adding|creating|deleting|removing|checking|add|delete|remove|toggle)\b/i;
+  if (newDatabaseApp && !display.test(scope) && !excluded.test(scope)) return { edit, clearCompleted, networkRecovery: true };
   if (edit || clearCompleted) return { edit, clearCompleted };
 }
 
@@ -59,12 +70,14 @@ export function taskScopeText(actions: ReturnType<typeof taskScope>, language: "
     return [
       actions.edit && "允许编辑任务标题，支持保存和取消，标题不能为空。",
       actions.clearCompleted && "清空已完成任务前可确认或取消。保留未完成任务和其他用户的记录。",
-      "刷新后核对已保存的修改，并确认取消的操作没有生效。",
+      actions.networkRecovery && "任务按用户保存在服务端，刷新后核对清单。断网时保留草稿并提示尚未同步，重连后自动读取最新记录，不重复提交，也不覆盖其他窗口的修改。",
+      (actions.edit || actions.clearCompleted) && "刷新后核对已保存的修改，并确认取消的操作没有生效。",
     ].filter(Boolean).join("");
   }
   return [
     actions.edit && "Edit a task title, save it or cancel. Reject blank titles.",
     actions.clearCompleted && "Confirm or cancel clearing all completed tasks. Keep open tasks and other users’ records.",
-    "Verify changes and cancellations after reloading.",
+    actions.networkRecovery && "Save tasks on the server per user and verify them after reload. Keep drafts and flag unconfirmed changes offline. On reconnect, read the latest records without replaying writes or overwriting another tab.",
+    (actions.edit || actions.clearCompleted) && "Verify changes and cancellations after reloading.",
   ].filter(Boolean).join(" ");
 }

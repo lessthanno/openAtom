@@ -5,7 +5,7 @@ import { PrismaService } from "@/infra/prisma/prisma.service";
 import { verifyVisitorToken } from "@/modules/visitor/visitor-token";
 import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 
-export type AuthUser = { id: string };
+export type AuthUser = { id: string; protectProjects?: boolean };
 
 /** Every route needs a visitor token unless it is marked @Public(). */
 @Injectable()

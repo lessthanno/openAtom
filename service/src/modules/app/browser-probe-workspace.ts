@@ -76,6 +76,7 @@ async function startProbeWorkspace(manifestPath, checkApi = false) {
           await ready.body?.cancel();
           if (ready.status >= 500) throw new Error("Isolated API not ready");
         }
+        isolated.origin = origin;
         return origin;
       }
     } catch {}

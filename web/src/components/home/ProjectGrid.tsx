@@ -55,7 +55,7 @@ export function ProjectGrid({ projects, onDeleted, loadingSlots }: { loadingSlot
   }, [open]);
 
   async function remove() {
-    if (!target || deleting) return;
+    if (!target || deleting || !projects.some((p) => p.id === target.id && !p.deletionProtected)) return;
     setDeleting(true);
     setFailed(false);
     try {
@@ -90,36 +90,38 @@ export function ProjectGrid({ projects, onDeleted, loadingSlots }: { loadingSlot
                 <a href={studioEditorPath(project.id)}>Edit</a>
                 {project.published && <LiveActions id={project.id} />}
               </div>
-              <div
-                className="fh-project-tools"
-                ref={expanded ? menu : undefined}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setOpen(null);
-                    event.currentTarget.querySelector("button")?.focus();
-                  }
-                }}
-              >
-                <button type="button" aria-label={`More options for ${title}`} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : project.id)}>
-                  <Icon name="More" size={20} />
-                </button>
-                {expanded && (
-                  <button
-                    className="fh-project-delete"
-                    type="button"
-                    onClick={() => {
-                      menu.current?.querySelector("button")?.focus();
+              {!project.deletionProtected && (
+                <div
+                  className="fh-project-tools"
+                  ref={expanded ? menu : undefined}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
                       setOpen(null);
-                      setTarget(project);
-                      setFailed(false);
-                      dialog.current?.showModal();
-                    }}
-                  >
-                    <Icon name="Trash" size={15} />
-                    Delete
+                      event.currentTarget.querySelector("button")?.focus();
+                    }
+                  }}
+                >
+                  <button type="button" aria-label={`More options for ${title}`} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : project.id)}>
+                    <Icon name="More" size={20} />
                   </button>
-                )}
-              </div>
+                  {expanded && (
+                    <button
+                      className="fh-project-delete"
+                      type="button"
+                      onClick={() => {
+                        menu.current?.querySelector("button")?.focus();
+                        setOpen(null);
+                        setTarget(project);
+                        setFailed(false);
+                        dialog.current?.showModal();
+                      }}
+                    >
+                      <Icon name="Trash" size={15} />
+                      Delete
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}

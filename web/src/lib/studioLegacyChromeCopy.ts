@@ -158,6 +158,7 @@ const CHINESE_COPY = new Map(Object.entries(LEGACY_STUDIO_CHROME_COPY).map(([zh,
 // New status labels are keyed by their stable English display text. Some
 // differ in English but intentionally share one concise Chinese label.
 const STATUS_ZH: Record<string, string> = {
+  "This run has finished. Review the activity above or the result in Preview.": "本轮已结束。可在上方查看执行记录，或打开预览查看结果。",
   "Planning was interrupted": "计划制定中断",
   "Answer not confirmed": "回答尚未确认",
   "We could not confirm your answer. Your choices are still here. Try again.": "未能确认你的回答。选项已保留，请再试一次。",
@@ -213,10 +214,24 @@ const STATUS_ZH: Record<string, string> = {
   "The coding runtime ended before the task finished. Please retry.": "任务完成前，编程环境已停止运行。请重试。"
 };
 
+// Only match entire platform-generated summaries. Keep file names,
+// free-form replies, quoted text and the stored history unchanged.
+function chineseLegacyCompletion(text: string): string | undefined {
+  if (!text.startsWith("The requested changes are complete.")) return;
+  const summary = /^The requested changes are complete\.\s+Updated (\x60[^\x60\r\n]+\x60(?:, \x60[^\x60\r\n]+\x60)*)(?: and (\d+) more)?\.\s+Review the result in Preview\.$/.exec(text);
+  if (summary) {
+    const paths = summary[1]!.replaceAll("`, `", "`、`");
+    const remaining = summary[2] ? `，另有 ${summary[2]} 个文件` : "";
+    return `已更新 ${paths}${remaining}。请在预览中查看效果。`;
+  }
+  const counted = /^The requested changes are complete\. (\d+) files? (?:was|were) updated; review the file list above and the result in Preview\.$/.exec(text);
+  if (counted) return `已完成修改，共更新 ${counted[1]} 个文件。可在上方查看文件列表，或打开预览查看效果。`;
+}
+
 export function localizeLegacyStudioChromeCopy(text: string | undefined, language: StudioUiLanguage = "en"): string {
   if (typeof text !== "string" || !text) return text ?? "";
   if (language === "zh") {
-    return CHINESE_COPY.get(text.trim()) ?? (Object.hasOwn(STATUS_ZH, text.trim()) ? STATUS_ZH[text.trim()] : text);
+    return chineseLegacyCompletion(text.trim()) ?? CHINESE_COPY.get(text.trim()) ?? (Object.hasOwn(STATUS_ZH, text.trim()) ? STATUS_ZH[text.trim()] : text);
   }
   return Object.hasOwn(LEGACY_STUDIO_CHROME_COPY, text.trim()) ? LEGACY_STUDIO_CHROME_COPY[text.trim()] : text;
 }

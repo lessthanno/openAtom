@@ -129,12 +129,12 @@ describe("recover approved scope", () => {
   it("requires fresh approval while resolving an exact tier reference", async () => {
     const plan = await discussion(options);
     expect(plan.stackSelection).toMatchObject({ stack: "vue" });
-    expect(plan.taskActions).toEqual(actions);
+    expect(plan.taskActions).toEqual({ ...actions, networkRecovery: true });
   });
   it("does not invent missing options in old packets", async () => {
     const plan = await discussion();
     expect(plan.stackSelection).toMatchObject({ stack: "svelte" });
-    expect(plan.taskActions).toEqual({ edit: true, clearCompleted: false });
+    expect(plan.taskActions).toEqual({ networkRecovery: true, edit: true, clearCompleted: false });
   });
   it("passes real reconstructed SKILL.md through authorization without another discovery call", async () => {
     const prior = await firstAttempt();

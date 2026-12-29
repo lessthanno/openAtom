@@ -3,11 +3,11 @@ import { runStudioPlanGate } from "../studio-plan-gate";
 import { waitForPlannerListAnswer } from "./planner-answer";
 import type { TurnContext } from "./turn-context";
 
-export function requestTurnPlan(ctx: TurnContext, approvalOnly = false) {
+export function requestTurnPlan(ctx: TurnContext, approvalOnly = false, firstBuild = ctx.params.planBeforeWorkspace) {
   const { params, env, responseLanguage, emit, send, services, runtimeSessionId, turnId } = ctx;
   return runStudioPlanGate({
     approvalOnly,
-    firstBuild: ctx.params.planBeforeWorkspace,
+    firstBuild,
     planningRetry: params.planningRetry,
     message: params.message,
     language: responseLanguage,

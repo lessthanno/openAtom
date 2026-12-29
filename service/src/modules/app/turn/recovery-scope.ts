@@ -11,7 +11,7 @@ import { webStacks, type WebStack } from "./stack-selection";
 const receipt = z.object({
   requestHash: z.string().length(64),
   stack: z.custom<WebStack>((s) => typeof s === "string" && Object.hasOwn(webStacks, s)).optional(),
-  taskActions: z.object({ edit: z.boolean(), clearCompleted: z.boolean() }).optional(),
+  taskActions: z.object({ edit: z.boolean(), clearCompleted: z.boolean(), networkRecovery: z.literal(true).optional() }).optional(),
   database: z.boolean(),
   restoreAfterReload: z.boolean(),
   restoreBoard: z.boolean(),
@@ -24,7 +24,7 @@ export function requestHash(message: string) {
 }
 
 export function initialScope(message: string, plan: StudioPlanGateResult): RecoveryScope {
-  const storage = studioStorageRequirements({
+  const storage = plan.taskStorage ?? studioStorageRequirements({
     firstBuild: true,
     userRequest: [message, plan.clarifications].filter(Boolean).join("\n"),
     approvedPlan: plan.summary,

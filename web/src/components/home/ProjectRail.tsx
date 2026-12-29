@@ -16,6 +16,7 @@ export interface Project {
   updatedAt: string;
   coverUrl?: string | null;
   published?: boolean;
+  deletionProtected?: boolean;
 }
 
 type RailProps = {

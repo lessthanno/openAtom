@@ -117,7 +117,7 @@ describe("disposable app startup", () => {
       return { status, ok: status === 200 };
     });
     const startup = new Function("fetch", "Date", "delay",
-      'return (async () => { const child = {exitCode:null,signalCode:null}, checkApi=true, legacy=false, origin="http://test", failed=false;'
+      'return (async () => { const isolated = {}, child = {exitCode:null,signalCode:null}, checkApi=true, legacy=false, origin="http://test", failed=false;'
       + block("  const deadline = Date.now() + 35000", "  throw new Error(\"Isolated app did not start.") + 'return null; })()');
     await expect(startup(fetch, now, async () => { if (!statuses.length) throw Error("No progress"); })).resolves.toBe("http://test");
     expect(fetch.mock.calls.map(c => (c as unknown[])[0])).toEqual(["http://test", "http://test/api/health", "http://test", "http://test/api/health"]);

@@ -9,19 +9,50 @@ const SLOT_TTL_MS = 180_000;
 const SLOT_RENEW_MS = 60_000;
 const DAY_KEY_TTL_SECONDS = 2 * 24 * 60 * 60;
 
+// Only new reservations with positive evidence that the worker never claimed
+// them are refundable on timeout. An active task, a legacy receipt or a missing
+// receipt must not be treated as a failure just because a heartbeat stopped.
+const REAP_PENDING = `
+local expired = redis.call("ZRANGEBYSCORE", KEYS[3], "-inf", ARGV[1])
+for _, slot in ipairs(expired) do
+  local receipt = "atoms:quota:reservation:" .. slot
+  if redis.call("GET", receipt) == "pending" then
+    local mine = redis.call("GET", receipt .. ":visitor")
+    local site = redis.call("GET", receipt .. ":site")
+    if mine and site then
+      if tonumber(redis.call("GET", mine) or "0") > 0 then redis.call("DECR", mine) end
+      if tonumber(redis.call("GET", site) or "0") > 0 then redis.call("DECR", site) end
+      redis.call("SET", receipt, "closed", "EX", ${DAY_KEY_TTL_SECONDS})
+      redis.call("DEL", receipt .. ":visitor", receipt .. ":site")
+    end
+  end
+  redis.call("ZREM", KEYS[3], slot)
+end
+`;
+
+const CLAIM_SCRIPT = `
+local expiry = redis.call("ZSCORE", KEYS[1], ARGV[1])
+if not expiry or tonumber(expiry) <= tonumber(ARGV[2]) then return 0 end
+if redis.call("GET", KEYS[2]) ~= "pending" then return 0 end
+redis.call("SET", KEYS[2], "running", "EX", ARGV[3])
+redis.call("DEL", KEYS[2] .. ":visitor", KEYS[2] .. ":site")
+return 1
+`;
+
 /**
  * Check and reserve in one step, so parallel requests cannot pass the same
  * check. Returns 0 when reserved, otherwise the limit that was hit.
  */
-const RESERVE_SCRIPT = `
+const RESERVE_SCRIPT = REAP_PENDING + `
 local token = redis.call("GET", KEYS[4])
-if token == "held" then return 0 end
-if token == "closed" then return 3 end
-redis.call("ZREMRANGEBYSCORE", KEYS[3], "-inf", ARGV[1])
+if token == "pending" then return 0 end
+if token then return 3 end
 if tonumber(redis.call("GET", KEYS[1]) or "0") >= tonumber(ARGV[4]) then return 1 end
 if tonumber(redis.call("GET", KEYS[2]) or "0") >= tonumber(ARGV[5]) then return 2 end
 if redis.call("ZCARD", KEYS[3]) >= tonumber(ARGV[6]) then return 3 end
-redis.call("SET", KEYS[4], "held", "EX", ARGV[7])
+redis.call("SET", KEYS[4], "pending", "EX", ARGV[7])
+redis.call("SET", KEYS[4] .. ":visitor", KEYS[1], "EX", ARGV[7])
+redis.call("SET", KEYS[4] .. ":site", KEYS[2], "EX", ARGV[7])
 redis.call("INCR", KEYS[1])
 redis.call("EXPIRE", KEYS[1], ARGV[7])
 redis.call("INCR", KEYS[2])
@@ -36,7 +67,8 @@ const SETTLE_SCRIPT = `
 local token = redis.call("GET", KEYS[4])
 if token == "closed" then return 0 end
 redis.call("ZREM", KEYS[3], ARGV[1])
-if token == "held" and ARGV[2] == "1" then
+redis.call("DEL", KEYS[4] .. ":visitor", KEYS[4] .. ":site")
+if (token == "pending" or token == "running" or token == "held") and ARGV[2] == "1" then
   local mine = tonumber(redis.call("GET", KEYS[1]) or "0")
   local all = tonumber(redis.call("GET", KEYS[2]) or "0")
   if mine > 0 then redis.call("DECR", KEYS[1]) end
@@ -80,7 +112,10 @@ export class BuildQuotaService {
   async usage(userId: string): Promise<BuildQuotaUsage | null> {
     if (!this.limits.generationLimitsEnabled) return null;
     const day = quotaDay(new Date());
-    const [mine, all] = await this.redis.mget(this.visitorKey(day, userId), this.globalKey(day));
+    const [mine, all] = await this.redis.eval(
+      REAP_PENDING + 'return redis.call("MGET", KEYS[1], KEYS[2])', 3,
+      this.visitorKey(day, userId), this.globalKey(day), RUNNING_KEY, Date.now()
+    ) as [string | null, string | null];
     const usedToday = Number(mine ?? 0);
     const dailyLimit = this.limits.dailyTurnsPerVisitor;
     const remainingToday = Math.max(0, Math.min(dailyLimit - usedToday, this.limits.dailyTurnsGlobal - Number(all ?? 0)));
@@ -155,11 +190,19 @@ export class BuildQuotaService {
     }
     if (Number(outcome) !== 0) this.reject(Number(outcome));
 
-    // A crashed process stops renewing, so its slot frees itself after the TTL.
-    renew = setInterval(() => {
-      this.redis.zadd(RUNNING_KEY, "XX", Date.now() + SLOT_TTL_MS, slot).catch((error) => this.log.warn(`slot renew failed: ${String(error)}`));
-    }, SLOT_RENEW_MS);
-    renew.unref();
+    let claimed = false;
+    const start = async () => {
+      if (!committed || closing || claimed) throw new Error("Build reservation expired.");
+      claimed = true;
+      // A lost acknowledgement is ambiguous. Never dispatch on an unconfirmed
+      // claim. The worker's failure handler can settle either state exactly once.
+      const result = await this.redis.eval(CLAIM_SCRIPT, 2, RUNNING_KEY, tokenKey, slot, Date.now(), DAY_KEY_TTL_SECONDS);
+      if (Number(result) !== 1 || closing) throw new Error("Build reservation expired.");
+      renew = setInterval(() => {
+        this.redis.zadd(RUNNING_KEY, "XX", Date.now() + SLOT_TTL_MS, slot).catch((error) => this.log.warn(`slot renew failed: ${String(error)}`));
+      }, SLOT_RENEW_MS);
+      renew.unref();
+    };
 
     return {
       commit: () => {
@@ -168,9 +211,7 @@ export class BuildQuotaService {
       get committed() {
         return committed;
       },
-      started: async () => {
-        if (!committed || closing) throw new Error("Build reservation expired.");
-      },
+      started: start,
       fail: () => {
         // Hold the first terminal decision across delayed Lua replies and retry timers.
         if (!closing) failed = true;
