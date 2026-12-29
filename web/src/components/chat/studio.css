@@ -242,3 +242,71 @@
     }
   }
 }
+
+/* A live phone preview gets one toolbar. The preview frame stays mounted
+   across fits, viewport changes and Chat switches. */
+.studio-preview-bar { display: none; }
+@media (max-width: 641px) {
+  .oa-studio[data-phone-preview="true"] {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .oa-studio[data-phone-preview="true"] > .studio-mobile-tabbar { display: none; }
+  .studio-preview-bar { display: flex; align-items: center; gap: 2px; }
+  .studio-preview-bar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 40px;
+    min-width: 40px;
+    padding: 0 6px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 550;
+    color: #393937;
+  }
+  .studio-preview-bar button[aria-pressed="true"] {
+    color: #222221;
+    background: #e8e8e5;
+  }
+  .oa-studio[data-phone-preview="true"] .x-studio-preview-stage {
+    padding: 0;
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+  .oa-studio[data-phone-preview="true"] .x-studio-preview-stage > iframe {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .oa-studio:not([data-phone-preview="true"]) .studio-preview-bar,
+  .oa-studio:not(:has(.x-studio-preview-stage[data-can-fit])) .studio-preview-bar button[aria-pressed] {
+    display: none;
+  }
+}
+@media (width > 641px) {
+  .oa-studio:has(.x-studio-preview-stage[data-can-fit]) .studio-preview-bar { display: flex; margin-right: 8px; }
+  .studio-preview-bar button:first-child { display: none; }
+  .studio-preview-bar button[aria-pressed] {
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: #555552;
+  }
+  .studio-preview-bar button[aria-pressed="true"] { background: #e8e8e5; color: #20201f; }
+}
+.oa-studio .x-studio-preview-stage[data-fit] {
+  overflow: hidden;
+  background: var(--bg-subtle);
+}
+.oa-studio .x-studio-preview-stage[data-fit] > iframe {
+  position: absolute;
+  inset: 0 auto auto 0;
+  height: var(--canvas-height);
+  transform: scale(var(--canvas-scale));
+  transform-origin: top center;
+  border-radius: 16px;
+}

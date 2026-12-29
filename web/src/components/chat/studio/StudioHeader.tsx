@@ -93,11 +93,12 @@ type HeaderProps = {
   chatOpen: boolean;
   toggleChat: () => void;
   onBack: () => void;
+  phonePreviewBar?: ReactNode;
   tools: ReactNode;
   publish: ReactNode;
 };
 
-export function StudioHeader({ navigationOpen, onOpenNavigation, name, tab, onSelect, codeReady, chatOpen, toggleChat, onBack, tools, publish }: HeaderProps) {
+export function StudioHeader({ navigationOpen, onOpenNavigation, name, tab, onSelect, codeReady, chatOpen, toggleChat, onBack, tools, phonePreviewBar, publish }: HeaderProps) {
   const compact = useSyncExternalStore(subscribeCompact, () => window.matchMedia(compactQuery).matches, () => false);
   const toggleLabel = chatOpen ? "Collapse conversation" : "Show conversation";
   return (
@@ -141,6 +142,7 @@ export function StudioHeader({ navigationOpen, onOpenNavigation, name, tab, onSe
           <StudioIcon name={chatOpen ? "collapse" : "expand"} />
         </button>
       </div>
+      {phonePreviewBar}
       <div className="@container flex min-w-0 flex-1 items-center gap-2 pr-2 max-[641px]:flex-none max-[641px]:w-[44px] max-[641px]:justify-end">
         <nav aria-label={PRODUCT_NAME + " workspace"} className={`oa-switch ${tab === "preview" ? "" : "max-[641px]:hidden"} flex items-center gap-px rounded-[11px] bg-[#efefed] p-0.5 leading-none max-[641px]:mr-[5px]`}>
           {(["preview", "code"] as const).map((id) => {
